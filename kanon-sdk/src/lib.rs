@@ -23,3 +23,14 @@ pub mod push;
 
 pub use call::{clock_account_id, Call};
 pub use feed::{Feed, Price};
+
+/// Where the aggregator's accounts live, re-exported rather than repeated.
+///
+/// A push consumer needs these before it can call [`push::read_price`]: it has to
+/// fetch the price account, which means deriving its address. Without them here
+/// that consumer would take a direct `aggregator-program` dependency alongside
+/// this crate, which is the duplication `address.rs` exists to end -- and its
+/// module doc has claimed this re-export since the day it was written.
+pub use aggregator_program::{
+    admin_config_id, feed_account_id, price_account_id, price_account_id_for_feed,
+};

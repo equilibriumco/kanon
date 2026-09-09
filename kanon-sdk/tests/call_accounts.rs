@@ -83,6 +83,73 @@ fn assert_matches_idl(instruction: &str, accounts: &[AccountId]) {
     );
 }
 
+/// Every call this module builds, by the name the IDL gives its instruction.
+fn all_calls() -> BTreeMap<String, Vec<AccountId>> {
+    let admin = AccountId::new(ADMIN);
+    [
+        (
+            "submit_price",
+            call::submit_price(&OURS, &FEED, vec![1, 2, 3]),
+        ),
+        (
+            "register_feed",
+            call::register_feed(
+                &OURS,
+                admin,
+                FEED,
+                [0xB7; 32],
+                [0x05; 32],
+                8,
+                60_000,
+                vec![[0x11; 20]],
+                1,
+            ),
+        ),
+        (
+            "update_signer_set",
+            call::update_signer_set(&OURS, admin, FEED, vec![[0x11; 20]], 1),
+        ),
+        ("deregister_feed", call::deregister_feed(&OURS, admin, FEED)),
+        ("pause_feed", call::pause_feed(&OURS, admin, FEED)),
+        ("unpause_feed", call::unpause_feed(&OURS, admin, FEED)),
+        ("initialise_admin", call::initialise_admin(&OURS, admin)),
+        (
+            "nominate_admin",
+            call::nominate_admin(&OURS, admin, [0x5E; 32]),
+        ),
+        ("accept_admin", call::accept_admin(&OURS, admin)),
+        ("revoke_admin", call::revoke_admin(&OURS, admin)),
+    ]
+    .into_iter()
+    .map(|(name, call)| (name.to_owned(), call.accounts))
+    .collect()
+}
+
+/// The module builds every instruction the program declares, and no others.
+///
+/// This is what makes `call.rs`'s claim that a missing instruction fails a test
+/// true rather than aspirational: the IDL is generated from the guest, so an
+/// instruction added there and not here fails on the name alone, before any
+/// question of account order arises.
+#[test]
+fn every_instruction_the_idl_declares_has_a_call() {
+    let declared: Vec<String> = declared().keys().cloned().collect();
+    let built: Vec<String> = all_calls().keys().cloned().collect();
+
+    assert_eq!(
+        built, declared,
+        "the calls this module builds and the instructions the program declares have diverged"
+    );
+}
+
+/// And every one of them hands over the accounts in the declared order.
+#[test]
+fn every_call_hands_over_its_accounts_in_the_declared_order() {
+    for (name, accounts) in all_calls() {
+        assert_matches_idl(&name, &accounts);
+    }
+}
+
 #[test]
 fn submit_price_hands_over_the_feed_its_price_account_and_the_clock() {
     let call = call::submit_price(&OURS, &FEED, vec![1, 2, 3]);

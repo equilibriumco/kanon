@@ -35,7 +35,6 @@ serde_json = "1"
 hex = "0.4"
 # `tests/mode_switch.rs` builds what the aggregator would have written by calling
 # the aggregator's own writer, rather than shaping a fixture to pass.
-pull-lib.workspace = true
 # Consumer A, so `agrees_with_the_reference_consumer.rs` can drive both reads
 # over one account. A dev-dependency: the library is not built on a reference
 # consumer, it is checked against one.

@@ -8,6 +8,22 @@
 //! So there is one [`Feed`] and one [`Price`], and the two entry points differ
 //! only in what they need besides — a chain account for push, a payload for
 //! pull. `tests/mode_switch.rs` is what holds that honest.
+//!
+//! # One dent in that, worth naming
+//!
+//! The two modes do not validate a [`Feed`] alike. `pull::verify` reaches
+//! verification through [`Feed::config`], so a roster that is empty or a
+//! `max_age_ms` of zero is refused as a [`ConfigError`]. `push::read_price` never
+//! builds a configuration — it has an account to read, not a payload to verify —
+//! so it takes the same `Feed`'s `max_age_ms` at face value and never looks at
+//! the roster at all.
+//!
+//! That is not an oversight and it is not free. It is right in the sense that a
+//! push reader genuinely has no use for a signer set, and that reference consumer
+//! A draws the line in the same place, which is what keeps the two reads in
+//! agreement. It is a dent in the sense that "one `Feed`, both modes" is then
+//! true of the type and not quite of its validation: a `Feed` push accepts is not
+//! always one pull would.
 
 use kanon_clock::LezClock;
 use verifier_core::{AssetPair, ConfigError, FeedConfig, SignerAddress, VerifiedFeed};

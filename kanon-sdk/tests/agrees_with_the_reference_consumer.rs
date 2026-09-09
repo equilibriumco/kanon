@@ -126,7 +126,7 @@ fn both(
     let on_chain = Account {
         program_owner: owner,
         balance: 0,
-        data: Data::try_from(data).unwrap_or_default(),
+        data: Data::try_from(data).expect("the fixture fits an account"),
         nonce: Nonce(0),
     };
     let mine = push::read_price(&OURS, &feed, &account_id, &on_chain, &clock);

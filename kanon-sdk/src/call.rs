@@ -12,6 +12,14 @@
 //! `settle`: an account identified by what it decodes as rather than by where it
 //! lives. Publishing the order once is how a caller stops guessing.
 //!
+//! # What is here
+//!
+//! All ten instructions the program declares: the submission, the five
+//! feed-scoped admin ones, and the four that move the admin authority itself.
+//! The IDL is the list, and `tests/call_accounts.rs` walks it — so an
+//! instruction added to the guest and not to this module is a failing test
+//! rather than a silent gap.
+//!
 //! # What this is not
 //!
 //! It is not a transport. Nothing here signs, sends, or waits, and `kanon-sdk`
@@ -153,6 +161,63 @@ pub fn unpause_feed(program: &ProgramId, admin: AccountId, feed_id: [u8; 32]) ->
         instruction: Instruction::UnpauseFeed { feed_id },
         accounts: admin_accounts(program, admin, &feed_id),
     }
+}
+
+/// Establish this deployment's admin authority, once.
+///
+/// Accounts: the config, the admin. **The admin must sign**, and must be the
+/// genesis authority compiled into the guest — `[M2-06:01]` records why that is a
+/// build input rather than a stored key, and what an unconfigured build refuses.
+#[must_use]
+pub fn initialise_admin(program: &ProgramId, admin: AccountId) -> Call {
+    Call {
+        instruction: Instruction::InitialiseAdmin,
+        accounts: config_accounts(program, admin),
+    }
+}
+
+/// Nominate a successor. The nomination takes effect when they accept.
+///
+/// Accounts: the config, the admin. **The current admin must sign.**
+#[must_use]
+pub fn nominate_admin(program: &ProgramId, admin: AccountId, new_admin: [u8; 32]) -> Call {
+    Call {
+        instruction: Instruction::NominateAdmin { new_admin },
+        accounts: config_accounts(program, admin),
+    }
+}
+
+/// Accept a nomination.
+///
+/// Accounts: the config, the admin. **The nominee must sign**, which is what makes
+/// the handover two-sided: a key nobody holds cannot accept.
+#[must_use]
+pub fn accept_admin(program: &ProgramId, nominee: AccountId) -> Call {
+    Call {
+        instruction: Instruction::AcceptAdmin,
+        accounts: config_accounts(program, nominee),
+    }
+}
+
+/// Withdraw an outstanding nomination.
+///
+/// Accounts: the config, the admin. **The current admin must sign.**
+#[must_use]
+pub fn revoke_admin(program: &ProgramId, admin: AccountId) -> Call {
+    Call {
+        instruction: Instruction::RevokeAdmin,
+        accounts: config_accounts(program, admin),
+    }
+}
+
+/// The two accounts every admin-lifecycle instruction takes, in order.
+///
+/// Note the order is the *opposite* way round from the feed-scoped four: the
+/// config comes first here and the subject account first there. That is the
+/// program's, not a tidiness choice, and it is exactly the kind of thing this
+/// module exists to stop a caller having to remember.
+fn config_accounts(program: &ProgramId, admin: AccountId) -> Vec<AccountId> {
+    vec![admin_config_id(program), admin]
 }
 
 /// The three accounts every feed-scoped admin instruction takes, in order.
