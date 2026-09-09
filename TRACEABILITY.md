@@ -25,7 +25,7 @@ Not tracked here: the Servicing obligations from the proposal's *Servicing
 and SLA* section. They are contractual rather than code and have no test to
 name; monthly operating reports are their evidence.
 
-Right now: **10 verified, 13 partial, 13 planned**, of 36 requirements.
+Right now: **10 verified, 14 partial, 12 planned**, of 36 requirements.
 
 ## Functionality
 
@@ -81,7 +81,7 @@ M3-01 is the surface: one function over `verifier-core`'s own types, returning a
 
 | Requirement | Status | Tasks | Implemented in | Verified by |
 | --- | --- | --- | --- | --- |
-| **U1** | planned | `M4‑11` | `kanon‑sdk` | — |
+| **U1** | partial | `M4‑11` | `kanon‑sdk` | `one_payload_handling_path_serves_both_modes`, `only_pull_can_say_how_many_signed`, `submit_price_hands_over_the_feed_its_price_account_and_the_clock`, `the_two_reads_agree_on_every_verdict_they_share` |
 | **U2** | planned | `M4‑18`, `M4‑19`, `M4‑20`, `M4‑21` | `kanon‑app` | — |
 | **U3** | planned | `M4‑13`, `M4‑14`, `M4‑15`, `M4‑16` | — | — |
 | **U4** | partial | `M2‑01`, `M4‑12` | `kanon‑idl`, `aggregator‑program`, `reference‑consumers/pull` | `the_committed_idl_matches_the_guest_source`, `each_variant_decodes_to_the_instruction_the_idl_names_at_its_index`, `each_variants_fields_are_the_arguments_the_idl_lists_in_that_order`, `the_enum_and_the_idl_describe_the_same_number_of_instructions`, `the_vendored_idl_declares_the_fields_we_expect` |
@@ -91,7 +91,7 @@ M3-01 is the surface: one function over `verifier-core`'s own types, returning a
 
 **U1** — SDK for building Logos modules in both modes, exposing helpers ergonomic enough that switching modes leaves payload handling unchanged
 
-The mode-switch ergonomics are the testable part: the same payload handling has to serve both paths.
+The mode-switch ergonomics are the testable part: the same payload handling has to serve both paths. "Ergonomic" is a judgement and "the same code handles the payload either way" is a property, so the SDK is built around one `Feed` -- `verifier-core`'s own `FeedConfig`, which both modes already verify through -- and one `Price`, and `one_payload_handling_path_serves_both_modes` states the property the only way that cannot be faked: a single `price_for` function taking the mode as an argument, which both assertions call. If the two modes needed different configurations, payload types or answers it would not compile. A push read off by one fails it. What a push reader cannot know is in the type rather than in a document: `Price::signers` is `Some` in pull and `None` in push, because the canonical account records the value, the pair, the timestamp and the source and no signer count -- so a consumer that needs to see the quorum itself is a consumer that wants pull mode. The account order each call hands over is asserted against `kanon-idl/aggregator-idl.json`, which is generated from the guest's own parameter list, rather than restated: a handler that gains, loses or reorders an account moves the IDL and moves the test. And `the_two_reads_agree_on_every_verdict_they_share` drives this crate's read and reference consumer A's over one account across seven cases, because two implementations meant to agree and never compared eventually stop -- it found one on its first run, where `Unavailable` meant "empty data" here and "the whole account is default" there. The row stays partial: the SDK is not a transport (`[M2-19:01]`), so nothing here has yet been exercised against a sequencer, which is what M4-13 to M4-16 and the done gate ask for.
 
 **U2** — Basecamp mini-app dashboard: live prices, signer set, threshold, latest timestamp and staleness per feed, plus a public-mode pull dry-run panel
 
