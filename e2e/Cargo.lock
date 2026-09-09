@@ -3369,6 +3369,7 @@ dependencies = [
  "hex",
  "kanon-clock",
  "kanon-methods",
+ "kanon-sdk",
  "lee",
  "lee_core",
  "reference-consumer-pull",
@@ -3393,6 +3394,18 @@ version = "0.1.0"
 dependencies = [
  "risc0-build",
  "toml",
+]
+
+[[package]]
+name = "kanon-sdk"
+version = "0.1.0"
+dependencies = [
+ "aggregator-program",
+ "borsh",
+ "kanon-clock",
+ "lee_core",
+ "pull-lib",
+ "verifier-core",
 ]
 
 [[package]]

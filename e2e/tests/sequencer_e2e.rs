@@ -62,10 +62,8 @@ use aggregator_program::{
     kanon_idl::{self, OraclePriceAccount},
     publish::REDSTONE_SOURCE_ID,
     register::FEED_ACCOUNT_SEED,
-    submit::PRICE_ACCOUNT_SEED,
     Instruction,
 };
-use kanon_clock::CLOCK_ACCOUNT_ID;
 #[path = "support/chain.rs"]
 mod chain;
 use chain::{
@@ -425,19 +423,26 @@ async fn ensure_the_feed_is_registered(
     feed_account_id
 }
 
-/// `for_public_pda(program, sha256(feed_account_id || zero_pad_32(seed)))`.
+/// `for_public_pda(program, sha256(feed_account_id || zero_pad_32(seed)))`, as
+/// `aggregator-program` derives it.
 ///
-/// Derived here rather than read back from anywhere, because that is what a
-/// caller has to do: the generated validator refuses any other address, and
-/// getting the 32-byte seed padding wrong derives a different one.
+/// Derived rather than read back from anywhere, because that is what a caller
+/// has to do: the generated validator refuses any other address. It used to be
+/// derived *here*, which made this suite one of the eleven places that wrote the
+/// formula out; the program publishes it now, so a wrong derivation is wrong in
+/// one place rather than in one more.
 fn price_account_id(program: ProgramId, feed_account_id: lee::AccountId) -> lee::AccountId {
-    lee::AccountId::new(
-        *compute_pda(
-            &program,
-            &[feed_account_id.value(), &seed_from_str(PRICE_ACCOUNT_SEED)],
-        )
-        .value(),
-    )
+    into_lee(aggregator_program::price_account_id(
+        &program,
+        &lee_core::account::AccountId::new(*feed_account_id.value()),
+    ))
+}
+
+/// The RPC client and the program crates each carry an `AccountId`, and they are
+/// different types from different crates. One conversion, here, rather than a
+/// `lee::AccountId::new(*x.value())` at every call site.
+fn into_lee(id: lee_core::account::AccountId) -> lee::AccountId {
+    lee::AccountId::new(*id.value())
 }
 
 /// Submits a payload signed for `round`, and returns the account it wrote.
@@ -461,19 +466,23 @@ async fn submit_and_read_back(
     let (program, admin_id) = (*program, *admin_id);
     let price_id = price_account_id(program, feed_account_id);
 
+    // Built by the SDK rather than assembled here, which is the point of the
+    // assertion: the account list is positional and the program's, and until now
+    // this suite wrote it out itself. If `kanon_sdk` ordered them wrongly, or
+    // derived an address the validator refuses, this send fails -- so a chain is
+    // what checks the SDK, not a fixture.
+    let call = kanon_sdk::call::submit_price(
+        &program,
+        &feed.padded_id(),
+        signed_payload(feed, round, value_scaled),
+    );
     send_to_program(
         client,
         program,
-        vec![
-            feed_account_id,
-            price_id,
-            lee::AccountId::new(CLOCK_ACCOUNT_ID),
-        ],
+        call.accounts.iter().copied().map(into_lee).collect(),
         key,
         admin_id,
-        &Instruction::SubmitPrice {
-            payload: signed_payload(feed, round, value_scaled),
-        },
+        &call.instruction,
     )
     .await;
 

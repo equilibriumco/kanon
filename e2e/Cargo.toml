@@ -55,6 +55,12 @@ kanon-clock = { path = "../kanon-clock", version = "0.1.0" }
 # `[M2-16:01]` records the feature and what exposing it costs.
 verifier-core = { path = "../verifier-core", version = "0.1.0", features = ["test-fixtures"] }
 
+# The SDK, so this suite submits the call a caller would build rather than one it
+# hand-rolls. It brings no RPC client of its own -- being deliberately not a
+# transport (`[M2-19:01]`) -- so this adds our own crates and nothing else to a
+# lockfile that exists to keep the sequencer's graph out of the product's.
+kanon-sdk = { path = "../kanon-sdk", version = "0.1.0" }
+
 # The address derivations the generated validators check against, so the tests
 # derive the accounts a caller would rather than being told them.
 spel-framework = { git = "https://github.com/logos-co/spel.git", tag = "v0.6.0" }
