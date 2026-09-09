@@ -16,16 +16,15 @@
 //! through a crate for the reason its own header gives -- a fixture reader has no
 //! business in the published surface of a crate consumer programs link.
 
+use aggregator_program::address::{feed_account_id, price_account_id};
 use aggregator_program::manage::deregister_feed;
 use aggregator_program::publish::{PublishError, REDSTONE_SOURCE_ID};
-use aggregator_program::register::FEED_ACCOUNT_SEED;
-use aggregator_program::submit::{submit_price, SubmitError, PRICE_ACCOUNT_SEED};
+use aggregator_program::submit::{submit_price, SubmitError};
 use aggregator_program::FeedAccount;
 use kanon_clock::CLOCK_ACCOUNT_ID;
 use kanon_idl::OraclePriceAccount;
 use lee_core::account::{Account, AccountId, AccountWithMetadata, Data, Nonce};
 use lee_core::program::{validate_execution, AccountPostState, Claim, ProgramId};
-use spel_framework::pda::{compute_pda, seed_from_str};
 use verifier_core::decode::{EMPTY_ENVELOPE_BYTES, REDSTONE_MARKER};
 use verifier_core::feed::MAX_AHEAD_MS;
 use verifier_core::test_support;
@@ -122,7 +121,7 @@ const PRICE_ACCOUNT_FOR_THE_FEED: [u8; 32] = [
 /// derived price account and a test that means to keep them apart never had them
 /// apart.
 fn feed_account_at_its_own_address(state: &FeedAccount) -> AccountWithMetadata {
-    let id = compute_pda(&OURS, &[&state.feed_id, &seed_from_str(FEED_ACCOUNT_SEED)]);
+    let id = feed_account_id(&OURS, &state.feed_id);
     account(OURS, borsh::to_vec(state).expect("serialises"), *id.value())
 }
 
@@ -131,19 +130,8 @@ fn price_account_for(feed: &AccountWithMetadata) -> AccountWithMetadata {
     AccountWithMetadata {
         account: Account::default(),
         is_authorized: false,
-        account_id: compute_pda(
-            &OURS,
-            &[feed.account_id.value(), &seed_from_str(PRICE_ACCOUNT_SEED)],
-        ),
+        account_id: price_account_id(&OURS, &feed.account_id),
     }
-}
-
-/// The address the constraint derives, computed the way a client would.
-fn price_account_id() -> AccountId {
-    compute_pda(
-        &OURS,
-        &[&FEED_ACCOUNT_ID, &seed_from_str(PRICE_ACCOUNT_SEED)],
-    )
 }
 
 /// An account a retirement only passes through: `authorise` is the guest's call,
@@ -156,7 +144,7 @@ fn no_price_account() -> AccountWithMetadata {
     AccountWithMetadata {
         account: Account::default(),
         is_authorized: false,
-        account_id: price_account_id(),
+        account_id: price_account_id(&OURS, &AccountId::new(FEED_ACCOUNT_ID)),
     }
 }
 
@@ -169,7 +157,7 @@ fn existing_price_account(published: &OraclePriceAccount) -> AccountWithMetadata
             nonce: Nonce(0),
         },
         is_authorized: false,
-        account_id: price_account_id(),
+        account_id: price_account_id(&OURS, &AccountId::new(FEED_ACCOUNT_ID)),
     }
 }
 
@@ -216,7 +204,7 @@ fn the_derived_price_account_address_has_not_moved() {
     // the code still passes here -- nothing mechanical reads it. The constant is
     // what a reviewer checks the prose against.
     assert_eq!(
-        price_account_id().into_value(),
+        price_account_id(&OURS, &AccountId::new(FEED_ACCOUNT_ID)).into_value(),
         PRICE_ACCOUNT_FOR_THE_FEED,
         "the derivation moved: update this constant, and the formula \
          `Instruction::SubmitPrice` publishes, together"
@@ -287,7 +275,7 @@ fn the_claimed_seed_is_the_address_a_client_derives() {
     };
     assert_eq!(
         AccountId::for_public_pda(&OURS, &seed),
-        price_account_id(),
+        price_account_id(&OURS, &AccountId::new(FEED_ACCOUNT_ID)),
         "the claim has to name the address the constraint checked"
     );
 }
@@ -454,7 +442,7 @@ fn replaying_the_same_payload_cannot_move_the_price() {
     let existing = AccountWithMetadata {
         account: published,
         is_authorized: false,
-        account_id: price_account_id(),
+        account_id: price_account_id(&OURS, &AccountId::new(FEED_ACCOUNT_ID)),
     };
 
     assert_eq!(

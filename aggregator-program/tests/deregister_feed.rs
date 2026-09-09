@@ -6,17 +6,17 @@
 //! could not hold a new registration, retiring `BTC` once would spend the id for
 //! the life of the deployment.
 
+use aggregator_program::address::{feed_account_id, price_account_id};
 use aggregator_program::manage::deregister_feed;
 use aggregator_program::publish::{NO_CONFIDENCE_INTERVAL, REDSTONE_SOURCE_ID};
-use aggregator_program::register::{register_feed, FEED_ACCOUNT_SEED};
-use aggregator_program::submit::{submit_price, PRICE_ACCOUNT_SEED};
+use aggregator_program::register::register_feed;
+use aggregator_program::submit::submit_price;
 use aggregator_program::{FeedAccount, SubmitError};
 use borsh::BorshDeserialize;
 use kanon_clock::CLOCK_ACCOUNT_ID;
 use kanon_idl::OraclePriceAccount;
 use lee_core::account::{Account, AccountId, AccountWithMetadata, Data, Nonce};
 use lee_core::program::{validate_execution, AccountPostState, ProgramId};
-use spel_framework::pda::{compute_pda, seed_from_str};
 
 const OURS: ProgramId = [7u32; 8];
 const WALLET_PROGRAM: ProgramId = [42u32; 8];
@@ -45,7 +45,7 @@ fn feed_id(name: &[u8]) -> [u8; 32] {
 }
 
 fn feed_address(id: &[u8; 32]) -> AccountId {
-    compute_pda(&OURS, &[id, &seed_from_str(FEED_ACCOUNT_SEED)])
+    feed_account_id(&OURS, id)
 }
 
 fn on_chain(tag: u8, signs: bool) -> AccountWithMetadata {
@@ -72,10 +72,7 @@ fn unpublished_price(feed_at: &AccountId) -> AccountWithMetadata {
     AccountWithMetadata {
         account: Account::default(),
         is_authorized: false,
-        account_id: compute_pda(
-            &OURS,
-            &[feed_at.value(), &seed_from_str(PRICE_ACCOUNT_SEED)],
-        ),
+        account_id: price_account_id(&OURS, feed_at),
     }
 }
 
@@ -262,10 +259,7 @@ fn published_pair(feed_at: &AccountId, base: [u8; 32], quote: [u8; 32]) -> Accou
             nonce: Nonce(1),
         },
         is_authorized: false,
-        account_id: compute_pda(
-            &OURS,
-            &[feed_at.value(), &seed_from_str(PRICE_ACCOUNT_SEED)],
-        ),
+        account_id: price_account_id(&OURS, feed_at),
     }
 }
 

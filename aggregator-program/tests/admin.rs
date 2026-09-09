@@ -12,16 +12,16 @@
 //! suite covers the other half: that the constant is wired through, and that a
 //! build without one refuses.
 
+use aggregator_program::address::admin_config_id;
 use aggregator_program::admin::{
     accept_admin, authorise, initialise_admin, nominate_admin, revoke_admin, AdminAccount,
-    AdminError, ADMIN_CONFIG_SEED,
+    AdminError,
 };
 use borsh::BorshDeserialize;
 use lee_core::account::{Account, AccountId, AccountWithMetadata, Data, Nonce};
 use lee_core::program::{
     validate_execution, AccountPostState, Claim, ExecutionValidationError, ProgramId,
 };
-use spel_framework::pda::{compute_pda, seed_from_str};
 
 /// This program, in every test.
 const OURS: ProgramId = [7u32; 8];
@@ -32,7 +32,7 @@ const STRANGER: [u8; 32] = [0x11; 32];
 
 /// The address the constraint accepts, derived the way a client would.
 fn config_id() -> AccountId {
-    compute_pda(&OURS, &[&seed_from_str(ADMIN_CONFIG_SEED)])
+    admin_config_id(&OURS)
 }
 
 /// The config account before anything has been written to it.

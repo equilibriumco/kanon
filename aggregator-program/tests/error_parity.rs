@@ -47,8 +47,9 @@
 //!   and a publish are push's alone. `every_submit_cause_is_classified` is what
 //!   keeps that list honest as the push taxonomy grows.
 
+use aggregator_program::address::price_account_id;
 use aggregator_program::publish::REDSTONE_SOURCE_ID;
-use aggregator_program::submit::{submit_price, SubmitError, PRICE_ACCOUNT_SEED};
+use aggregator_program::submit::{submit_price, SubmitError};
 use aggregator_program::FeedAccount;
 use kanon_clock::CLOCK_ACCOUNT_ID;
 use kanon_idl::OraclePriceAccount;
@@ -57,7 +58,6 @@ use lee_core::program::ProgramId;
 use pull_lib::{
     verify_price, AssetPair, FeedConfig, InProgramBackend, PullConfig, SignerAddress, VerifyError,
 };
-use spel_framework::pda::{compute_pda, seed_from_str};
 use verifier_core::time::TimeError;
 
 #[path = "../../verifier-core/tests/support/vectors.rs"]
@@ -150,10 +150,7 @@ fn unwritten_price_account() -> AccountWithMetadata {
     AccountWithMetadata {
         account: Account::default(),
         is_authorized: false,
-        account_id: compute_pda(
-            &OURS,
-            &[&FEED_ACCOUNT_ID, &seed_from_str(PRICE_ACCOUNT_SEED)],
-        ),
+        account_id: price_account_id(&OURS, &AccountId::new(FEED_ACCOUNT_ID)),
     }
 }
 
