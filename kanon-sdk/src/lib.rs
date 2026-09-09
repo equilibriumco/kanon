@@ -11,13 +11,15 @@
 //! needs in the order the program declares them. It is not a transport, and the
 //! module header says why that is a decision rather than an omission.
 //!
-//! # Not yet implemented
-//!
-//! Reading a published price and the pull-mode verify helper, which are what make
-//! the mode switch a switch rather than two APIs. `TRACEABILITY.md` maps the work
-//! to its task.
+//! [`feed`] is what makes that a switch rather than two APIs: one configuration
+//! and one price, so moving between modes changes which function a caller calls
+//! and not how it holds a payload or reads an answer.
 #![forbid(unsafe_code)]
 
 pub mod call;
+pub mod feed;
+pub mod pull;
+pub mod push;
 
 pub use call::{clock_account_id, Call};
+pub use feed::{Feed, Price};

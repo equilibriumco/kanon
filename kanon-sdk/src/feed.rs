@@ -1,0 +1,102 @@
+//! The configuration both modes read, and the price both modes produce.
+//!
+//! U1 asks that switching between push and pull leave payload handling
+//! unchanged. That is a claim about types before it is a claim about ergonomics:
+//! if the two modes take different configurations and return different prices,
+//! a caller rewrites everything around them however thin the call is.
+//!
+//! So there is one [`Feed`] and one [`Price`], and the two entry points differ
+//! only in what they need besides — a chain account for push, a payload for
+//! pull. `tests/mode_switch.rs` is what holds that honest.
+
+use kanon_clock::LezClock;
+use verifier_core::{AssetPair, ConfigError, FeedConfig, SignerAddress, VerifiedFeed};
+
+/// What a consumer knows about a feed, in either mode.
+///
+/// The same five things the aggregator stores per feed and a pull consumer
+/// supplies per call, which is not a coincidence: it is `verifier-core`'s own
+/// [`FeedConfig`], and both modes reach verification through it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Feed<'a> {
+    /// The RedStone feed id, right-padded to the wire width.
+    pub feed_id: &'a [u8; 32],
+    /// The pair this feed prices.
+    pub assets: AssetPair,
+    /// The power of ten the signers scale values by.
+    pub decimals: u8,
+    /// How old the oldest package behind a price may be.
+    pub max_age_ms: u64,
+    /// The authorised signers.
+    pub signers: &'a [SignerAddress],
+    /// How many of them must agree.
+    pub threshold: u8,
+}
+
+impl<'a> Feed<'a> {
+    /// The verifier's own configuration, validated.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`], from [`FeedConfig::try_new`]. Nothing is re-checked here:
+    /// a second set of rules would be a second answer to the same question.
+    pub fn config(&self) -> Result<FeedConfig<'a>, ConfigError> {
+        FeedConfig::try_new(
+            self.feed_id,
+            self.assets,
+            self.decimals,
+            self.max_age_ms,
+            self.signers,
+            self.threshold,
+        )
+    }
+}
+
+/// A price, however it was obtained.
+///
+/// Both modes fill `price_q64` and `timestamp_ms` and mean the same thing by
+/// them: the value on RFP-019's `Q64.64` scale, and when the observation behind
+/// it was taken rather than when it was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Price {
+    /// The price on RFP-019's `Q64.64` scale.
+    pub price_q64: u128,
+    /// When the oldest package behind it was signed.
+    pub timestamp_ms: u64,
+    /// How many authorised signers stood behind it, where that is knowable.
+    ///
+    /// `Some` in pull mode, which recovers them and counts. **`None` in push
+    /// mode, and that is a property of the chain rather than of this crate**: the
+    /// canonical price account records the value, the pair, the timestamp and the
+    /// source, and no signer count. A push reader is trusting the aggregator to
+    /// have enforced the threshold at write time, which it does — the account
+    /// simply does not carry the evidence.
+    ///
+    /// So a consumer that needs to see the quorum for itself is a consumer that
+    /// wants pull mode, and this field is where that shows up in the type rather
+    /// than in a document.
+    pub signers: Option<u8>,
+}
+
+impl Price {
+    /// How old this price is against a clock, in milliseconds.
+    ///
+    /// Saturating rather than signed: a price ahead of the clock is refused
+    /// before a caller can reach this, so the only way here is a non-negative
+    /// age, and returning a signed type would invite handling a case that cannot
+    /// arrive.
+    #[must_use]
+    pub fn age_ms(&self, clock: &LezClock) -> u64 {
+        clock.timestamp_ms().saturating_sub(self.timestamp_ms)
+    }
+}
+
+impl From<VerifiedFeed> for Price {
+    fn from(verified: VerifiedFeed) -> Self {
+        Self {
+            price_q64: verified.price,
+            timestamp_ms: verified.timestamp_ms,
+            signers: Some(verified.signers),
+        }
+    }
+}
