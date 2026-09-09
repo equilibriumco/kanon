@@ -1869,7 +1869,12 @@ dependencies = [
 name = "kanon-sdk"
 version = "0.1.0"
 dependencies = [
+ "aggregator-program",
+ "kanon-clock",
+ "lee_core",
  "pull-lib",
+ "serde_json",
+ "verifier-core",
 ]
 
 [[package]]

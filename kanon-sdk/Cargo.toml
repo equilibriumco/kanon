@@ -13,3 +13,18 @@ license.workspace = true
 
 [dependencies]
 pull-lib.workspace = true
+
+# The push half: the instruction set, the account layouts, and the address
+# derivations `address.rs` publishes. A host crate taking the program's own crate
+# is deliberate -- the alternative is restating its contract here, which is the
+# duplication that module exists to end.
+aggregator-program.workspace = true
+kanon-clock.workspace = true
+lee_core.workspace = true
+verifier-core.workspace = true
+
+# The IDL is the oracle for the account order, and it is JSON on disk rather than
+# a type: `tests/call_accounts.rs` reads the order out of the artefact the guest
+# generates instead of restating it.
+[dev-dependencies]
+serde_json = "1"
