@@ -17,7 +17,6 @@ use reference_consumer_aggregator_read::read::{
     price_account_address, FEED_ACCOUNT_SEED, MAX_AHEAD_MS, PRICE_ACCOUNT_SEED, REDSTONE_SOURCE_ID,
 };
 use reference_consumer_aggregator_read::source::MAX_MAX_AGE_MS;
-use spel_framework::pda::{compute_pda, seed_from_str};
 
 const AGGREGATOR: ProgramId = [11u32; 8];
 const FEED_ID: [u8; 32] = {
@@ -40,20 +39,21 @@ fn the_source_constant_this_consumer_copies_is_the_one_the_aggregator_writes() {
 }
 
 /// The address is what ties a consumer to an aggregator, so it is asserted
-/// against a derivation built from the aggregator's own constants rather than
-/// against a recomputation of this crate's.
+/// against the aggregator's own published derivation rather than against a
+/// recomputation of this crate's.
+///
+/// It used to rebuild that derivation here from the aggregator's constants,
+/// which made this a comparison of two hand-written formulas that happened to
+/// agree. `aggregator-program` publishes the derivation itself now, so what is
+/// compared is this consumer's copy against the function the program uses --
+/// and a consumer still needs only the *rules*, since that crate remains a
+/// dev-dependency here.
 #[test]
 fn a_consumer_derives_the_address_the_aggregator_writes_to() {
-    let feed = compute_pda(
-        &AGGREGATOR,
-        &[&FEED_ID, &seed_from_str(AGGREGATORS_FEED_SEED)],
+    assert_eq!(
+        price_account_address(&AGGREGATOR, &FEED_ID),
+        aggregator_program::price_account_id_for_feed(&AGGREGATOR, &FEED_ID),
     );
-    let expected = compute_pda(
-        &AGGREGATOR,
-        &[feed.value(), &seed_from_str(AGGREGATORS_PRICE_SEED)],
-    );
-
-    assert_eq!(price_account_address(&AGGREGATOR, &FEED_ID), expected);
 }
 
 /// The property `update_aggregator` exists to serve, stated as an assertion: a

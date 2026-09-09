@@ -31,6 +31,7 @@
 //! `TRACEABILITY.md` maps each to its requirement.
 #![forbid(unsafe_code)]
 
+pub mod address;
 pub mod admin;
 pub mod feed_account;
 pub mod instruction;
@@ -39,6 +40,7 @@ pub mod publish;
 pub mod register;
 pub mod submit;
 
+pub use address::{admin_config_id, feed_account_id, price_account_id, price_account_id_for_feed};
 pub use feed_account::FeedAccount;
 pub use instruction::Instruction;
 pub use manage::{update_signer_set, ManageError};

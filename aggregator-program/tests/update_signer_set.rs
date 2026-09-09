@@ -4,14 +4,13 @@
 //! that the account `register_feed` produced is one `update_signer_set` accepts,
 //! and that the post-states LEZ is handed are ones it takes.
 
+use aggregator_program::address::{feed_account_id, price_account_id};
 use aggregator_program::manage::{update_signer_set, ManageError};
-use aggregator_program::register::{register_feed, FEED_ACCOUNT_SEED};
-use aggregator_program::submit::PRICE_ACCOUNT_SEED;
+use aggregator_program::register::register_feed;
 use aggregator_program::FeedAccount;
 use borsh::BorshDeserialize;
 use lee_core::account::{Account, AccountId, AccountWithMetadata, Data, Nonce};
 use lee_core::program::{validate_execution, AccountPostState, ProgramId};
-use spel_framework::pda::{compute_pda, seed_from_str};
 
 const OURS: ProgramId = [7u32; 8];
 const WALLET_PROGRAM: ProgramId = [42u32; 8];
@@ -23,7 +22,7 @@ fn feed_id(name: &[u8]) -> [u8; 32] {
 }
 
 fn feed_address(id: &[u8; 32]) -> AccountId {
-    compute_pda(&OURS, &[id, &seed_from_str(FEED_ACCOUNT_SEED)])
+    feed_account_id(&OURS, id)
 }
 
 /// An account as one exists on chain: owned, funded, having signed before.
@@ -55,10 +54,7 @@ fn unpublished_price(feed_at: &AccountId) -> AccountWithMetadata {
     AccountWithMetadata {
         account: Account::default(),
         is_authorized: false,
-        account_id: compute_pda(
-            &OURS,
-            &[feed_at.value(), &seed_from_str(PRICE_ACCOUNT_SEED)],
-        ),
+        account_id: price_account_id(&OURS, feed_at),
     }
 }
 

@@ -5,15 +5,14 @@
 //! handed are ones it accepts, and that the claim names the address the declared
 //! constraint derives.
 
-use aggregator_program::register::{register_feed, RegisterError, FEED_ACCOUNT_SEED};
-use aggregator_program::submit::PRICE_ACCOUNT_SEED;
+use aggregator_program::address::{feed_account_id, price_account_id};
+use aggregator_program::register::{register_feed, RegisterError};
 use aggregator_program::FeedAccount;
 use borsh::BorshDeserialize;
 use lee_core::account::{Account, AccountId, AccountWithMetadata, Data, Nonce};
 use lee_core::program::{
     validate_execution, AccountPostState, ExecutionValidationError, ProgramId,
 };
-use spel_framework::pda::{compute_pda, seed_from_str};
 
 const OURS: ProgramId = [7u32; 8];
 /// Whatever owns an operator's key on chain -- not this program, and not nobody.
@@ -32,7 +31,7 @@ fn feed_id(name: &[u8]) -> [u8; 32] {
 
 /// The address the constraint derives, computed the way a client would.
 fn feed_address(id: &[u8; 32]) -> AccountId {
-    compute_pda(&OURS, &[id, &seed_from_str(FEED_ACCOUNT_SEED)])
+    feed_account_id(&OURS, id)
 }
 
 fn unregistered(id: &[u8; 32]) -> AccountWithMetadata {
@@ -70,10 +69,7 @@ fn unpublished_price(feed_at: &AccountId) -> AccountWithMetadata {
     AccountWithMetadata {
         account: Account::default(),
         is_authorized: false,
-        account_id: compute_pda(
-            &OURS,
-            &[feed_at.value(), &seed_from_str(PRICE_ACCOUNT_SEED)],
-        ),
+        account_id: price_account_id(&OURS, feed_at),
     }
 }
 
