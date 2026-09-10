@@ -5,9 +5,32 @@
 //! verification library from a consumer program, behind helpers ergonomic
 //! enough that switching modes does not change payload handling.
 //!
-//! # Not yet implemented
+//! # What is here
 //!
-//! Nothing here yet. The CLI and the mini-app in `kanon-app` both consume this
-//! crate rather than reimplementing its calls, so it lands before either.
-//! `TRACEABILITY.md` maps the work to its task.
+//! [`call`] builds a call to the aggregator: the instruction, and the accounts it
+//! needs in the order the program declares them. It is not a transport, and the
+//! module header says why that is a decision rather than an omission.
+//!
+//! [`feed`] is what makes that a switch rather than two APIs: one configuration
+//! and one price, so moving between modes changes which function a caller calls
+//! and not how it holds a payload or reads an answer.
 #![forbid(unsafe_code)]
+
+pub mod call;
+pub mod feed;
+pub mod pull;
+pub mod push;
+
+pub use call::{clock_account_id, Call};
+pub use feed::{Feed, Price};
+
+/// Where the aggregator's accounts live, re-exported rather than repeated.
+///
+/// A push consumer needs these before it can call [`push::read_price`]: it has to
+/// fetch the price account, which means deriving its address. Without them here
+/// that consumer would take a direct `aggregator-program` dependency alongside
+/// this crate, which is the duplication `address.rs` exists to end -- and its
+/// module doc has claimed this re-export since the day it was written.
+pub use aggregator_program::{
+    admin_config_id, feed_account_id, price_account_id, price_account_id_for_feed,
+};

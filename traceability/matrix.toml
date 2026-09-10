@@ -254,11 +254,16 @@ note = "M3-01 is the surface: one function over `verifier-core`'s own types, ret
 
 [[row]]
 id = "U1"
-status = "planned"
+status = "partial"
 tasks = ["M4-11"]
 implemented_in = ["kanon-sdk"]
-verified_by = []
-note = "The mode-switch ergonomics are the testable part: the same payload handling has to serve both paths."
+verified_by = [
+  "test:one_payload_handling_path_serves_both_modes",
+  "test:only_pull_can_say_how_many_signed",
+  "test:submit_price_hands_over_the_feed_its_price_account_and_the_clock",
+  "test:the_two_reads_agree_on_every_verdict_they_share",
+]
+note = "The mode-switch ergonomics are the testable part: the same payload handling has to serve both paths. \"Ergonomic\" is a judgement and \"the same code handles the payload either way\" is a property, so the SDK is built around one `Feed` -- `verifier-core`'s own `FeedConfig`, which both modes already verify through -- and one `Price`, and `one_payload_handling_path_serves_both_modes` states the property the only way that cannot be faked: a single `price_for` function taking the mode as an argument, which both assertions call. If the two modes needed different configurations, payload types or answers it would not compile. A push read off by one fails it. What a push reader cannot know is in the type rather than in a document: `Price::signers` is `Some` in pull and `None` in push, because the canonical account records the value, the pair, the timestamp and the source and no signer count -- so a consumer that needs to see the quorum itself is a consumer that wants pull mode. The account order each call hands over is asserted against `kanon-idl/aggregator-idl.json`, which is generated from the guest's own parameter list, rather than restated: a handler that gains, loses or reorders an account moves the IDL and moves the test. And `the_two_reads_agree_on_every_verdict_they_share` drives this crate's read and reference consumer A's over one account across seven cases, because two implementations meant to agree and never compared eventually stop -- it found one on its first run, where `Unavailable` meant \"empty data\" here and \"the whole account is default\" there. The push half is exercised against a sequencer: `the_push_path_verifies_and_publishes_across_a_real_sequencer` builds its submission with `kanon_sdk::call::submit_price`, so a wrong account order or an address the generated validator refuses fails on a chain rather than against a fixture. The row stays partial because the pull half is not -- the pull suite settles through reference consumer B's own program rather than through this crate -- and because the done gate asks for a CLI exercising both modes, which is M4-13 to M4-16."
 
 [[row]]
 id = "U2"

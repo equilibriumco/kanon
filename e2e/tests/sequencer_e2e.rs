@@ -61,11 +61,8 @@ use aggregator_program::{
     feed_account::FeedAccount,
     kanon_idl::{self, OraclePriceAccount},
     publish::REDSTONE_SOURCE_ID,
-    register::FEED_ACCOUNT_SEED,
-    submit::PRICE_ACCOUNT_SEED,
     Instruction,
 };
-use kanon_clock::CLOCK_ACCOUNT_ID;
 #[path = "support/chain.rs"]
 mod chain;
 use chain::{
@@ -338,11 +335,11 @@ async fn ensure_the_authority_is_established(chain: &Deployment) -> lee::Account
 }
 
 /// Registers one feed, and returns its account address.
-async fn ensure_the_feed_is_registered(
-    chain: &Deployment,
-    config_id: lee::AccountId,
-    feed: &Feed,
-) -> lee::AccountId {
+///
+/// Takes no config or price-account address any more: the SDK derives both from
+/// the program id and the feed id, which is the whole point of routing the call
+/// through it.
+async fn ensure_the_feed_is_registered(chain: &Deployment, feed: &Feed) -> lee::AccountId {
     let Deployment {
         client,
         program,
@@ -351,10 +348,7 @@ async fn ensure_the_feed_is_registered(
     } = chain;
     let (program, admin_id) = (*program, *admin_id);
     let id = feed.padded_id();
-    let feed_account_id = lee::AccountId::new(
-        *compute_pda(&program, &[&id, &seed_from_str(FEED_ACCOUNT_SEED)]).value(),
-    );
-    let price_account_id = price_account_id(program, feed_account_id);
+    let feed_account_id = into_lee(aggregator_program::feed_account_id(&program, &id));
 
     let signers: Vec<[u8; 20]> = SIGNER_SEEDS
         .iter()
@@ -377,21 +371,33 @@ async fn ensure_the_feed_is_registered(
         == Some(&expected);
 
     if !registered {
+        // Through the SDK, like the submission below. This is the call with the
+        // most accounts to get wrong -- four, and the config and the price account
+        // are both PDAs a caller cannot guess -- so it is the one most worth
+        // having a validator check rather than only the IDL.
+        let roster: Vec<verifier_core::SignerAddress> = signers
+            .iter()
+            .map(|address| verifier_core::SignerAddress(*address))
+            .collect();
+        let call = kanon_sdk::call::register_feed(
+            &program,
+            into_lee_core(admin_id),
+            &kanon_sdk::Feed {
+                feed_id: &id,
+                assets: verifier_core::AssetPair::new(feed.base, feed.quote),
+                decimals: DECIMALS,
+                max_age_ms: MAX_AGE_MS,
+                signers: &roster,
+                threshold: THRESHOLD,
+            },
+        );
         send_to_program(
             client,
             program,
-            vec![feed_account_id, admin_id, config_id, price_account_id],
+            call.accounts.iter().copied().map(into_lee).collect(),
             key,
             admin_id,
-            &Instruction::RegisterFeed {
-                feed_id: id,
-                base_asset: feed.base,
-                quote_asset: feed.quote,
-                decimals: DECIMALS,
-                max_age_ms: MAX_AGE_MS,
-                signers,
-                threshold: THRESHOLD,
-            },
+            &call.instruction,
         )
         .await;
     }
@@ -425,19 +431,31 @@ async fn ensure_the_feed_is_registered(
     feed_account_id
 }
 
-/// `for_public_pda(program, sha256(feed_account_id || zero_pad_32(seed)))`.
+/// `for_public_pda(program, sha256(feed_account_id || zero_pad_32(seed)))`, as
+/// `aggregator-program` derives it.
 ///
-/// Derived here rather than read back from anywhere, because that is what a
-/// caller has to do: the generated validator refuses any other address, and
-/// getting the 32-byte seed padding wrong derives a different one.
+/// Derived rather than read back from anywhere, because that is what a caller
+/// has to do: the generated validator refuses any other address. It used to be
+/// derived *here*, which made this suite one of the eleven places that wrote the
+/// formula out; the program publishes it now, so a wrong derivation is wrong in
+/// one place rather than in one more.
 fn price_account_id(program: ProgramId, feed_account_id: lee::AccountId) -> lee::AccountId {
-    lee::AccountId::new(
-        *compute_pda(
-            &program,
-            &[feed_account_id.value(), &seed_from_str(PRICE_ACCOUNT_SEED)],
-        )
-        .value(),
-    )
+    into_lee(aggregator_program::price_account_id(
+        &program,
+        &lee_core::account::AccountId::new(*feed_account_id.value()),
+    ))
+}
+
+/// The RPC client and the program crates each carry an `AccountId`, and they are
+/// different types from different crates. One conversion, here, rather than a
+/// `lee::AccountId::new(*x.value())` at every call site.
+fn into_lee(id: lee_core::account::AccountId) -> lee::AccountId {
+    lee::AccountId::new(*id.value())
+}
+
+/// And back, for the accounts a caller supplies rather than derives.
+fn into_lee_core(id: lee::AccountId) -> lee_core::account::AccountId {
+    lee_core::account::AccountId::new(*id.value())
 }
 
 /// Submits a payload signed for `round`, and returns the account it wrote.
@@ -461,19 +479,23 @@ async fn submit_and_read_back(
     let (program, admin_id) = (*program, *admin_id);
     let price_id = price_account_id(program, feed_account_id);
 
+    // Built by the SDK rather than assembled here, which is the point of the
+    // assertion: the account list is positional and the program's, and until now
+    // this suite wrote it out itself. If `kanon_sdk` ordered them wrongly, or
+    // derived an address the validator refuses, this send fails -- so a chain is
+    // what checks the SDK, not a fixture.
+    let call = kanon_sdk::call::submit_price(
+        &program,
+        &feed.padded_id(),
+        signed_payload(feed, round, value_scaled),
+    );
     send_to_program(
         client,
         program,
-        vec![
-            feed_account_id,
-            price_id,
-            lee::AccountId::new(CLOCK_ACCOUNT_ID),
-        ],
+        call.accounts.iter().copied().map(into_lee).collect(),
         key,
         admin_id,
-        &Instruction::SubmitPrice {
-            payload: signed_payload(feed, round, value_scaled),
-        },
+        &call.instruction,
     )
     .await;
 
@@ -541,7 +563,9 @@ async fn the_push_path_verifies_and_publishes_across_a_real_sequencer() {
         admin_id,
     };
     let client = &chain.client;
-    let config_id = ensure_the_authority_is_established(&chain).await;
+    // Establishing the authority is a precondition rather than a value now: the
+    // SDK derives the config account, so nothing downstream needs its address.
+    ensure_the_authority_is_established(&chain).await;
 
     // M2-11 and M2-12: every one of F7's five feeds, registered and then
     // published, on a chain. One loop rather than five tests, for the reason the
@@ -549,7 +573,7 @@ async fn the_push_path_verifies_and_publishes_across_a_real_sequencer() {
     let mut written: Vec<(lee::AccountId, lee::AccountId, OraclePriceAccount)> = Vec::new();
 
     for feed in &FEEDS {
-        let feed_account_id = ensure_the_feed_is_registered(&chain, config_id, feed).await;
+        let feed_account_id = ensure_the_feed_is_registered(&chain, feed).await;
         let price_id = price_account_id(program, feed_account_id);
 
         // Timestamped at the chain's own clock, which is what makes the run
