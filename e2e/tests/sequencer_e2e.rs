@@ -375,16 +375,21 @@ async fn ensure_the_feed_is_registered(chain: &Deployment, feed: &Feed) -> lee::
         // most accounts to get wrong -- four, and the config and the price account
         // are both PDAs a caller cannot guess -- so it is the one most worth
         // having a validator check rather than only the IDL.
+        let roster: Vec<verifier_core::SignerAddress> = signers
+            .iter()
+            .map(|address| verifier_core::SignerAddress(*address))
+            .collect();
         let call = kanon_sdk::call::register_feed(
             &program,
             into_lee_core(admin_id),
-            id,
-            feed.base,
-            feed.quote,
-            DECIMALS,
-            MAX_AGE_MS,
-            signers,
-            THRESHOLD,
+            &kanon_sdk::Feed {
+                feed_id: &id,
+                assets: verifier_core::AssetPair::new(feed.base, feed.quote),
+                decimals: DECIMALS,
+                max_age_ms: MAX_AGE_MS,
+                signers: &roster,
+                threshold: THRESHOLD,
+            },
         );
         send_to_program(
             client,

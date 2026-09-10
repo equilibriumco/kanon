@@ -18,12 +18,28 @@
 use std::collections::BTreeMap;
 
 use kanon_sdk::call;
+use kanon_sdk::Feed;
 use lee_core::account::AccountId;
 use lee_core::program::ProgramId;
+use verifier_core::{AssetPair, SignerAddress};
 
 const OURS: ProgramId = [7u32; 8];
 const ADMIN: [u8; 32] = [0xAD; 32];
 const FEED: [u8; 32] = [0xF3; 32];
+const SIGNERS: [SignerAddress; 1] = [SignerAddress([0x11; 20])];
+
+/// A registrable feed. Its contents do not matter to an account order; that it is
+/// one value rather than seven adjacent ones is the point.
+fn a_feed() -> Feed<'static> {
+    Feed {
+        feed_id: &FEED,
+        assets: AssetPair::new([0xB7; 32], [0x05; 32]),
+        decimals: 8,
+        max_age_ms: 60_000,
+        signers: &SIGNERS,
+        threshold: 1,
+    }
+}
 
 /// The account names each instruction declares, in order, straight from the IDL.
 fn declared() -> BTreeMap<String, Vec<String>> {
@@ -93,17 +109,7 @@ fn all_calls() -> BTreeMap<String, Vec<AccountId>> {
         ),
         (
             "register_feed",
-            call::register_feed(
-                &OURS,
-                admin,
-                FEED,
-                [0xB7; 32],
-                [0x05; 32],
-                8,
-                60_000,
-                vec![[0x11; 20]],
-                1,
-            ),
+            call::register_feed(&OURS, admin, &a_feed()),
         ),
         (
             "update_signer_set",
@@ -158,17 +164,7 @@ fn submit_price_hands_over_the_feed_its_price_account_and_the_clock() {
 
 #[test]
 fn register_feed_hands_over_the_feed_the_admin_the_config_and_the_price_account() {
-    let call = call::register_feed(
-        &OURS,
-        AccountId::new(ADMIN),
-        FEED,
-        [0xB7; 32],
-        [0x05; 32],
-        8,
-        60_000,
-        vec![[0x11; 20]],
-        1,
-    );
+    let call = call::register_feed(&OURS, AccountId::new(ADMIN), &a_feed());
     assert_matches_idl("register_feed", &call.accounts);
 }
 

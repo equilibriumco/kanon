@@ -29,6 +29,7 @@
 //! program defines; carrying it to a chain is the caller's, and the caller's
 //! choice of client is not ours to make.
 
+use crate::feed::Feed;
 use aggregator_program::{admin_config_id, feed_account_id, price_account_id, Instruction};
 use kanon_clock::CLOCK_ACCOUNT_ID;
 use lee_core::account::AccountId;
@@ -76,35 +77,35 @@ pub fn submit_price(program: &ProgramId, feed_id: &[u8; 32], payload: Vec<u8>) -
 ///
 /// Accounts: the feed, the admin, the admin config, the price account. **The
 /// admin must sign**, and is the account `config` names.
+///
+/// Takes the [`Feed`] this crate already centres on rather than its seven fields
+/// spread out, which is the same configuration a caller later reads and verifies
+/// with. That is worth more than the brevity: spread out, `feed_id`,
+/// `base_asset` and `quote_asset` sat adjacent and identically typed, and
+/// swapping the last two compiles. Registering a pair backwards does not fail
+/// here either — the aggregator stores what it is told — it fails later in a
+/// consumer as `AssetMismatch`, which sends an operator looking at the consumer.
+///
+/// The order inside a pair is still `AssetPair::new`'s to get right, and that is
+/// one constructor in `verifier-core` rather than a hazard repeated per call.
 #[must_use]
-#[allow(clippy::too_many_arguments)] // The registration's own shape; see `Instruction::RegisterFeed`.
-pub fn register_feed(
-    program: &ProgramId,
-    admin: AccountId,
-    feed_id: [u8; 32],
-    base_asset: [u8; 32],
-    quote_asset: [u8; 32],
-    decimals: u8,
-    max_age_ms: u64,
-    signers: Vec<[u8; SignerAddress::LEN]>,
-    threshold: u8,
-) -> Call {
-    let feed = feed_account_id(program, &feed_id);
+pub fn register_feed(program: &ProgramId, admin: AccountId, feed: &Feed<'_>) -> Call {
+    let account = feed_account_id(program, feed.feed_id);
     Call {
         instruction: Instruction::RegisterFeed {
-            feed_id,
-            base_asset,
-            quote_asset,
-            decimals,
-            max_age_ms,
-            signers,
-            threshold,
+            feed_id: *feed.feed_id,
+            base_asset: feed.assets.base,
+            quote_asset: feed.assets.quote,
+            decimals: feed.decimals,
+            max_age_ms: feed.max_age_ms,
+            signers: feed.signers.iter().map(|signer| signer.0).collect(),
+            threshold: feed.threshold,
         },
         accounts: vec![
-            feed,
+            account,
             admin,
             admin_config_id(program),
-            price_account_id(program, &feed),
+            price_account_id(program, &account),
         ],
     }
 }
