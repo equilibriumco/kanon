@@ -359,6 +359,9 @@ pub enum FetchError {
 
     #[error("{gateway}: answered {status}")]
     Status { gateway: String, status: u16 },
+
+    #[error("a gateway fetch did not run to completion: {0}")]
+    TaskFailed(String),
 }
 
 /// Fetches one gateway's `latest` response.
@@ -451,4 +454,70 @@ mod tests {
         assert!(parse_address("0xdEB2").is_err());
         assert!(parse_address("0xZZB22f54738d54976C4c0fe5ce6d408E40d88499").is_err());
     }
+}
+
+/// Which gateway answered, and what it said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answered {
+    /// The gateway that won, for the log line an operator reads.
+    pub gateway: String,
+    /// Its response body, for [`parse_latest`].
+    pub body: String,
+}
+
+/// Asks every gateway at once and takes the first that answers.
+///
+/// # Why parallel, and why first-success
+///
+/// The gateways serve the same data service, so this is **redundancy and not
+/// load-balancing**: one slow or broken gateway must not cost a round, and a
+/// round missed is a price that goes stale. Asking them in sequence would make
+/// the timeout of the first the latency floor of the whole fetch.
+///
+/// First success rather than first *response*: a gateway that answers 503
+/// immediately must not beat one that answers 200 a moment later, or the fastest
+/// broken gateway would win every round.
+///
+/// The losers are cancelled as soon as one wins -- returning drops the
+/// [`JoinSet`](tokio::task::JoinSet), which aborts what is still running. That
+/// matters more here than it usually would: the gateway ignores feed filtering
+/// and answers with every feed it serves, about 1.8 MB, so leaving three
+/// redundant transfers running would spend four times the bandwidth for nothing,
+/// every round, forever.
+///
+/// # Errors
+///
+/// Every gateway's error, in the order they failed, when none succeeded. All of
+/// them rather than the last: "which gateways are down" is the question an
+/// operator has, and the answer is the whole list. Returns an empty list only if
+/// asked with no gateways, which [`crate::RelayerConfig`] refuses to produce.
+pub async fn fetch_first_success(
+    client: &reqwest::Client,
+    gateways: &[String],
+    data_service: &str,
+) -> Result<Answered, Vec<FetchError>> {
+    let mut running = tokio::task::JoinSet::new();
+    for gateway in gateways {
+        let client = client.clone();
+        let gateway = gateway.clone();
+        let data_service = data_service.to_owned();
+        running.spawn(async move {
+            fetch_latest(&client, &gateway, &data_service)
+                .await
+                .map(|body| Answered { gateway, body })
+        });
+    }
+
+    let mut failures = Vec::with_capacity(gateways.len());
+    while let Some(joined) = running.join_next().await {
+        match joined {
+            Ok(Ok(answered)) => return Ok(answered),
+            Ok(Err(error)) => failures.push(error),
+            // Only reachable if a fetch task panicked, which is a bug here rather
+            // than a gateway being down -- recorded rather than swallowed, so it
+            // cannot look like every gateway failed.
+            Err(error) => failures.push(FetchError::TaskFailed(error.to_string())),
+        }
+    }
+    Err(failures)
 }
