@@ -7,6 +7,10 @@
 //! ```sh
 //! kanon-relayer /etc/kanon/relayer.toml
 //! ```
+//!
+//! `relayer.example.toml` beside this crate is a working starting point, with the
+//! reasoning for each value; `tests/example_config.rs` parses it, so it cannot
+//! drift from what the daemon accepts.
 
 use std::process::ExitCode;
 

@@ -1,0 +1,76 @@
+# An operator's configuration, with the reasoning for each value.
+#
+# Copy, edit, and pass the path:
+#
+#     kanon-relayer /etc/kanon/relayer.toml
+#
+# Every key is required. Unknown keys are refused rather than ignored, so a typo
+# fails at startup instead of leaving a default nobody chose quietly in place.
+#
+# `tests/example_config.rs` parses this file, so it cannot drift from what the
+# daemon accepts.
+
+[data_service]
+# The RedStone data service. Named rather than assumed: `FEEDS.md` records that
+# one roster of five signers covers all five feeds, and that this is a property
+# of the service rather than of these feeds.
+name = "redstone-primary-prod"
+
+# Every gateway that serves the data service above. Queried in parallel with the
+# first success taken (M4-03), so this is a redundancy list and not a fallback
+# order -- adding one lowers the chance a round is missed, it does not add
+# latency.
+#
+# Plaintext is refused except on loopback. The packages are signed, so TLS is not
+# what makes them trustworthy; what a plaintext gateway costs is that it tells
+# the network which feeds this relayer watches, and lets anyone on the path
+# withhold a round silently.
+gateways = [
+  "https://oracle-gateway-1.a.redstone.finance",
+  "https://oracle-gateway-2.a.redstone.finance",
+]
+
+[chain]
+# The sequencer to submit to.
+sequencer_url = "https://testnet.lez.logos.co"
+
+# The deployed aggregator's program id, as `TESTNET.md` publishes it. Not derived
+# from a build: the daemon submits to what is deployed, which is not necessarily
+# what this checkout would compile.
+program_id = "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7"
+
+[triggers]
+# Submit at least this often, whatever the price does.
+#
+# Fifteen minutes, which is `MAX_MAX_AGE_MS` -- the longest window a feed may
+# legally register. A heartbeat longer than the feed's own `max_age_ms` would let
+# the published price age out of validity between submissions, so this is a
+# ceiling rather than a preference. Lower it to match a feed registered with a
+# shorter window.
+heartbeat_ms = 900000
+
+# Submit early when the price moves this far from what is published, in basis
+# points out of 10000. 50 bps is 0.5%.
+#
+# The cost of lowering it is transactions; the cost of raising it is how stale a
+# consumer's price may be during a move, which is exactly when staleness matters.
+deviation_bps = 50
+
+# F7's five feeds, the ones M2-00 confirmed on `redstone-primary-prod` and M2-11
+# registered on the testnet. The id is the RedStone feed id, padded into 32 bytes
+# on chain; a feed registered here must already be registered on chain, or its
+# submissions have no account to write.
+[[feed]]
+id = "BTC"
+
+[[feed]]
+id = "ETH"
+
+[[feed]]
+id = "SOL"
+
+[[feed]]
+id = "XMR"
+
+[[feed]]
+id = "ZEC"
