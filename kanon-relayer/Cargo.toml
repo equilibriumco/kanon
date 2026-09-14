@@ -1,16 +1,68 @@
-# The headless relayer daemon. Not implemented yet.
+# The headless relayer daemon (M4-01 to M4-08, F8 and R4).
 #
-# A binary, not a library, because the requirement is specific: a Logos module
-# accompanied by a Logos Core headless CLI/daemon, runnable as a standalone
-# long-running process with no user-facing app. Equilibrium operates this one
-# under the SLA, so its logging, wallet monitoring and shutdown behaviour are
-# deliverables rather than conveniences.
+# A binary and a library, because the requirement is two things at once: a Logos
+# module accompanied by a Logos Core headless daemon, runnable as a standalone
+# long-running process with no user-facing app. The work lives in the library so
+# the daemon and the module shell are both thin over one implementation, which is
+# how `logos-chat-module` is arranged and what keeps the module packaging from
+# being a rewrite.
+#
+# Equilibrium operates this under the SLA, so its logging, wallet monitoring and
+# shutdown behaviour are deliverables rather than conveniences.
+#
+# # Its own workspace, and why
+#
+# The same argument `e2e/` makes, with a different dependency. This fetches over
+# HTTPS on a schedule, so it needs an async runtime and a TLS stack; submitting
+# will additionally need LEZ's typed RPC client, which is what took `e2e`'s
+# lockfile from 384 packages to 796 and introduced git sources `deny.toml` does
+# not allow the product. None of that is reachable from anything Kanon ships on
+# chain. Resolving it here keeps the delivered lockfile at 383 and the product's
+# source allowlist strict -- the cost `[M2-19:01]` measures, not paid twice.
+[workspace]
+members = ["."]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
 [package]
 name = "kanon-relayer"
 description = "Headless relayer: fetches signed RedStone packages from the DDL gateways and submits them to the adaptor"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 
 [dependencies]
-kanon-sdk.workspace = true
+# The push half of the adaptor's surface: the instruction set and the account
+# order, so the daemon builds a submission the way any other caller does rather
+# than restating it. A path dependency across the workspace boundary, which is
+# what `e2e` does for the same reason.
+kanon-sdk = { path = "../kanon-sdk", version = "0.1.0" }
+verifier-core = { path = "../verifier-core", version = "0.1.0" }
+
+# The daemon is a scheduler around I/O: gateways in parallel, a tick, a shutdown
+# that has to be prompt. `signal` is what makes the shutdown clean rather than a
+# process kill -- M4-08's requirement, and the reason it is in the skeleton.
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "signal", "sync"] }
+
+# Structured logging with reject reasons is M4-06 and a deliverable in its own
+# right, so the field-carrying logger goes in at the skeleton rather than being
+# retrofitted over `println!`.
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+# Configurable data service and feeds, which F8 asks for by name. TOML because an
+# operator edits this by hand.
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+
+thiserror = "2"
+
+[dev-dependencies]
+# `start_paused` drives the heartbeat without waiting for it: the loop's timing is
+# the thing under test, and a test that really slept a heartbeat would either be
+# slow or would test a heartbeat nobody runs in production.
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "signal", "sync", "test-util"] }

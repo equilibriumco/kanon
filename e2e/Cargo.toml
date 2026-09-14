@@ -15,7 +15,7 @@ publish = false
 # `jf-poseidon2` -> `jf-crhf` -- which took the product lockfile from 384
 # packages to 798 and introduced seven git sources `deny.toml` does not allow.
 # None of that is in anything Kanon ships: it is the harness that talks to a node
-# somebody else wrote. Resolving it here keeps the delivered lockfile at 384, the
+# somebody else wrote. Resolving it here keeps the delivered lockfile at 383, the
 # product's source allowlist strict, and the `build and test` job off an
 # eleven-minute compile of a node it never runs.
 #

@@ -33,7 +33,6 @@ members = [
   "kanon-clock",
   "kanon-idl",
   "kanon-sdk",
-  "kanon-relayer",
   "reference-consumers/aggregator-read",
   "reference-consumers/pull",
   "traceability",
@@ -53,6 +52,14 @@ exclude = [
   # which doubles the lockfile of everything that ships and needs git sources
   # `deny.toml` does not allow the product. `e2e/Cargo.toml` has the numbers.
   "e2e",
+
+  # The relayer daemon. Excluded for the same reason and a different dependency:
+  # it fetches over HTTPS and runs an async loop, so it wants tokio and an HTTP
+  # stack. Neither is reachable from anything Kanon ships on chain, and adding
+  # them here would put an async runtime and a TLS stack in the lockfile of the
+  # workspace whose whole job is to stay auditable -- the cost `[M2-19:01]`
+  # measures. `kanon-relayer/Cargo.toml` has the numbers.
+  "kanon-relayer",
 ]
 
 [workspace.package]

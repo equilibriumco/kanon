@@ -20,7 +20,7 @@ risc0-build.workspace = true
 # To read `[package.metadata.risc0]` below, so the guests configured for a container
 # build are the guests `risc0-build` builds rather than a second list beside it. Already
 # in the graph under `risc0-build`, so this is an edge and not a package: the count stays
-# at 384.
+# at 383.
 toml = "0.8.23"
 
 # For `tests/cost.rs`, which executes the guests it builds. Nothing here is a
@@ -44,7 +44,7 @@ hex = "0.4"
 # account, and the clock at the address the program is required to read. All
 # already in this workspace's graph, so no new package enters the lockfile --
 # only three dependency edges under `kanon-methods`, and the package count stays
-# at 384.
+# at 383.
 aggregator-program.workspace = true
 kanon-clock.workspace = true
 borsh = { workspace = true, features = ["derive"] }

@@ -1,18 +1,114 @@
-//! Headless RedStone-to-LEZ relayer daemon.
+//! The headless daemon: the Logos Core shell over [`kanon_relayer`].
 //!
-//! # Not yet implemented
+//! Takes one argument, the path to an operator's TOML configuration, and runs
+//! until the process is asked to stop. Everything it does is in the library, so
+//! the Logos module shell can be the same few lines against the same `Relayer`.
 //!
-//! Nothing here yet. The daemon comprises a Logos Core skeleton, the DDL fetch
-//! over parallel gateways with first-success selection, heartbeat and deviation
-//! triggers, retry and back-off, structured logging with reject reasons,
-//! wallet-balance monitoring, and clean shutdown with crash recovery.
-//! `TRACEABILITY.md` maps each to the requirement it satisfies and the task that
-//! delivers it.
+//! ```sh
+//! kanon-relayer /etc/kanon/relayer.toml
+//! ```
+//!
+//! `relayer.example.toml` beside this crate is a working starting point, with the
+//! reasoning for each value; `tests/example_config.rs` parses it, so it cannot
+//! drift from what the daemon accepts.
 
-fn main() {
-    eprintln!(
-        "kanon-relayer is a layout placeholder; the daemon is not implemented yet. \
-         See TRACEABILITY.md."
+use std::process::ExitCode;
+
+use kanon_relayer::{Relayer, RelayerConfig};
+
+fn main() -> ExitCode {
+    // JSON off a flag rather than always: an operator tailing a terminal wants
+    // lines, and a log shipper wants objects. M4-06 owns the field set; this is
+    // the seam it fills.
+    let json_logs = std::env::var("KANON_RELAYER_LOG_JSON").is_ok();
+    let filter = tracing_subscriber::EnvFilter::try_from_env("KANON_RELAYER_LOG")
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    if json_logs {
+        tracing_subscriber::fmt()
+            .json()
+            .with_env_filter(filter)
+            .init();
+    } else {
+        tracing_subscriber::fmt().with_env_filter(filter).init();
+    }
+
+    let Some(path) = std::env::args().nth(1) else {
+        eprintln!("usage: kanon-relayer <config.toml>");
+        return ExitCode::from(2);
+    };
+
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) => {
+            tracing::error!(path = %path, %error, "cannot read the config");
+            return ExitCode::from(2);
+        }
+    };
+
+    // Validated before the runtime starts, so a bad config costs a message and not
+    // a daemon that comes up and then fails on its first tick.
+    let config = match RelayerConfig::parse(&text) {
+        Ok(config) => config,
+        Err(error) => {
+            tracing::error!(path = %path, %error, "the config was refused");
+            return ExitCode::from(2);
+        }
+    };
+
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            tracing::error!(%error, "cannot start the async runtime");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let outcome = runtime.block_on(async { Relayer::new(config).run(shutdown_signal()).await });
+
+    tracing::info!(
+        ticks = outcome.ticks,
+        stopped_on_request = outcome.stopped_on_request,
+        "relayer stopped"
     );
-    std::process::exit(1);
+    ExitCode::SUCCESS
+}
+
+/// Resolves when the process is asked to stop.
+///
+/// Both signals, because the two arrive from different places and mean the same
+/// thing here: SIGINT from an operator's terminal, SIGTERM from a service manager
+/// or a container runtime. Treating only one of them as a stop is how a daemon
+/// ends up being killed instead of shut down -- the same reason
+/// `scripts/lez-sequencer.sh` stops the sequencer with SIGINT rather than a
+/// default `docker stop`.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut interrupt = match signal(SignalKind::interrupt()) {
+            Ok(stream) => stream,
+            Err(error) => {
+                tracing::error!(%error, "cannot listen for SIGINT");
+                return;
+            }
+        };
+        let mut terminate = match signal(SignalKind::terminate()) {
+            Ok(stream) => stream,
+            Err(error) => {
+                tracing::error!(%error, "cannot listen for SIGTERM");
+                return;
+            }
+        };
+        tokio::select! {
+            _ = interrupt.recv() => tracing::info!(signal = "SIGINT", "stop requested"),
+            _ = terminate.recv() => tracing::info!(signal = "SIGTERM", "stop requested"),
+        }
+    }
+
+    #[cfg(not(unix))]
+    {
+        if let Err(error) = tokio::signal::ctrl_c().await {
+            tracing::error!(%error, "cannot listen for ctrl-c");
+        }
+    }
 }

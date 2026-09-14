@@ -1,0 +1,138 @@
+//! Every rule `RelayerConfig::validate` enforces, one test each.
+//!
+//! Validation exists so a misconfiguration fails at startup with a reason instead
+//! of at the first tick, or worse, silently: `deny_unknown_fields` means a
+//! misspelled key is an error rather than a default quietly staying in place.
+
+use kanon_relayer::{ConfigError, RelayerConfig};
+
+/// A configuration that passes, so each test below can break exactly one thing.
+fn valid() -> String {
+    r#"
+[data_service]
+name = "redstone-primary-prod"
+gateways = ["https://oracle-gateway-1.a.redstone.finance"]
+
+[chain]
+sequencer_url = "https://testnet.lez.logos.co"
+program_id = "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7"
+
+[triggers]
+heartbeat_ms = 900000
+deviation_bps = 50
+
+[[feed]]
+id = "BTC"
+
+[[feed]]
+id = "ETH"
+"#
+    .to_owned()
+}
+
+#[test]
+fn the_example_configuration_is_accepted() {
+    let config = RelayerConfig::parse(&valid()).expect("the baseline config is valid");
+    assert_eq!(config.data_service.name, "redstone-primary-prod");
+    assert_eq!(config.feeds.len(), 2, "both feeds parsed");
+    assert_eq!(config.triggers.heartbeat_ms, 900_000);
+}
+
+#[test]
+fn a_misspelled_key_is_refused_rather_than_defaulted() {
+    // The whole reason for `deny_unknown_fields`: `heartbeat_ns` would otherwise
+    // leave `heartbeat_ms` missing, and a daemon running on a default nobody chose
+    // looks like it is working.
+    let text = valid().replace("heartbeat_ms", "heartbeat_ns");
+    assert!(matches!(
+        RelayerConfig::parse(&text),
+        Err(ConfigError::Syntax(_))
+    ));
+}
+
+#[test]
+fn a_data_service_with_no_gateways_is_refused() {
+    let text = valid().replace(
+        r#"gateways = ["https://oracle-gateway-1.a.redstone.finance"]"#,
+        "gateways = []",
+    );
+    assert_eq!(RelayerConfig::parse(&text), Err(ConfigError::NoGateways));
+}
+
+#[test]
+fn a_plaintext_gateway_is_refused_but_loopback_is_allowed() {
+    let insecure = valid().replace(
+        "https://oracle-gateway-1.a.redstone.finance",
+        "http://gateway.example",
+    );
+    assert_eq!(
+        RelayerConfig::parse(&insecure),
+        Err(ConfigError::InsecureGateway(
+            "http://gateway.example".to_owned()
+        ))
+    );
+
+    // The exemption a test gateway needs, and deliberately loopback only.
+    let loopback = valid().replace(
+        "https://oracle-gateway-1.a.redstone.finance",
+        "http://127.0.0.1:8080",
+    );
+    assert!(RelayerConfig::parse(&loopback).is_ok());
+}
+
+#[test]
+fn a_relayer_with_no_feeds_is_refused() {
+    let text = valid();
+    let without_feeds = &text[..text.find("[[feed]]").expect("the fixture has feeds")];
+    assert_eq!(
+        RelayerConfig::parse(without_feeds),
+        Err(ConfigError::NoFeeds)
+    );
+}
+
+#[test]
+fn the_same_feed_twice_is_refused_rather_than_silently_deduplicated() {
+    let text = valid().replace(r#"id = "ETH""#, r#"id = "BTC""#);
+    assert_eq!(
+        RelayerConfig::parse(&text),
+        Err(ConfigError::DuplicateFeed("BTC".to_owned()))
+    );
+}
+
+#[test]
+fn a_feed_id_longer_than_the_on_chain_padding_is_refused() {
+    // 33 bytes: one past what a padded feed id can hold, so it could never match
+    // an account and the daemon would relay into nothing.
+    let long = "X".repeat(33);
+    let text = valid().replace(r#"id = "ETH""#, &format!(r#"id = "{long}""#));
+    assert_eq!(
+        RelayerConfig::parse(&text),
+        Err(ConfigError::FeedIdTooLong(long, 33))
+    );
+}
+
+#[test]
+fn a_zero_heartbeat_is_refused() {
+    let text = valid().replace("heartbeat_ms = 900000", "heartbeat_ms = 0");
+    assert_eq!(RelayerConfig::parse(&text), Err(ConfigError::ZeroHeartbeat));
+}
+
+#[test]
+fn a_deviation_threshold_that_can_never_be_crossed_is_refused() {
+    for (bps, text) in [
+        (
+            0_u32,
+            valid().replace("deviation_bps = 50", "deviation_bps = 0"),
+        ),
+        (
+            10_000,
+            valid().replace("deviation_bps = 50", "deviation_bps = 10000"),
+        ),
+    ] {
+        assert_eq!(
+            RelayerConfig::parse(&text),
+            Err(ConfigError::DeviationOutOfRange(bps)),
+            "deviation_bps = {bps} should be refused"
+        );
+    }
+}
