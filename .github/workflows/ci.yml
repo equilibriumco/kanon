@@ -76,6 +76,7 @@ jobs:
           cargo fmt --all --manifest-path m0/Cargo.toml -- --check
           cargo fmt --all --manifest-path methods/guest/Cargo.toml -- --check
           cargo fmt --all --manifest-path e2e/Cargo.toml -- --check
+          cargo fmt --all --manifest-path kanon-relayer/Cargo.toml -- --check
           cargo fmt --all \
             --manifest-path reference-consumers/pull/guest/Cargo.toml -- --check
           cargo fmt --all \
@@ -104,6 +105,8 @@ jobs:
             --manifest-path m0/Cargo.toml -- -D warnings
           cargo clippy --release --workspace --all-targets --locked \
             --manifest-path e2e/Cargo.toml -- -D warnings
+          cargo clippy --release --workspace --all-targets --locked \
+            --manifest-path kanon-relayer/Cargo.toml -- -D warnings
           cargo clippy --release --workspace --all-targets --locked \
             --manifest-path methods/guest/Cargo.toml -- -D warnings
           cargo clippy --release --workspace --all-targets --locked \
@@ -137,6 +140,14 @@ jobs:
       # a stubbed ELF has no cycles to count. `guardrails.yml` runs it too.
       - name: cargo test
         run: cargo test --release --locked --workspace --exclude kanon-methods
+
+      # Its own workspace, so `--workspace` above does not reach it. Built and
+      # tested here rather than in a job of its own because it needs nothing the
+      # product build does not already have: no guest toolchain, no sequencer.
+      - name: cargo test (relayer)
+        run: |
+          cargo build --release --locked --manifest-path kanon-relayer/Cargo.toml
+          cargo test --release --locked --manifest-path kanon-relayer/Cargo.toml
 
   no-std:
     name: no_std
@@ -425,7 +436,8 @@ jobs:
             m0/cost-baseline/methods-mixed/guest \
             m0/lez-probe/methods-accelerated/guest \
             m0/lez-probe/methods-mixed/guest \
-            e2e
+            e2e \
+            kanon-relayer
           do
             echo "::group::cargo deny $ws"
             cargo deny --manifest-path "$ws/Cargo.toml" \
