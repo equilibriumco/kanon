@@ -1859,13 +1859,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kanon-relayer"
-version = "0.1.0"
-dependencies = [
- "kanon-sdk",
-]
-
-[[package]]
 name = "kanon-sdk"
 version = "0.1.0"
 dependencies = [

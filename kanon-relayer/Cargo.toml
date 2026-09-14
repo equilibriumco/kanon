@@ -17,7 +17,7 @@
 # will additionally need LEZ's typed RPC client, which is what took `e2e`'s
 # lockfile from 384 packages to 796 and introduced git sources `deny.toml` does
 # not allow the product. None of that is reachable from anything Kanon ships on
-# chain. Resolving it here keeps the delivered lockfile at 384 and the product's
+# chain. Resolving it here keeps the delivered lockfile at 383 and the product's
 # source allowlist strict -- the cost `[M2-19:01]` measures, not paid twice.
 [workspace]
 members = ["."]
