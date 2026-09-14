@@ -22,6 +22,11 @@
 //! M4-03 too: [`gateway::fetch_first_success`] asks every configured gateway at
 //! once and takes the first that answers, cancelling the rest.
 //!
+//! M4-04 is the [`triggers`] policy: heartbeat and deviation, decided from three
+//! numbers and nothing else. It is not wired into the tick, because there is
+//! nothing to submit yet -- and no task defines submission, which is worth
+//! raising rather than inventing.
+//!
 //! Not here yet, each with its own task: heartbeat and deviation triggers (M4-04), retry and
 //! back-off (M4-05), structured reject reasons (M4-06), wallet-balance monitoring
 //! (M4-07), and crash recovery (M4-08). The tick below says so out loud rather
@@ -30,11 +35,13 @@
 
 pub mod config;
 pub mod gateway;
+pub mod triggers;
 
 use std::future::Future;
 
 pub use config::{ConfigError, RelayerConfig};
 pub use gateway::{Answered, FetchError, PackageError, Reconstructed, SignedPackage};
+pub use triggers::{Decision, Published, Triggers};
 
 /// How a run ended, and what it did.
 ///
