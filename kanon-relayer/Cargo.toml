@@ -61,6 +61,23 @@ toml = "0.8"
 
 thiserror = "2"
 
+# HTTPS to the gateways. rustls rather than native-tls: no OpenSSL to find at
+# build or run time, which matters for a daemon shipped as a Logos module, and it
+# keeps the licence gate looking at Rust crates rather than a system library.
+# `json` is deliberately off -- the response needs `arbitrary_precision`, which is
+# a serde_json feature, and reqwest's own helper would parse it without.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+
+# `arbitrary_precision` is load-bearing, not a preference. The gateway renders
+# each value as a JSON number, and that rendering is lossy against the integer
+# the signature actually covers; parsing it through an f64 adds a second error on
+# top and can land the scaled product on the wrong side of the true value. The
+# raw digits are what `gateway::reconstruct` scales.
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+
+# Signatures arrive base64.
+base64 = "0.22"
+
 [dev-dependencies]
 # `start_paused` drives the heartbeat without waiting for it: the loop's timing is
 # the thing under test, and a test that really slept a heartbeat would either be

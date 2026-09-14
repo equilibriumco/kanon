@@ -15,7 +15,11 @@
 //! of the loop's shape and is expensive to retrofit onto a loop that cannot be
 //! interrupted.
 //!
-//! Not here yet, each with its own task: the DDL fetch (M4-02), parallel gateways
+//! M4-02 has landed: [`gateway`] fetches a data service's latest packages and
+//! recovers the exact integers their signatures cover. The tick does not call it
+//! yet -- deciding *when* to submit is M4-04.
+//!
+//! Not here yet, each with its own task: parallel gateways
 //! with first-success (M4-03), heartbeat and deviation triggers (M4-04), retry and
 //! back-off (M4-05), structured reject reasons (M4-06), wallet-balance monitoring
 //! (M4-07), and crash recovery (M4-08). The tick below says so out loud rather
@@ -23,10 +27,12 @@
 #![forbid(unsafe_code)]
 
 pub mod config;
+pub mod gateway;
 
 use std::future::Future;
 
 pub use config::{ConfigError, RelayerConfig};
+pub use gateway::{FetchError, PackageError, Reconstructed, SignedPackage};
 
 /// How a run ended, and what it did.
 ///
