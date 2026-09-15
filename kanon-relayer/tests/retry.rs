@@ -90,19 +90,6 @@ fn a_success_clears_the_streak_so_the_next_outage_starts_from_the_base() {
     );
 }
 
-#[test]
-fn a_streak_long_enough_to_overflow_stays_at_the_ceiling_rather_than_wrapping() {
-    // Wrapping to zero would read as a recovery that never happened, and the
-    // daemon would retry instantly against something that has been down for weeks.
-    let mut streak = Streak::new();
-    for _ in 0..3 {
-        streak.record_failure();
-    }
-    assert_eq!(streak.failures(), 3);
-
-    let mut saturated = Streak::new();
-    for _ in 0..40 {
-        saturated.record_failure();
-    }
-    assert!(saturated.failures() >= 40);
-}
+// The saturation case moved into a unit test in `src/retry.rs`: reaching u32::MAX
+// honestly means seeding the private field, and a loop of forty increments proved
+// nothing about it. Copilot on #79.

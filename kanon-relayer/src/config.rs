@@ -64,7 +64,9 @@ pub enum ConfigError {
     #[error(
         "retry max_ms is {max_ms} and heartbeat_ms is {heartbeat_ms}; a back-off at least as \
          long as the heartbeat does not delay a round, it skips one, and the published price \
-         ages out while the daemon waits on a gateway that is answering again"
+         ages out while the daemon waits on a gateway that is answering again. Set \
+         [retry].max_ms below the heartbeat -- the default of 60000 assumes a heartbeat \
+         measured in minutes"
     )]
     RetryCeilingOutlastsHeartbeat { max_ms: u64, heartbeat_ms: u64 },
 
@@ -158,8 +160,10 @@ const fn default_retry_base_ms() -> u64 {
     1_000
 }
 
-/// A minute, which is well inside any heartbeat an operator would configure and
-/// so cannot turn a delayed round into a skipped one.
+/// A minute: well inside a heartbeat measured in minutes, which is what F7's
+/// feeds want. A shorter heartbeat has to set its own ceiling, and validation
+/// says so rather than quietly clamping -- a back-off silently shortened is a
+/// daemon retrying faster than its operator asked.
 const fn default_retry_max_ms() -> u64 {
     60_000
 }
@@ -180,8 +184,13 @@ pub struct RelayerConfig {
     pub chain: Chain,
     pub triggers: Triggers,
     /// Optional in full: an operator who says nothing gets a second of back-off
-    /// growing to a minute, which is a reasonable answer for every deployment we
-    /// know of.
+    /// growing to a minute.
+    ///
+    /// That default suits a heartbeat measured in minutes, which is what F7's
+    /// feeds want. It is **not** valid for every configuration: the ceiling must
+    /// stay below the heartbeat, so a deployment with a heartbeat of a minute or
+    /// less has to set `max_ms` itself, and the daemon refuses to start until it
+    /// does. Copilot raised that the doc here previously implied otherwise.
     #[serde(default)]
     pub retry: Retry,
     #[serde(default, rename = "feed")]

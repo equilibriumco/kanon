@@ -118,3 +118,30 @@ impl Streak {
         self.failures
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Streak;
+
+    #[test]
+    fn a_streak_at_the_ceiling_stays_there_rather_than_wrapping_to_zero() {
+        // Copilot on #79: the integration test claimed to cover this and could not
+        // -- forty increments never approach u32::MAX, and its assertion would have
+        // passed even if the counter wrapped. Reaching the ceiling honestly means
+        // seeding the private field, which only a unit test can do.
+        //
+        // Wrapping here would read as a recovery that never happened: the daemon
+        // would go from its longest back-off to retrying instantly, against
+        // something that has been down for weeks.
+        let mut streak = Streak {
+            failures: u32::MAX - 1,
+        };
+        assert_eq!(streak.record_failure(), u32::MAX);
+        assert_eq!(streak.record_failure(), u32::MAX, "saturated, not wrapped");
+        assert_eq!(streak.record_failure(), u32::MAX);
+
+        // And a success still clears it, however long the outage was.
+        streak.record_success();
+        assert_eq!(streak.failures(), 0);
+    }
+}

@@ -13,57 +13,49 @@
 
 use crate::config;
 
-/// A price together with the scale it is on.
+/// A price in the representation the chain stores.
 ///
-/// The scale travels with the number because the two sides of a comparison come
-/// from different places: the candidate is scaled by `parse_latest` at the feed's
-/// configured decimals, and the published value is read off an account that
-/// carries its own. Two bare integers on different scales produce a *plausible*
-/// basis-point figure rather than an error -- a feed that holds through every
-/// move, or submits on every tick, with clean logs throughout. That is precisely
-/// the failure this module's header calls expensive to find, so the type refuses
-/// to let it happen. Raised by @diogofriggo reviewing #78.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Scaled {
-    value: u128,
-    decimals: u8,
-}
+/// **`Q64.64`, not a base-10 scale.** The canonical price account holds `price`
+/// as a 64.64 fixed-point number -- sixty-four binary fractional bits, no decimal
+/// exponent -- and `verifier-core` hands a verified round over in the same form
+/// through `VerifiedFeed::price`. `RedStone`'s own values arrive at a base-10
+/// scale instead, and `Value::to_q64_64` is what converts them; that conversion
+/// belongs there rather than here, because the library that verifies a round is
+/// the one that should say what the round is worth.
+///
+/// An earlier version of this type carried a `decimals` field and compared two
+/// values only when they agreed on it. That was wrong in a way a runtime check
+/// could not save: tagging a `Q64.64` account value with a base-10 exponent does
+/// not make it one, so the comparison either refused a legitimate pair or
+/// produced a ratio that meant nothing. Copilot caught it on #78, after
+/// @diogofriggo raised the underlying risk.
+///
+/// The newtype survives for the reason the check existed -- `decide` cannot be
+/// handed two bare integers whose representations nobody checked. Now there is
+/// one representation, so there is nothing left to disagree about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Q64(u128);
 
-impl Scaled {
-    /// A value at `decimals` decimal places.
+impl Q64 {
+    /// A value already in `Q64.64`: read off the price account, or taken from
+    /// `VerifiedFeed::price`.
     #[must_use]
-    pub const fn new(value: u128, decimals: u8) -> Self {
-        Self { value, decimals }
+    pub const fn from_q64_64(raw: u128) -> Self {
+        Self(raw)
     }
 
-    /// The integer, on its own scale.
+    /// The underlying fixed-point integer.
     #[must_use]
-    pub const fn value(self) -> u128 {
-        self.value
+    pub const fn raw(self) -> u128 {
+        self.0
     }
-
-    /// The scale it is on.
-    #[must_use]
-    pub const fn decimals(self) -> u8 {
-        self.decimals
-    }
-}
-
-/// Why a decision could not be made.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum TriggerError {
-    #[error(
-        "the published price is at {published} decimals and the candidate at {candidate}; \
-         comparing them would produce a plausible deviation rather than a true one"
-    )]
-    ScaleMismatch { published: u8, candidate: u8 },
 }
 
 /// What is currently published for a feed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Published {
-    /// The value on the price account, with the scale it is on.
-    pub price: Scaled,
+    /// The value on the price account, in the `Q64.64` it stores.
+    pub price: Q64,
     /// When it was observed, in milliseconds -- the account's `timestamp`, which
     /// is the round the price came from and not when the transaction landed.
     pub at_ms: u64,
@@ -119,40 +111,23 @@ impl Triggers {
     /// deviation_bps` -- because a threshold that a value can sit exactly on
     /// without firing is a threshold that never fires on a chain whose clock
     /// ticks in whole milliseconds.
-    /// # Errors
-    ///
-    /// [`TriggerError::ScaleMismatch`] when the two prices are not on the same
-    /// scale, rather than a deviation computed across them.
-    pub fn decide(
-        self,
-        published: Option<Published>,
-        candidate: Scaled,
-        now_ms: u64,
-    ) -> Result<Decision, TriggerError> {
+    #[must_use]
+    pub fn decide(self, published: Option<Published>, candidate: Q64, now_ms: u64) -> Decision {
         let Some(published) = published else {
-            return Ok(Decision::FirstPublication);
+            return Decision::FirstPublication;
         };
-        if published.price.decimals() != candidate.decimals() {
-            return Err(TriggerError::ScaleMismatch {
-                published: published.price.decimals(),
-                candidate: candidate.decimals(),
-            });
-        }
 
-        // Saturating, so a clock that went backwards -- a sequencer restart, an
-        // account read from a stale replica -- reads as "no time has passed"
-        // rather than panicking or wrapping into an enormous elapsed.
         let elapsed_ms = now_ms.saturating_sub(published.at_ms);
         if elapsed_ms >= self.heartbeat_ms {
-            return Ok(Decision::Heartbeat { elapsed_ms });
+            return Decision::Heartbeat { elapsed_ms };
         }
 
-        let bps = deviation_bps(published.price.value(), candidate.value());
+        let bps = deviation_bps(published.price.raw(), candidate.raw());
         if bps >= self.deviation_bps {
-            return Ok(Decision::Deviation { bps });
+            return Decision::Deviation { bps };
         }
 
-        Ok(Decision::Hold { elapsed_ms, bps })
+        Decision::Hold { elapsed_ms, bps }
     }
 }
 
@@ -166,11 +141,30 @@ fn deviation_bps(published: u128, candidate: u128) -> u32 {
         return u32::MAX;
     }
     let difference = published.abs_diff(candidate);
-    // Scale before dividing, so a move smaller than the published price is not
-    // truncated to zero. Saturating covers the case where the multiply would not
-    // fit, which can only mean a move far past any configurable threshold.
-    let scaled = difference
-        .checked_mul(10_000)
-        .map_or(u128::MAX, |scaled| scaled / published);
-    u32::try_from(scaled).unwrap_or(u32::MAX)
+
+    // Scaling before dividing keeps a move smaller than the published price from
+    // truncating to zero. When the scaling does not fit, the answer is *not*
+    // necessarily large: a difference too big to multiply, over a published price
+    // that is also enormous, can still be a few basis points. Saturating there
+    // would fire every threshold on a price that barely moved -- Copilot caught
+    // that on #78. So the overflow path does the same arithmetic the long way,
+    // whole part and remainder apart, rather than giving up.
+    let bps = if let Some(scaled) = difference.checked_mul(10_000) {
+        scaled / published
+    } else {
+        {
+            let whole = difference / published;
+            let remainder = difference % published;
+            // `remainder < published`, so this term is below 10_000 and only the
+            // whole part can be large. Dividing the denominator first avoids the
+            // multiply that has just overflowed.
+            let fraction = if published >= 10_000 {
+                remainder / (published / 10_000)
+            } else {
+                remainder.saturating_mul(10_000) / published
+            };
+            whole.saturating_mul(10_000).saturating_add(fraction)
+        }
+    };
+    u32::try_from(bps).unwrap_or(u32::MAX)
 }
