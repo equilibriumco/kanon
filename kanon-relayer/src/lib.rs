@@ -35,12 +35,14 @@
 
 pub mod config;
 pub mod gateway;
+pub mod retry;
 pub mod triggers;
 
 use std::future::Future;
 
 pub use config::{ConfigError, RelayerConfig};
 pub use gateway::{Answered, FetchError, PackageError, Reconstructed, SignedPackage};
+pub use retry::{Backoff, Streak};
 pub use triggers::{Decision, Published, Scaled, TriggerError, Triggers};
 
 /// How a run ended, and what it did.

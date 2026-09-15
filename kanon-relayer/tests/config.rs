@@ -168,3 +168,46 @@ fn a_timeout_that_could_outlast_the_round_it_is_for_is_refused() {
         );
     }
 }
+
+#[test]
+fn retry_settings_default_when_an_operator_says_nothing() {
+    let config = RelayerConfig::parse(&valid()).expect("the baseline omits [retry]");
+    assert_eq!(config.retry.base_ms, 1_000);
+    assert_eq!(config.retry.max_ms, 60_000);
+}
+
+#[test]
+fn a_zero_retry_base_is_refused() {
+    let text = valid() + "\n[retry]\nbase_ms = 0\nmax_ms = 60000\n";
+    assert_eq!(RelayerConfig::parse(&text), Err(ConfigError::ZeroRetryBase));
+}
+
+#[test]
+fn a_ceiling_below_the_first_wait_is_refused() {
+    let text = valid() + "\n[retry]\nbase_ms = 5000\nmax_ms = 1000\n";
+    assert_eq!(
+        RelayerConfig::parse(&text),
+        Err(ConfigError::RetryCeilingBelowBase {
+            base_ms: 5_000,
+            max_ms: 1_000
+        })
+    );
+}
+
+#[test]
+fn a_back_off_that_could_swallow_a_round_is_refused() {
+    // A ceiling at or past the heartbeat does not delay a round, it skips one:
+    // the published price ages out while the daemon waits on a gateway that is
+    // answering again.
+    for max_ms in [900_000_u64, 900_001] {
+        let text = valid() + &format!("\n[retry]\nbase_ms = 1000\nmax_ms = {max_ms}\n");
+        assert_eq!(
+            RelayerConfig::parse(&text),
+            Err(ConfigError::RetryCeilingOutlastsHeartbeat {
+                max_ms,
+                heartbeat_ms: 900_000
+            }),
+            "max_ms = {max_ms} should be refused against a 900000 ms heartbeat"
+        );
+    }
+}

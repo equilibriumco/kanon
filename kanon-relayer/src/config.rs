@@ -52,6 +52,22 @@ pub enum ConfigError {
     #[error("timeout_ms is zero, so no gateway could ever answer in time")]
     ZeroTimeout,
 
+    #[error("retry base_ms is zero, which would retry a failed round without pausing")]
+    ZeroRetryBase,
+
+    #[error(
+        "retry max_ms is {max_ms} and base_ms is {base_ms}; a ceiling below the first wait \
+         is not a ceiling"
+    )]
+    RetryCeilingBelowBase { base_ms: u64, max_ms: u64 },
+
+    #[error(
+        "retry max_ms is {max_ms} and heartbeat_ms is {heartbeat_ms}; a back-off at least as \
+         long as the heartbeat does not delay a round, it skips one, and the published price \
+         ages out while the daemon waits on a gateway that is answering again"
+    )]
+    RetryCeilingOutlastsHeartbeat { max_ms: u64, heartbeat_ms: u64 },
+
     #[error(
         "timeout_ms is {timeout_ms} and heartbeat_ms is {heartbeat_ms}; a fetch allowed to \
          outlast the round it is for would still be running when the next one is due"
@@ -115,6 +131,39 @@ pub struct Triggers {
     pub deviation_bps: u32,
 }
 
+/// What happens after a round fails.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Retry {
+    /// The wait after the first failure. Each failure after doubles it.
+    #[serde(default = "default_retry_base_ms")]
+    pub base_ms: u64,
+    /// The ceiling on that growth.
+    #[serde(default = "default_retry_max_ms")]
+    pub max_ms: u64,
+}
+
+impl Default for Retry {
+    fn default() -> Self {
+        Self {
+            base_ms: default_retry_base_ms(),
+            max_ms: default_retry_max_ms(),
+        }
+    }
+}
+
+/// A second: long enough not to hammer a gateway that just failed, short enough
+/// that a single blip costs nothing.
+const fn default_retry_base_ms() -> u64 {
+    1_000
+}
+
+/// A minute, which is well inside any heartbeat an operator would configure and
+/// so cannot turn a delayed round into a skipped one.
+const fn default_retry_max_ms() -> u64 {
+    60_000
+}
+
 /// One feed to relay.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -130,6 +179,11 @@ pub struct RelayerConfig {
     pub data_service: DataService,
     pub chain: Chain,
     pub triggers: Triggers,
+    /// Optional in full: an operator who says nothing gets a second of back-off
+    /// growing to a minute, which is a reasonable answer for every deployment we
+    /// know of.
+    #[serde(default)]
+    pub retry: Retry,
     #[serde(default, rename = "feed")]
     pub feeds: Vec<Feed>,
 }
@@ -179,6 +233,21 @@ impl RelayerConfig {
         }
         if self.data_service.timeout_ms == 0 {
             return Err(ConfigError::ZeroTimeout);
+        }
+        if self.retry.base_ms == 0 {
+            return Err(ConfigError::ZeroRetryBase);
+        }
+        if self.retry.max_ms < self.retry.base_ms {
+            return Err(ConfigError::RetryCeilingBelowBase {
+                base_ms: self.retry.base_ms,
+                max_ms: self.retry.max_ms,
+            });
+        }
+        if self.retry.max_ms >= self.triggers.heartbeat_ms {
+            return Err(ConfigError::RetryCeilingOutlastsHeartbeat {
+                max_ms: self.retry.max_ms,
+                heartbeat_ms: self.triggers.heartbeat_ms,
+            });
         }
         if self.data_service.timeout_ms >= self.triggers.heartbeat_ms {
             return Err(ConfigError::TimeoutOutlastsHeartbeat {

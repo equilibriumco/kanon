@@ -29,6 +29,13 @@ program_id = "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7"
 heartbeat_ms = {heartbeat_ms}
 deviation_bps = 50
 
+# Below every heartbeat these tests use, for the same reason `timeout_ms` is: the
+# daemon refuses a back-off ceiling that could swallow a round, and the defaults
+# are sized for a realistic heartbeat rather than a one-second one.
+[retry]
+base_ms = 10
+max_ms = 50
+
 [[feed]]
 id = "BTC"
 "#

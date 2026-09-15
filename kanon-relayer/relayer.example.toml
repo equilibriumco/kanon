@@ -64,6 +64,20 @@ heartbeat_ms = 900000
 # consumer's price may be during a move, which is exactly when staleness matters.
 deviation_bps = 50
 
+# What happens after a round fails. Optional in full: omit the section and a
+# failure waits a second, then two, then four, to a minute.
+#
+# The ceiling has to stay below the heartbeat, and the daemon refuses a config
+# where it does not -- a back-off at least as long as the heartbeat does not delay
+# a round, it skips one, and the published price ages out while the daemon is
+# waiting on a gateway that has already come back.
+#
+# A round that succeeds clears the count, so a week of brief blips does not leave
+# the daemon coming back slower each time.
+[retry]
+base_ms = 1000
+max_ms = 60000
+
 # F7's five feeds, the ones M2-00 confirmed on `redstone-primary-prod` and M2-11
 # registered on the testnet. The id is the RedStone feed id, padded into 32 bytes
 # on chain; a feed registered here must already be registered on chain, or its
