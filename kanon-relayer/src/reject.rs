@@ -29,9 +29,25 @@ use crate::triggers::TriggerError;
 pub enum Reason {
     /// A gateway could not be reached, or gave up part-way.
     GatewayUnreachable,
-    /// A gateway answered, with something other than success.
+    /// A gateway answered with a status that retrying may clear: a 5xx, or one of
+    /// the 4xx that mean *not now* rather than *not ever*.
     GatewayRejected,
-    /// A gateway accepted and then did not answer in time.
+    /// A gateway answered with a status no amount of retrying will change -- a
+    /// wrong URL, a revoked credential, a data service that no longer exists.
+    ///
+    /// Separated from [`Self::GatewayRejected`] because the back-off cannot fix
+    /// it and an operator has to. Copilot raised on #80 that folding every
+    /// non-success status into one transient reason means a mistyped gateway is
+    /// treated as weather and may never page anyone.
+    GatewayRefused,
+    /// A gateway did not answer within the configured timeout.
+    ///
+    /// The timeout spans the whole request, connection included, so this does not
+    /// promise the connection was ever established -- only that nothing came back
+    /// in time. A connection that *failed* rather than stalled reads as
+    /// [`Self::GatewayUnreachable`], because `reqwest` marks it, and that is the
+    /// distinction the classification can actually make. Copilot on #80 caught
+    /// the earlier wording claiming more than that.
     GatewayTimeout,
     /// A fetch task did not run to completion. A bug here, not an outage.
     FetchInternal,
@@ -60,6 +76,7 @@ impl Reason {
         match self {
             Self::GatewayUnreachable => "gateway_unreachable",
             Self::GatewayRejected => "gateway_rejected",
+            Self::GatewayRefused => "gateway_refused",
             Self::GatewayTimeout => "gateway_timeout",
             Self::FetchInternal => "fetch_internal",
             Self::PackageSignatureMalformed => "package_signature_malformed",
@@ -80,7 +97,8 @@ impl Reason {
     pub const fn is_transient(self) -> bool {
         match self {
             Self::GatewayUnreachable | Self::GatewayRejected | Self::GatewayTimeout => true,
-            Self::FetchInternal
+            Self::GatewayRefused
+            | Self::FetchInternal
             | Self::PackageSignatureMalformed
             | Self::PackageSignerMalformed
             | Self::PackageValueMalformed
@@ -93,17 +111,21 @@ impl Reason {
 impl From<&FetchError> for Reason {
     fn from(error: &FetchError) -> Self {
         match error {
-            // `reqwest` folds every transport failure into one type, and the
-            // timeout is the one an operator reads differently: it means the
-            // gateway accepted and then went quiet, not that it was unreachable.
+            // `reqwest` folds every transport failure into one type. A failure to
+            // establish the connection is checked first and wins: the timeout
+            // covers the connect phase too, so a connection that timed out would
+            // otherwise read as a gateway that answered and went quiet, which is a
+            // different thing to an operator.
             FetchError::Transport { source, .. } => {
-                if source.is_timeout() {
+                if source.is_connect() {
+                    Self::GatewayUnreachable
+                } else if source.is_timeout() {
                     Self::GatewayTimeout
                 } else {
                     Self::GatewayUnreachable
                 }
             }
-            FetchError::Status { .. } => Self::GatewayRejected,
+            FetchError::Status { status, .. } => classify_status(*status),
             FetchError::TaskFailed(_) => Self::FetchInternal,
         }
     }
@@ -129,6 +151,20 @@ impl From<TriggerError> for Reason {
         match error {
             TriggerError::ScaleMismatch { .. } => Self::ScaleMismatch,
         }
+    }
+}
+
+/// Which statuses a back-off can clear, and which need a person.
+///
+/// 5xx is the server having a bad day and is exactly what retrying is for. Most
+/// 4xx is this daemon asking for something that does not exist or is not allowed,
+/// and no amount of back-off changes that. The two exceptions are the 4xx that
+/// explicitly mean *later*: 408 and 429.
+const fn classify_status(status: u16) -> Reason {
+    match status {
+        408 | 429 => Reason::GatewayRejected,
+        400..=499 => Reason::GatewayRefused,
+        _ => Reason::GatewayRejected,
     }
 }
 

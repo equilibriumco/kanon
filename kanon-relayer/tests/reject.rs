@@ -8,15 +8,16 @@
 use std::collections::BTreeSet;
 
 use kanon_relayer::{
-    gateway::{self, PackageError},
+    gateway::{self, FetchError, PackageError},
     reject::Reason,
     triggers::TriggerError,
 };
 
 /// Every variant, so the tests below cannot quietly miss one.
-const EVERY_REASON: [Reason; 9] = [
+const EVERY_REASON: [Reason; 10] = [
     Reason::GatewayUnreachable,
     Reason::GatewayRejected,
+    Reason::GatewayRefused,
     Reason::GatewayTimeout,
     Reason::FetchInternal,
     Reason::PackageSignatureMalformed,
@@ -36,6 +37,7 @@ fn the_codes_are_stable() {
         [
             "gateway_unreachable",
             "gateway_rejected",
+            "gateway_refused",
             "gateway_timeout",
             "fetch_internal",
             "package_signature_malformed",
@@ -174,4 +176,60 @@ async fn a_gateway_that_is_not_listening_reads_as_unreachable() {
         .expect_err("nothing is listening");
 
     assert_eq!(Reason::from(&error), Reason::GatewayUnreachable);
+}
+
+#[test]
+fn a_status_no_retry_can_fix_is_not_treated_as_weather() {
+    // Copilot on #80. Folding every non-success status into one transient reason
+    // means a mistyped gateway URL or a revoked credential is classified as
+    // weather -- the back-off absorbs it quietly and it may never page anyone,
+    // even though nothing will ever clear it.
+    for status in [400_u16, 401, 403, 404, 410, 451] {
+        let error = FetchError::Status {
+            gateway: "https://gw.example".to_owned(),
+            status,
+        };
+        let reason = Reason::from(&error);
+        assert_eq!(
+            reason,
+            Reason::GatewayRefused,
+            "{status} should be permanent"
+        );
+        assert!(
+            !reason.is_transient(),
+            "{status} cannot be cleared by retrying"
+        );
+    }
+}
+
+#[test]
+fn a_status_that_means_later_rather_than_never_stays_transient() {
+    // The two 4xx that explicitly mean "not now": back-off is exactly the right
+    // response to both, and classifying them as permanent would page an operator
+    // for a gateway that is merely busy.
+    for status in [408_u16, 429] {
+        let error = FetchError::Status {
+            gateway: "https://gw.example".to_owned(),
+            status,
+        };
+        let reason = Reason::from(&error);
+        assert_eq!(
+            reason,
+            Reason::GatewayRejected,
+            "{status} should be transient"
+        );
+        assert!(reason.is_transient());
+    }
+}
+
+#[test]
+fn server_errors_are_what_the_back_off_is_for() {
+    for status in [500_u16, 502, 503, 504] {
+        let error = FetchError::Status {
+            gateway: "https://gw.example".to_owned(),
+            status,
+        };
+        assert_eq!(Reason::from(&error), Reason::GatewayRejected);
+        assert!(Reason::from(&error).is_transient());
+    }
 }
