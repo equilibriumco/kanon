@@ -22,7 +22,6 @@
 //! which is the only reliable way to keep a taxonomy complete.
 
 use crate::gateway::{FetchError, PackageError};
-use crate::triggers::TriggerError;
 
 /// The closed set of reasons the daemon refuses or drops something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -61,8 +60,6 @@ pub enum Reason {
     /// signature it claims. The package cannot be assembled into bytes a verifier
     /// would accept.
     PackageUnverifiable,
-    /// Two prices on different scales were about to be compared.
-    ScaleMismatch,
 }
 
 impl Reason {
@@ -83,7 +80,6 @@ impl Reason {
             Self::PackageSignerMalformed => "package_signer_malformed",
             Self::PackageValueMalformed => "package_value_malformed",
             Self::PackageUnverifiable => "package_unverifiable",
-            Self::ScaleMismatch => "scale_mismatch",
         }
     }
 
@@ -102,8 +98,7 @@ impl Reason {
             | Self::PackageSignatureMalformed
             | Self::PackageSignerMalformed
             | Self::PackageValueMalformed
-            | Self::PackageUnverifiable
-            | Self::ScaleMismatch => false,
+            | Self::PackageUnverifiable => false,
         }
     }
 }
@@ -142,14 +137,6 @@ impl From<&PackageError> for Reason {
                 Self::PackageValueMalformed
             }
             PackageError::NoCandidateVerifies(_) => Self::PackageUnverifiable,
-        }
-    }
-}
-
-impl From<TriggerError> for Reason {
-    fn from(error: TriggerError) -> Self {
-        match error {
-            TriggerError::ScaleMismatch { .. } => Self::ScaleMismatch,
         }
     }
 }

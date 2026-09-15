@@ -10,11 +10,10 @@ use std::collections::BTreeSet;
 use kanon_relayer::{
     gateway::{self, FetchError, PackageError},
     reject::Reason,
-    triggers::TriggerError,
 };
 
 /// Every variant, so the tests below cannot quietly miss one.
-const EVERY_REASON: [Reason; 10] = [
+const EVERY_REASON: [Reason; 9] = [
     Reason::GatewayUnreachable,
     Reason::GatewayRejected,
     Reason::GatewayRefused,
@@ -24,7 +23,6 @@ const EVERY_REASON: [Reason; 10] = [
     Reason::PackageSignerMalformed,
     Reason::PackageValueMalformed,
     Reason::PackageUnverifiable,
-    Reason::ScaleMismatch,
 ];
 
 #[test]
@@ -44,7 +42,6 @@ fn the_codes_are_stable() {
             "package_signer_malformed",
             "package_value_malformed",
             "package_unverifiable",
-            "scale_mismatch",
         ]
     );
 }
@@ -100,15 +97,6 @@ fn every_package_failure_maps_to_the_reason_an_operator_would_group_by() {
     for (error, expected) in cases {
         assert_eq!(Reason::from(&error), expected, "for {error:?}");
     }
-}
-
-#[test]
-fn a_scale_mismatch_is_its_own_reason() {
-    let error = TriggerError::ScaleMismatch {
-        published: 8,
-        candidate: 18,
-    };
-    assert_eq!(Reason::from(error), Reason::ScaleMismatch);
 }
 
 #[test]
