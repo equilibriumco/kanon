@@ -72,6 +72,9 @@ deviation_bps = 50
 # a round, it skips one, and the published price ages out while the daemon is
 # waiting on a gateway that has already come back.
 #
+# So the 60s default assumes a heartbeat measured in minutes, as below. A shorter
+# heartbeat must set max_ms itself; the daemon will not start until it does.
+#
 # A round that succeeds clears the count, so a week of brief blips does not leave
 # the daemon coming back slower each time.
 [retry]
