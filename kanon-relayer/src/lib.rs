@@ -41,7 +41,7 @@ use std::future::Future;
 
 pub use config::{ConfigError, RelayerConfig};
 pub use gateway::{Answered, FetchError, PackageError, Reconstructed, SignedPackage};
-pub use triggers::{Decision, Published, Scaled, TriggerError, Triggers};
+pub use triggers::{Decision, Published, Triggers, Q64};
 
 /// How a run ended, and what it did.
 ///
