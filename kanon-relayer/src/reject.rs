@@ -1,0 +1,174 @@
+//! Why something was refused, in a word an operator can grep for (M4-06).
+//!
+//! Equilibrium operates this daemon under the SLA, so its logs are a deliverable
+//! rather than a convenience. The question they have to answer at three in the
+//! morning is always the same -- *why did this feed stop publishing* -- and the
+//! answer has to survive being read by someone who did not write the code, six
+//! months later, through a log shipper that only kept the fields.
+//!
+//! So every rejection carries a [`Reason`]: a short, stable code emitted as the
+//! `reason` field. Prose belongs in the message beside it, where it can be
+//! improved without breaking a dashboard; the code is the part nothing may change
+//! casually. A free-text message is not a taxonomy -- it drifts one word at a
+//! time until the alert that matched it stops firing, and nobody notices until
+//! the outage it was meant to catch.
+//!
+//! # Why a conversion rather than a field on each error
+//!
+//! The errors already say what went wrong, in sentences aimed at a person. This
+//! maps each of them onto the small closed set an operator groups by. The matches
+//! below are exhaustive on purpose: adding a variant to [`PackageError`] or
+//! [`FetchError`] without deciding how an operator should see it stops compiling,
+//! which is the only reliable way to keep a taxonomy complete.
+
+use crate::gateway::{FetchError, PackageError};
+use crate::triggers::TriggerError;
+
+/// The closed set of reasons the daemon refuses or drops something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Reason {
+    /// A gateway could not be reached, or gave up part-way.
+    GatewayUnreachable,
+    /// A gateway answered, with something other than success.
+    GatewayRejected,
+    /// A gateway accepted and then did not answer in time.
+    GatewayTimeout,
+    /// A fetch task did not run to completion. A bug here, not an outage.
+    FetchInternal,
+    /// A package's signature was not the shape a signature is.
+    PackageSignatureMalformed,
+    /// A package named a signer that is not an address.
+    PackageSignerMalformed,
+    /// A package's value was not a number this can scale.
+    PackageValueMalformed,
+    /// No candidate value the gateway's rendering could stand for produced the
+    /// signature it claims. The package cannot be assembled into bytes a verifier
+    /// would accept.
+    PackageUnverifiable,
+    /// Two prices on different scales were about to be compared.
+    ScaleMismatch,
+}
+
+impl Reason {
+    /// The stable code, emitted as the `reason` field.
+    ///
+    /// Changing one of these strings breaks every alert and dashboard built on
+    /// it, so `the_codes_are_stable` pins them: a rename has to be deliberate
+    /// enough to edit a test that says so.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::GatewayUnreachable => "gateway_unreachable",
+            Self::GatewayRejected => "gateway_rejected",
+            Self::GatewayTimeout => "gateway_timeout",
+            Self::FetchInternal => "fetch_internal",
+            Self::PackageSignatureMalformed => "package_signature_malformed",
+            Self::PackageSignerMalformed => "package_signer_malformed",
+            Self::PackageValueMalformed => "package_value_malformed",
+            Self::PackageUnverifiable => "package_unverifiable",
+            Self::ScaleMismatch => "scale_mismatch",
+        }
+    }
+
+    /// Whether this is something an operator can act on.
+    ///
+    /// The distinction a page at 3am turns on. A gateway being unreachable is
+    /// weather: it passes, and the back-off is the response. A package that no
+    /// candidate verifies is not weather -- it means the gateway is serving
+    /// something this daemon cannot use, which stays broken until someone looks.
+    #[must_use]
+    pub const fn is_transient(self) -> bool {
+        match self {
+            Self::GatewayUnreachable | Self::GatewayRejected | Self::GatewayTimeout => true,
+            Self::FetchInternal
+            | Self::PackageSignatureMalformed
+            | Self::PackageSignerMalformed
+            | Self::PackageValueMalformed
+            | Self::PackageUnverifiable
+            | Self::ScaleMismatch => false,
+        }
+    }
+}
+
+impl From<&FetchError> for Reason {
+    fn from(error: &FetchError) -> Self {
+        match error {
+            // `reqwest` folds every transport failure into one type, and the
+            // timeout is the one an operator reads differently: it means the
+            // gateway accepted and then went quiet, not that it was unreachable.
+            FetchError::Transport { source, .. } => {
+                if source.is_timeout() {
+                    Self::GatewayTimeout
+                } else {
+                    Self::GatewayUnreachable
+                }
+            }
+            FetchError::Status { .. } => Self::GatewayRejected,
+            FetchError::TaskFailed(_) => Self::FetchInternal,
+        }
+    }
+}
+
+impl From<&PackageError> for Reason {
+    fn from(error: &PackageError) -> Self {
+        match error {
+            PackageError::SignatureNotBase64(_) | PackageError::SignatureWrongLength(_) => {
+                Self::PackageSignatureMalformed
+            }
+            PackageError::SignerAddressMalformed(_) => Self::PackageSignerMalformed,
+            PackageError::ValueMalformed(_) | PackageError::ValueTooLarge(_, _) => {
+                Self::PackageValueMalformed
+            }
+            PackageError::NoCandidateVerifies(_) => Self::PackageUnverifiable,
+        }
+    }
+}
+
+impl From<TriggerError> for Reason {
+    fn from(error: TriggerError) -> Self {
+        match error {
+            TriggerError::ScaleMismatch { .. } => Self::ScaleMismatch,
+        }
+    }
+}
+
+/// Emits one structured line per package a gateway served that could not be used.
+///
+/// One line each rather than a count, because the feed and the reason are what an
+/// operator groups by, and a count of four hides that all four were the same
+/// signer. The prose goes in `detail`, where it can be reworded without breaking
+/// anything that matched on `reason`.
+pub fn log_rejections(rejections: &[(String, PackageError)]) {
+    for (feed, error) in rejections {
+        let reason = Reason::from(error);
+        tracing::warn!(
+            feed = %feed,
+            reason = reason.code(),
+            transient = reason.is_transient(),
+            detail = %error,
+            "a package the gateway served could not be used"
+        );
+    }
+}
+
+/// Emits one structured line per gateway that failed, and one summary.
+///
+/// The summary exists because "every gateway failed" is a different event from
+/// "a gateway failed", and only the first means the round produced nothing.
+pub fn log_fetch_failures(failures: &[FetchError]) {
+    for error in failures {
+        let reason = Reason::from(error);
+        tracing::warn!(
+            reason = reason.code(),
+            transient = reason.is_transient(),
+            detail = %error,
+            "a gateway did not answer"
+        );
+    }
+    if !failures.is_empty() {
+        tracing::error!(
+            gateways = failures.len(),
+            "every gateway failed, so this round fetched nothing"
+        );
+    }
+}
