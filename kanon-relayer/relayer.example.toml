@@ -4,8 +4,11 @@
 #
 #     kanon-relayer /etc/kanon/relayer.toml
 #
-# Every key is required. Unknown keys are refused rather than ignored, so a typo
-# fails at startup instead of leaving a default nobody chose quietly in place.
+# Unknown keys are refused rather than ignored, so a typo fails at startup instead
+# of leaving a default nobody chose quietly in place.
+#
+# Most keys are required. The ones with a documented default -- `timeout_ms` below
+# -- may be omitted, and each says so where it is defined. Nothing else may.
 #
 # `tests/example_config.rs` parses this file, so it cannot drift from what the
 # daemon accepts.
