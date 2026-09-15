@@ -49,6 +49,15 @@ pub enum ConfigError {
     #[error("heartbeat_ms is zero, which would submit continuously rather than on a heartbeat")]
     ZeroHeartbeat,
 
+    #[error("timeout_ms is zero, so no gateway could ever answer in time")]
+    ZeroTimeout,
+
+    #[error(
+        "timeout_ms is {timeout_ms} and heartbeat_ms is {heartbeat_ms}; a fetch allowed to \
+         outlast the round it is for would still be running when the next one is due"
+    )]
+    TimeoutOutlastsHeartbeat { timeout_ms: u64, heartbeat_ms: u64 },
+
     #[error(
         "deviation_bps is {0}, and basis points are out of 10000; a threshold at or above \
          100% can never be crossed, so the deviation trigger would never fire"
@@ -66,6 +75,21 @@ pub struct DataService {
     /// Every gateway that serves `name`. Queried in parallel with first success
     /// taken (M4-03), so this is a redundancy list and not a fallback order.
     pub gateways: Vec<String>,
+    /// How long one gateway gets to answer.
+    ///
+    /// Defaulted rather than required, because an operator has no way to pick it
+    /// on day one -- but it cannot be absent. `reqwest` applies no timeout of its
+    /// own, so a gateway that accepts the connection and then goes quiet would
+    /// otherwise hold a round open indefinitely, and the daemon would look alive
+    /// while publishing nothing.
+    #[serde(default = "default_timeout_ms")]
+    pub timeout_ms: u64,
+}
+
+/// Thirty seconds: long enough for a 1.8 MB response over a slow link, far short
+/// of any heartbeat an operator would configure.
+const fn default_timeout_ms() -> u64 {
+    30_000
 }
 
 /// The chain half: where submissions go.
@@ -152,6 +176,15 @@ impl RelayerConfig {
 
         if self.triggers.heartbeat_ms == 0 {
             return Err(ConfigError::ZeroHeartbeat);
+        }
+        if self.data_service.timeout_ms == 0 {
+            return Err(ConfigError::ZeroTimeout);
+        }
+        if self.data_service.timeout_ms >= self.triggers.heartbeat_ms {
+            return Err(ConfigError::TimeoutOutlastsHeartbeat {
+                timeout_ms: self.data_service.timeout_ms,
+                heartbeat_ms: self.triggers.heartbeat_ms,
+            });
         }
         if self.triggers.deviation_bps == 0 || self.triggers.deviation_bps >= 10_000 {
             return Err(ConfigError::DeviationOutOfRange(

@@ -370,6 +370,15 @@ pub enum FetchError {
 /// rest, so everything that can be got wrong is testable without a network. One
 /// gateway and one attempt -- parallel gateways are M4-03, retries are M4-05.
 ///
+/// `timeout` is a parameter rather than a property of the client, so a caller
+/// cannot forget it. `reqwest` applies none by default, and a gateway that
+/// accepts the connection and then never answers would otherwise hang the fetch
+/// for as long as the socket stays open -- and because
+/// [`fetch_first_success`] drains every task before reporting failure, one such
+/// gateway hangs the whole round even when the others have already failed. A
+/// hung round is worse than a failed one: the daemon looks alive, the heartbeat
+/// does not fire, and nothing says why.
+///
 /// # Errors
 ///
 /// [`FetchError`] naming the gateway, because the caller is about to try others
@@ -378,10 +387,12 @@ pub async fn fetch_latest(
     client: &reqwest::Client,
     gateway: &str,
     data_service: &str,
+    timeout: std::time::Duration,
 ) -> Result<String, FetchError> {
     let url = latest_url(gateway, data_service);
     let response = client
         .get(&url)
+        .timeout(timeout)
         .send()
         .await
         .map_err(|source| FetchError::Transport {
@@ -485,6 +496,10 @@ pub struct Answered {
 /// redundant transfers running would spend four times the bandwidth for nothing,
 /// every round, forever.
 ///
+/// Bounded
+/// by `timeout`: every task carries it, so a gateway that accepts and then goes
+/// quiet cannot hold the round open while the others have already given up.
+///
 /// # Errors
 ///
 /// Every gateway's error, in the order they failed, when none succeeded. All of
@@ -495,6 +510,7 @@ pub async fn fetch_first_success(
     client: &reqwest::Client,
     gateways: &[String],
     data_service: &str,
+    timeout: std::time::Duration,
 ) -> Result<Answered, Vec<FetchError>> {
     let mut running = tokio::task::JoinSet::new();
     for gateway in gateways {
@@ -502,7 +518,7 @@ pub async fn fetch_first_success(
         let gateway = gateway.clone();
         let data_service = data_service.to_owned();
         running.spawn(async move {
-            fetch_latest(&client, &gateway, &data_service)
+            fetch_latest(&client, &gateway, &data_service, timeout)
                 .await
                 .map(|body| Answered { gateway, body })
         });

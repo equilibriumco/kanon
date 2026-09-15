@@ -13,11 +13,57 @@
 
 use crate::config;
 
+/// A price together with the scale it is on.
+///
+/// The scale travels with the number because the two sides of a comparison come
+/// from different places: the candidate is scaled by `parse_latest` at the feed's
+/// configured decimals, and the published value is read off an account that
+/// carries its own. Two bare integers on different scales produce a *plausible*
+/// basis-point figure rather than an error -- a feed that holds through every
+/// move, or submits on every tick, with clean logs throughout. That is precisely
+/// the failure this module's header calls expensive to find, so the type refuses
+/// to let it happen. Raised by @diogofriggo reviewing #78.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Scaled {
+    value: u128,
+    decimals: u8,
+}
+
+impl Scaled {
+    /// A value at `decimals` decimal places.
+    #[must_use]
+    pub const fn new(value: u128, decimals: u8) -> Self {
+        Self { value, decimals }
+    }
+
+    /// The integer, on its own scale.
+    #[must_use]
+    pub const fn value(self) -> u128 {
+        self.value
+    }
+
+    /// The scale it is on.
+    #[must_use]
+    pub const fn decimals(self) -> u8 {
+        self.decimals
+    }
+}
+
+/// Why a decision could not be made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum TriggerError {
+    #[error(
+        "the published price is at {published} decimals and the candidate at {candidate}; \
+         comparing them would produce a plausible deviation rather than a true one"
+    )]
+    ScaleMismatch { published: u8, candidate: u8 },
+}
+
 /// What is currently published for a feed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Published {
-    /// The value on the price account, on the feed's own scale.
-    pub price: u128,
+    /// The value on the price account, with the scale it is on.
+    pub price: Scaled,
     /// When it was observed, in milliseconds -- the account's `timestamp`, which
     /// is the round the price came from and not when the transaction landed.
     pub at_ms: u64,
@@ -73,26 +119,40 @@ impl Triggers {
     /// deviation_bps` -- because a threshold that a value can sit exactly on
     /// without firing is a threshold that never fires on a chain whose clock
     /// ticks in whole milliseconds.
-    #[must_use]
-    pub fn decide(self, published: Option<Published>, candidate: u128, now_ms: u64) -> Decision {
+    /// # Errors
+    ///
+    /// [`TriggerError::ScaleMismatch`] when the two prices are not on the same
+    /// scale, rather than a deviation computed across them.
+    pub fn decide(
+        self,
+        published: Option<Published>,
+        candidate: Scaled,
+        now_ms: u64,
+    ) -> Result<Decision, TriggerError> {
         let Some(published) = published else {
-            return Decision::FirstPublication;
+            return Ok(Decision::FirstPublication);
         };
+        if published.price.decimals() != candidate.decimals() {
+            return Err(TriggerError::ScaleMismatch {
+                published: published.price.decimals(),
+                candidate: candidate.decimals(),
+            });
+        }
 
         // Saturating, so a clock that went backwards -- a sequencer restart, an
         // account read from a stale replica -- reads as "no time has passed"
         // rather than panicking or wrapping into an enormous elapsed.
         let elapsed_ms = now_ms.saturating_sub(published.at_ms);
         if elapsed_ms >= self.heartbeat_ms {
-            return Decision::Heartbeat { elapsed_ms };
+            return Ok(Decision::Heartbeat { elapsed_ms });
         }
 
-        let bps = deviation_bps(published.price, candidate);
+        let bps = deviation_bps(published.price.value(), candidate.value());
         if bps >= self.deviation_bps {
-            return Decision::Deviation { bps };
+            return Ok(Decision::Deviation { bps });
         }
 
-        Decision::Hold { elapsed_ms, bps }
+        Ok(Decision::Hold { elapsed_ms, bps })
     }
 }
 
