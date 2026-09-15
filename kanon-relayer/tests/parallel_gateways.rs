@@ -8,6 +8,10 @@
 use std::time::Duration;
 
 use kanon_relayer::gateway;
+
+/// Short, because these gateways are on loopback and the point of each test is
+/// what happens before the timeout rather than the timeout itself.
+const TIMEOUT: Duration = Duration::from_secs(2);
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 /// A listener that answers every request the same way, after a delay.
@@ -65,7 +69,7 @@ async fn the_first_gateway_to_answer_wins_whatever_its_position_in_the_list() {
 
     // The slow one is listed first, so a sequential fetch would return "slow".
     let gateways = vec![slow.url.clone(), quick.url.clone()];
-    let answered = gateway::fetch_first_success(&client(), &gateways, "svc")
+    let answered = gateway::fetch_first_success(&client(), &gateways, "svc", TIMEOUT)
         .await
         .expect("one of the two answers");
 
@@ -84,7 +88,7 @@ async fn a_gateway_that_fails_fast_does_not_beat_one_that_succeeds_slowly() {
     let working = fake_gateway(200, "packages", Duration::from_millis(150)).await;
 
     let gateways = vec![broken.url.clone(), working.url.clone()];
-    let answered = gateway::fetch_first_success(&client(), &gateways, "svc")
+    let answered = gateway::fetch_first_success(&client(), &gateways, "svc", TIMEOUT)
         .await
         .expect("the working gateway answers");
 
@@ -106,7 +110,7 @@ async fn when_every_gateway_fails_each_failure_is_reported() {
     };
 
     let gateways = vec![broken.url.clone(), dead.clone()];
-    let failures = gateway::fetch_first_success(&client(), &gateways, "svc")
+    let failures = gateway::fetch_first_success(&client(), &gateways, "svc", TIMEOUT)
         .await
         .expect_err("no gateway could answer");
 
@@ -137,7 +141,7 @@ async fn a_win_does_not_wait_for_the_losers() {
 
     let gateways = vec![glacial.url.clone(), quick.url.clone()];
     let started = std::time::Instant::now();
-    let answered = gateway::fetch_first_success(&client(), &gateways, "svc")
+    let answered = gateway::fetch_first_success(&client(), &gateways, "svc", TIMEOUT)
         .await
         .expect("the quick gateway answers");
     let elapsed = started.elapsed();
@@ -147,4 +151,56 @@ async fn a_win_does_not_wait_for_the_losers() {
         elapsed < Duration::from_secs(5),
         "the fetch took {elapsed:?}, so it waited on a gateway it had already beaten"
     );
+}
+
+#[tokio::test]
+async fn a_gateway_that_accepts_and_never_answers_cannot_hold_the_round_open() {
+    // @diogofriggo on #77. reqwest applies no timeout of its own, and
+    // `fetch_first_success` drains every task before reporting failure -- so one
+    // gateway that accepts the connection and then goes quiet hangs the whole
+    // round, even when the others have already failed. A hung round is worse than
+    // a failed one: the daemon looks alive, the heartbeat never fires, and nothing
+    // says why.
+    //
+    // Both gateways here accept and then say nothing. Without a timeout this test
+    // does not fail, it hangs.
+    let mute_one = mute_gateway().await;
+    let mute_two = mute_gateway().await;
+
+    let started = std::time::Instant::now();
+    let failures = gateway::fetch_first_success(
+        &client(),
+        &[mute_one.clone(), mute_two.clone()],
+        "svc",
+        Duration::from_millis(250),
+    )
+    .await
+    .expect_err("a gateway that never answers is not a success");
+
+    assert_eq!(failures.len(), 2, "both mute gateways should be reported");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the fetch ran for {:?}, so the timeout did not bound it",
+        started.elapsed()
+    );
+}
+
+/// A listener that accepts connections and then never writes a response.
+async fn mute_gateway() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a loopback port");
+    let url = format!(
+        "http://{}",
+        listener.local_addr().expect("the bound address")
+    );
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((socket, _)) = listener.accept().await {
+            // Held rather than dropped: closing the socket would be an error the
+            // client reports at once, which is not the case under test.
+            held.push(socket);
+        }
+    });
+    url
 }

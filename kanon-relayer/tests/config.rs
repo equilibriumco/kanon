@@ -136,3 +136,35 @@ fn a_deviation_threshold_that_can_never_be_crossed_is_refused() {
         );
     }
 }
+
+#[test]
+fn the_timeout_defaults_when_an_operator_omits_it() {
+    // Optional, because nobody can pick this on day one -- but never absent, since
+    // reqwest applies no timeout of its own.
+    let config = RelayerConfig::parse(&valid()).expect("the baseline omits timeout_ms");
+    assert_eq!(config.data_service.timeout_ms, 30_000);
+}
+
+#[test]
+fn a_zero_timeout_is_refused() {
+    let text = valid().replace("[chain]", "timeout_ms = 0\n\n[chain]");
+    assert_eq!(RelayerConfig::parse(&text), Err(ConfigError::ZeroTimeout));
+}
+
+#[test]
+fn a_timeout_that_could_outlast_the_round_it_is_for_is_refused() {
+    // A fetch still running when the next round is due. Equal is refused too: a
+    // timeout exactly one heartbeat long leaves no time to do anything with what
+    // it fetched.
+    for timeout_ms in [900_000_u64, 900_001] {
+        let text = valid().replace("[chain]", &format!("timeout_ms = {timeout_ms}\n\n[chain]"));
+        assert_eq!(
+            RelayerConfig::parse(&text),
+            Err(ConfigError::TimeoutOutlastsHeartbeat {
+                timeout_ms,
+                heartbeat_ms: 900_000,
+            }),
+            "timeout_ms = {timeout_ms} should be refused against a 900000 ms heartbeat"
+        );
+    }
+}

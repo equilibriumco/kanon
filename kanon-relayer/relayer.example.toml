@@ -30,6 +30,14 @@ gateways = [
   "https://oracle-gateway-2.a.redstone.finance",
 ]
 
+# How long one gateway gets to answer. Optional; thirty seconds if omitted.
+#
+# It has to be shorter than the heartbeat, and the daemon refuses a config where
+# it is not: a fetch allowed to outlast the round it is for would still be running
+# when the next one is due. The floor is set by the response size -- the gateway
+# answers with every feed it serves, about 1.8 MB, however few are configured here.
+timeout_ms = 30000
+
 [chain]
 # The sequencer to submit to.
 sequencer_url = "https://testnet.lez.logos.co"

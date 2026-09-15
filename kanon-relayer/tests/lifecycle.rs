@@ -16,6 +16,10 @@ fn relayer(heartbeat_ms: u64) -> Relayer {
 [data_service]
 name = "redstone-primary-prod"
 gateways = ["https://oracle-gateway-1.a.redstone.finance"]
+# Smaller than every heartbeat these tests use, because the daemon refuses a
+# timeout that could outlast the round it is for -- including the one-second
+# heartbeat below, which the 30s default would fail.
+timeout_ms = 100
 
 [chain]
 sequencer_url = "https://testnet.lez.logos.co"
