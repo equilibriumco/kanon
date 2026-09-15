@@ -7,15 +7,14 @@
 
 use kanon_relayer::{
     config::Triggers as Configured,
-    triggers::{Decision, Published, Scaled, TriggerError, Triggers},
+    triggers::{Decision, Published, Triggers, Q64},
 };
 
-/// The feed's decimals. Both sides of every comparison must be on this scale, and
-/// the type is what enforces it.
-const DECIMALS: u8 = 8;
-
-fn scaled(value: u128) -> Scaled {
-    Scaled::new(value, DECIMALS)
+/// Both sides are `Q64.64`, the representation the price account stores and the
+/// one `VerifiedFeed::price` hands over. There is no second scale to disagree
+/// with, which is the point.
+fn scaled(value: u128) -> Q64 {
+    Q64::from_q64_64(value)
 }
 
 const HEARTBEAT_MS: u64 = 900_000;
@@ -42,9 +41,7 @@ fn published_at(at_ms: u64) -> Published {
 #[test]
 fn nothing_published_submits() {
     assert_eq!(
-        triggers()
-            .decide(None, scaled(PUBLISHED), 0)
-            .expect("both sides are on the feed's scale"),
+        triggers().decide(None, scaled(PUBLISHED), 0),
         Decision::FirstPublication
     );
     assert!(Decision::FirstPublication.submits());
@@ -54,9 +51,7 @@ fn nothing_published_submits() {
 fn the_heartbeat_fires_exactly_on_the_threshold_and_not_one_millisecond_before() {
     let trigger = triggers();
 
-    let due = trigger
-        .decide(Some(published_at(0)), scaled(PUBLISHED), HEARTBEAT_MS)
-        .expect("both sides are on the feed's scale");
+    let due = trigger.decide(Some(published_at(0)), scaled(PUBLISHED), HEARTBEAT_MS);
     assert_eq!(
         due,
         Decision::Heartbeat {
@@ -66,9 +61,7 @@ fn the_heartbeat_fires_exactly_on_the_threshold_and_not_one_millisecond_before()
          whose clock ticks in whole milliseconds"
     );
 
-    let early = trigger
-        .decide(Some(published_at(0)), scaled(PUBLISHED), HEARTBEAT_MS - 1)
-        .expect("both sides are on the feed's scale");
+    let early = trigger.decide(Some(published_at(0)), scaled(PUBLISHED), HEARTBEAT_MS - 1);
     assert_eq!(
         early,
         Decision::Hold {
@@ -87,15 +80,11 @@ fn deviation_fires_exactly_on_the_threshold_and_not_one_point_below() {
     let below = PUBLISHED + 4_999;
 
     assert_eq!(
-        trigger
-            .decide(Some(published_at(0)), scaled(on_threshold), 1)
-            .expect("both sides are on the feed's scale"),
+        trigger.decide(Some(published_at(0)), scaled(on_threshold), 1),
         Decision::Deviation { bps: 50 }
     );
     assert_eq!(
-        trigger
-            .decide(Some(published_at(0)), scaled(below), 1)
-            .expect("both sides are on the feed's scale"),
+        trigger.decide(Some(published_at(0)), scaled(below), 1),
         Decision::Hold {
             elapsed_ms: 1,
             bps: 49
@@ -109,9 +98,7 @@ fn a_fall_counts_as_much_as_a_rise() {
     // through every crash, which is the move consumers most need published.
     let trigger = triggers();
     assert_eq!(
-        trigger
-            .decide(Some(published_at(0)), scaled(PUBLISHED - 5_000), 1)
-            .expect("both sides are on the feed's scale"),
+        trigger.decide(Some(published_at(0)), scaled(PUBLISHED - 5_000), 1),
         Decision::Deviation { bps: 50 }
     );
 }
@@ -123,9 +110,7 @@ fn when_both_would_fire_the_heartbeat_is_the_reason_reported() {
     let trigger = triggers();
     let moved_a_lot = PUBLISHED * 2;
     assert_eq!(
-        trigger
-            .decide(Some(published_at(0)), scaled(moved_a_lot), HEARTBEAT_MS)
-            .expect("both sides are on the feed's scale"),
+        trigger.decide(Some(published_at(0)), scaled(moved_a_lot), HEARTBEAT_MS),
         Decision::Heartbeat {
             elapsed_ms: HEARTBEAT_MS
         }
@@ -137,9 +122,7 @@ fn a_clock_that_went_backwards_reads_as_no_time_passed() {
     // A sequencer restart or a read from a stale replica. Wrapping would produce
     // an enormous elapsed and submit on every tick forever.
     let trigger = triggers();
-    let decision = trigger
-        .decide(Some(published_at(10_000)), scaled(PUBLISHED), 9_000)
-        .expect("both sides are on the feed's scale");
+    let decision = trigger.decide(Some(published_at(10_000)), scaled(PUBLISHED), 9_000);
     assert_eq!(
         decision,
         Decision::Hold {
@@ -154,16 +137,14 @@ fn a_published_price_of_zero_submits_rather_than_dividing_by_it() {
     // Zero is not a price and the on-chain verifier rejects it, so any candidate
     // against it is an unbounded move.
     let trigger = triggers();
-    let decision = trigger
-        .decide(
-            Some(Published {
-                price: scaled(0),
-                at_ms: 0,
-            }),
-            scaled(1),
-            1,
-        )
-        .expect("both sides are on the feed's scale");
+    let decision = trigger.decide(
+        Some(Published {
+            price: scaled(0),
+            at_ms: 0,
+        }),
+        scaled(1),
+        1,
+    );
     assert_eq!(decision, Decision::Deviation { bps: u32::MAX });
 }
 
@@ -172,25 +153,21 @@ fn an_enormous_move_saturates_rather_than_overflowing() {
     // `difference * 10_000` does not fit a u128 here. Saturating is right: it can
     // only mean a move far past any threshold an operator could configure.
     let trigger = triggers();
-    let decision = trigger
-        .decide(
-            Some(Published {
-                price: scaled(1),
-                at_ms: 0,
-            }),
-            scaled(u128::MAX),
-            1,
-        )
-        .expect("both sides are on the feed's scale");
+    let decision = trigger.decide(
+        Some(Published {
+            price: scaled(1),
+            at_ms: 0,
+        }),
+        scaled(u128::MAX),
+        1,
+    );
     assert_eq!(decision, Decision::Deviation { bps: u32::MAX });
 }
 
 #[test]
 fn an_unchanged_price_inside_the_heartbeat_holds() {
     let trigger = triggers();
-    let decision = trigger
-        .decide(Some(published_at(0)), scaled(PUBLISHED), 60_000)
-        .expect("both sides are on the feed's scale");
+    let decision = trigger.decide(Some(published_at(0)), scaled(PUBLISHED), 60_000);
     assert_eq!(
         decision,
         Decision::Hold {
@@ -202,34 +179,43 @@ fn an_unchanged_price_inside_the_heartbeat_holds() {
 }
 
 #[test]
-fn a_scale_mismatch_is_an_error_rather_than_a_plausible_deviation() {
-    // @diogofriggo on #78. The candidate is scaled by `parse_latest` at the feed's
-    // configured decimals; the published value is read off an account carrying its
-    // own. Two bare integers on different scales give a believable basis-point
-    // figure rather than an error -- a feed that holds through every move, or
-    // submits on every tick, with clean logs. The type refuses instead.
+fn an_enormous_difference_over_an_enormous_price_is_still_a_small_move() {
+    // Copilot on #78. `difference * 10_000` overflows here, but the true ratio is
+    // ten basis points -- a price that barely moved. Saturating to u32::MAX would
+    // fire every configured threshold on it, every round, forever.
     let trigger = triggers();
-    let published = Published {
-        price: Scaled::new(PUBLISHED, 8),
-        at_ms: 0,
-    };
-    let candidate = Scaled::new(PUBLISHED, 18);
-
+    let published = u128::MAX;
+    let difference = u128::MAX / 1_000;
+    let decision = trigger.decide(
+        Some(Published {
+            price: scaled(published),
+            at_ms: 0,
+        }),
+        scaled(published - difference),
+        1,
+    );
     assert_eq!(
-        trigger.decide(Some(published), candidate, 1),
-        Err(TriggerError::ScaleMismatch {
-            published: 8,
-            candidate: 18,
-        })
+        decision,
+        Decision::Hold {
+            elapsed_ms: 1,
+            bps: 10
+        },
+        "a one-in-a-thousand move is 10 bps, whatever the magnitudes are"
     );
 }
 
 #[test]
-fn nothing_published_needs_no_scale_to_agree_with() {
-    // There is nothing to compare against, so a first publication cannot mismatch.
+fn a_genuinely_enormous_move_still_saturates() {
+    // The other side of the same arithmetic: when the ratio really is past
+    // anything configurable, the answer is still the ceiling.
     let trigger = triggers();
-    assert_eq!(
-        trigger.decide(None, Scaled::new(1, 18), 0),
-        Ok(Decision::FirstPublication)
+    let decision = trigger.decide(
+        Some(Published {
+            price: scaled(1),
+            at_ms: 0,
+        }),
+        scaled(u128::MAX),
+        1,
     );
+    assert_eq!(decision, Decision::Deviation { bps: u32::MAX });
 }
