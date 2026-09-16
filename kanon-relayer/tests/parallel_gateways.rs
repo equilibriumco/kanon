@@ -7,67 +7,14 @@
 
 use std::time::Duration;
 
+#[path = "support/fake_gateway.rs"]
+mod fake_gateway;
+
 use kanon_relayer::gateway;
 
 /// Short, because these gateways are on loopback and the point of each test is
 /// what happens before the timeout rather than the timeout itself.
 const TIMEOUT: Duration = Duration::from_secs(2);
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-
-/// A listener that answers every request the same way, after a delay.
-///
-/// Aborted on drop, explicitly. A `JoinHandle` that is merely dropped is
-/// *detached*, not cancelled, so the previous version left the listener and every
-/// per-connection task running after the fixture went away -- including a
-/// thirty-second responder. Copilot caught the comment claiming otherwise on #77.
-struct FakeGateway {
-    url: String,
-    task: tokio::task::JoinHandle<()>,
-}
-
-impl Drop for FakeGateway {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
-async fn fake_gateway(status: u16, body: &'static str, delay: Duration) -> FakeGateway {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("a loopback port");
-    let url = format!(
-        "http://{}",
-        listener.local_addr().expect("the bound address")
-    );
-
-    let task = tokio::spawn(async move {
-        // Connections are served on this task rather than spawned onto their own,
-        // so aborting it takes the responders with it. A detached per-connection
-        // task would outlive the fixture, which is what the doc used to promise
-        // did not happen. Serial is fine: no test here needs two at once from the
-        // same gateway.
-        loop {
-            let Ok((mut socket, _)) = listener.accept().await else {
-                return;
-            };
-            {
-                // Read the request head; the body is irrelevant to a GET.
-                let mut scratch = [0_u8; 1024];
-                let _ = socket.read(&mut scratch).await;
-                tokio::time::sleep(delay).await;
-                let reason = if status == 200 { "OK" } else { "Error" };
-                let response = format!(
-                    "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = socket.write_all(response.as_bytes()).await;
-                let _ = socket.shutdown().await;
-            }
-        }
-    });
-
-    FakeGateway { url, task }
-}
 
 fn client() -> reqwest::Client {
     reqwest::Client::builder()
@@ -77,8 +24,8 @@ fn client() -> reqwest::Client {
 
 #[tokio::test]
 async fn the_first_gateway_to_answer_wins_whatever_its_position_in_the_list() {
-    let slow = fake_gateway(200, "slow", Duration::from_millis(400)).await;
-    let quick = fake_gateway(200, "quick", Duration::from_millis(0)).await;
+    let slow = fake_gateway::fixed(200, "slow", Duration::from_millis(400)).await;
+    let quick = fake_gateway::fixed(200, "quick", Duration::from_millis(0)).await;
 
     // The slow one is listed first, so a sequential fetch would return "slow".
     let gateways = vec![slow.url.clone(), quick.url.clone()];
@@ -97,8 +44,8 @@ async fn the_first_gateway_to_answer_wins_whatever_its_position_in_the_list() {
 async fn a_gateway_that_fails_fast_does_not_beat_one_that_succeeds_slowly() {
     // The failure mode first-success exists to prevent: the fastest broken
     // gateway would otherwise win every round, forever.
-    let broken = fake_gateway(503, "unavailable", Duration::from_millis(0)).await;
-    let working = fake_gateway(200, "packages", Duration::from_millis(150)).await;
+    let broken = fake_gateway::fixed(503, "unavailable", Duration::from_millis(0)).await;
+    let working = fake_gateway::fixed(200, "packages", Duration::from_millis(150)).await;
 
     let gateways = vec![broken.url.clone(), working.url.clone()];
     let answered = gateway::fetch_first_success(&client(), &gateways, "svc", TIMEOUT)
@@ -111,7 +58,7 @@ async fn a_gateway_that_fails_fast_does_not_beat_one_that_succeeds_slowly() {
 
 #[tokio::test]
 async fn when_every_gateway_fails_each_failure_is_reported() {
-    let broken = fake_gateway(503, "nope", Duration::from_millis(0)).await;
+    let broken = fake_gateway::fixed(503, "nope", Duration::from_millis(0)).await;
     // Nothing is listening here: a port that was bound and released.
     let dead = {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -150,8 +97,8 @@ async fn a_win_does_not_wait_for_the_losers() {
     // The bandwidth argument, as a timing property. The gateway answers with
     // every feed it serves -- about 1.8 MB -- so a fetch that waited for the
     // stragglers would pay for all of them every round.
-    let quick = fake_gateway(200, "quick", Duration::from_millis(0)).await;
-    let glacial = fake_gateway(200, "glacial", Duration::from_secs(30)).await;
+    let quick = fake_gateway::fixed(200, "quick", Duration::from_millis(0)).await;
+    let glacial = fake_gateway::fixed(200, "glacial", Duration::from_secs(30)).await;
 
     let gateways = vec![glacial.url.clone(), quick.url.clone()];
     let started = std::time::Instant::now();
@@ -186,8 +133,8 @@ async fn a_gateway_that_accepts_and_never_answers_cannot_hold_the_round_open() {
     //
     // Both gateways here accept and then say nothing. Without a timeout this test
     // does not fail, it hangs.
-    let mute_one = mute_gateway().await;
-    let mute_two = mute_gateway().await;
+    let mute_one = fake_gateway::mute().await;
+    let mute_two = fake_gateway::mute().await;
 
     let started = std::time::Instant::now();
     let failures = gateway::fetch_first_success(
@@ -209,26 +156,6 @@ async fn a_gateway_that_accepts_and_never_answers_cannot_hold_the_round_open() {
         "the fetch ran for {:?}, so the timeout did not bound it",
         started.elapsed()
     );
-}
-
-/// A listener that accepts connections and then never writes a response.
-async fn mute_gateway() -> String {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("a loopback port");
-    let url = format!(
-        "http://{}",
-        listener.local_addr().expect("the bound address")
-    );
-    tokio::spawn(async move {
-        let mut held = Vec::new();
-        while let Ok((socket, _)) = listener.accept().await {
-            // Held rather than dropped: closing the socket would be an error the
-            // client reports at once, which is not the case under test.
-            held.push(socket);
-        }
-    });
-    url
 }
 
 #[tokio::test]
