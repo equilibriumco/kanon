@@ -9,8 +9,40 @@ use std::collections::BTreeSet;
 
 use kanon_relayer::{
     gateway::{self, FetchError, PackageError},
-    reject::Reason,
+    reject::{self, Reason},
 };
+
+#[path = "support/capture.rs"]
+mod capture;
+
+#[test]
+fn a_rejection_carries_the_gateway_that_served_it() {
+    // The same point @diogofriggo made on #78 about fetch failures, one level
+    // down. A round may try several gateways, and a rejection that does not say
+    // which one served the package leaves an operator unable to tell a bad
+    // gateway from a healthy fallback -- which is the question the parallel fetch
+    // exists to let them answer. Copilot on #82.
+    let gateway = "https://oracle-gateway-2.b.redstone.finance";
+    let capture = capture::Capture::start();
+
+    reject::log_rejections(
+        gateway,
+        &[(
+            "BTC".to_owned(),
+            PackageError::NoCandidateVerifies("0xabc".to_owned()),
+        )],
+    );
+
+    let events = capture.events();
+    assert_eq!(events.len(), 1, "one line per rejection: {events:#?}");
+    assert_eq!(
+        events[0].field("gateway"),
+        Some(gateway),
+        "a field of its own, not buried in `detail` where nothing can group by it"
+    );
+    assert_eq!(events[0].field("feed"), Some("BTC"));
+    assert_eq!(events[0].field("reason"), Some("package_unverifiable"));
+}
 
 /// Forces `EVERY_REASON` to be updated when a variant is added.
 ///

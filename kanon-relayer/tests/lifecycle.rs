@@ -55,6 +55,72 @@ id = "BTC"
     Relayer::new(RelayerConfig::parse(&text).expect("the fixture config is valid"))
 }
 
+/// A relayer whose timeout leaves room for a deliberately slow gateway.
+fn slow_relayer(heartbeat_ms: u64, timeout_ms: u64, gateways: &[String]) -> Relayer {
+    let list = gateways
+        .iter()
+        .map(|url| format!("{url:?}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let text = format!(
+        r#"
+[data_service]
+name = "redstone-primary-prod"
+gateways = [{list}]
+timeout_ms = {timeout_ms}
+
+[chain]
+sequencer_url = "https://testnet.lez.logos.co"
+program_id = "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7"
+
+[triggers]
+heartbeat_ms = {heartbeat_ms}
+deviation_bps = 50
+
+[retry]
+base_ms = 5
+max_ms = 40
+
+[[feed]]
+id = "BTC"
+"#
+    );
+    Relayer::new(RelayerConfig::parse(&text).expect("the fixture config is valid"))
+}
+
+#[tokio::test]
+async fn the_heartbeat_does_not_grow_by_the_time_a_round_takes() {
+    // The interval was set from the round's *completion*, so every round's own
+    // duration was added to it: a 150 ms round on a 300 ms heartbeat publishes
+    // every 450 ms and drifts further with each one, against a heartbeat
+    // documented as the longest a feed may go without a submission. Copilot on
+    // #82.
+    //
+    // The gateway is slow on purpose, because that is the whole difference.
+    // Anchored to the deadline, rounds complete at 150, 450, 750 and 1050 ms --
+    // four inside the window. Anchored to completion they fall at 150, 600 and
+    // 1050 ms, and only three fit. A fast gateway cannot tell the two apart,
+    // which is why the existing cadence test could not have caught this.
+    let gateway = fake_gateway::fixed(200, SERVED, std::time::Duration::from_millis(150)).await;
+    let relayer = slow_relayer(300, 250, std::slice::from_ref(&gateway.url));
+
+    let outcome = relayer
+        .run(async {
+            tokio::time::sleep(std::time::Duration::from_millis(1_190)).await;
+        })
+        .await;
+
+    assert!(outcome.stopped_on_request);
+    assert_eq!(
+        outcome.failures, 0,
+        "the gateway answered every time, so nothing failed"
+    );
+    assert_eq!(
+        outcome.ticks, 4,
+        "three ticks means the heartbeat grew by the round's own duration"
+    );
+}
+
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_stop_during_the_wait_is_honoured_without_waiting_out_the_heartbeat() {
     // A whole day of heartbeat: if the loop only noticed the stop between ticks,

@@ -162,6 +162,7 @@ pub struct Reconstructed {
 /// Individual package failures are not errors: they are returned as rejections.
 pub fn parse_latest(
     body: &str,
+    wanted: impl Fn(&str) -> bool,
     decimals_for: impl Fn(&str) -> u8,
 ) -> Result<Reconstructed, serde_json::Error> {
     let served: BTreeMap<String, Vec<RawPackage>> = serde_json::from_str(body)?;
@@ -171,6 +172,22 @@ pub fn parse_latest(
     let mut rejected: Vec<(String, PackageError)> = Vec::new();
 
     for (feed_id, packages) in served {
+        // Filtered before reconstruction, not after, and this is the whole of
+        // why the predicate exists. The gateway ignores `dataFeedIds` and serves
+        // every feed it has -- 953 of them against the live service -- and each
+        // package costs up to three signature recoveries. Reconstructing all of
+        // them to keep five is a round that spends seconds of CPU on data it
+        // throws away, and that work sits inside the future the shutdown
+        // `select!` is supposed to cancel, so a stop waits it out. Copilot on
+        // #82.
+        //
+        // The filter is on the key the gateway filed the package under, which is
+        // also the only thing known before the package is opened. A kept
+        // package's points may still name other feeds, and each is scaled at its
+        // own exponent by `scale_points`.
+        if !wanted(&feed_id) {
+            continue;
+        }
         for raw in packages {
             match reconstruct(&feed_id, &raw, &decimals_for, &backend) {
                 Ok(package) => kept.entry(feed_id.clone()).or_default().push(package),

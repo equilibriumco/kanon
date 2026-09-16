@@ -29,8 +29,36 @@ impl TimeSource for FixedClock {
 }
 
 #[test]
+fn only_the_configured_feeds_are_reconstructed() {
+    // The gateway ignores `dataFeedIds` and serves every feed it has -- 953
+    // against the live service -- and each package costs up to three signature
+    // recoveries. Reconstructing all of them to keep the handful configured is
+    // seconds of CPU spent on data the round discards, inside the future the
+    // shutdown `select!` is meant to cancel. Copilot on #82.
+    let everything =
+        gateway::parse_latest(FIXTURE, |_| true, |_| DECIMALS).expect("the fixture parses");
+    let one = gateway::parse_latest(FIXTURE, |feed_id| feed_id == "BTC", |_| DECIMALS)
+        .expect("the fixture parses");
+
+    assert!(
+        everything.kept.len() > 1,
+        "the fixture has to serve more than the one feed for this to mean anything"
+    );
+    assert_eq!(
+        one.kept.keys().collect::<Vec<_>>(),
+        vec!["BTC"],
+        "a feed nobody configured was reconstructed anyway"
+    );
+    assert!(
+        one.rejected.iter().all(|(feed_id, _)| feed_id == "BTC"),
+        "a feed nobody configured was reconstructed far enough to be rejected: {:?}",
+        one.rejected
+    );
+}
+
+#[test]
 fn every_package_in_a_real_gateway_response_reconstructs() {
-    let out = gateway::parse_latest(FIXTURE, |_| DECIMALS).expect("the fixture parses");
+    let out = gateway::parse_latest(FIXTURE, |_| true, |_| DECIMALS).expect("the fixture parses");
     let (kept, rejected) = (out.kept, out.rejected);
 
     assert!(
@@ -52,7 +80,7 @@ fn every_package_in_a_real_gateway_response_reconstructs() {
 
 #[test]
 fn the_assembled_payload_decodes_and_verifies_through_the_guests_own_library() {
-    let kept = gateway::parse_latest(FIXTURE, |_| DECIMALS)
+    let kept = gateway::parse_latest(FIXTURE, |_| true, |_| DECIMALS)
         .expect("the fixture parses")
         .kept;
     let packages = kept.get("BTC").expect("BTC is in the fixture");
@@ -108,8 +136,8 @@ fn a_value_the_signature_does_not_cover_is_rejected_rather_than_relayed() {
     // signed integer. The package must drop with a reason: relaying it would put
     // bytes on chain whose signature fails, which is an unexplained rejection.
     let tampered = FIXTURE.replacen("\"value\":", "\"value\": 1.0, \"ignored\":", 1);
-    let out =
-        gateway::parse_latest(&tampered, |_| DECIMALS).expect("the tampered fixture still parses");
+    let out = gateway::parse_latest(&tampered, |_| true, |_| DECIMALS)
+        .expect("the tampered fixture still parses");
     let (kept, rejected) = (out.kept, out.rejected);
 
     assert_eq!(

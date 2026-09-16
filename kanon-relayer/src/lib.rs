@@ -169,7 +169,7 @@ impl Relayer {
         // have been retried politely forever. Copilot on #82.
         let mut refusals: Vec<reject::Reason> = Vec::new();
 
-        let reconstructed = loop {
+        let (winner, reconstructed) = loop {
             if remaining.is_empty() {
                 // Transient unless every reason says otherwise. A gateway serving
                 // nothing usable *for a feed* may be a gap that closes, so an
@@ -233,8 +233,11 @@ impl Relayer {
                 }
             };
 
-            match gateway::parse_latest(&answered.body, |feed_id| self.config.decimals_for(feed_id))
-            {
+            match gateway::parse_latest(
+                &answered.body,
+                |feed_id| self.config.feeds.iter().any(|feed| feed.id == feed_id),
+                |feed_id| self.config.decimals_for(feed_id),
+            ) {
                 Ok(reconstructed) => {
                     // A body that parses but carries no usable package for any
                     // configured feed is as useless as one that does not parse,
@@ -248,7 +251,7 @@ impl Relayer {
                         .iter()
                         .any(|feed| reconstructed.kept.contains_key(&feed.id))
                     {
-                        break reconstructed;
+                        break (answered.gateway, reconstructed);
                     }
                     tracing::warn!(
                         gateway = %answered.gateway,
@@ -256,7 +259,7 @@ impl Relayer {
                         rejected = reconstructed.rejected.len(),
                         "the gateway served nothing usable for any configured feed; trying the others"
                     );
-                    reject::log_rejections(&reconstructed.rejected);
+                    reject::log_rejections(&answered.gateway, &reconstructed.rejected);
                     refusals.extend(
                         reconstructed
                             .rejected
@@ -283,7 +286,7 @@ impl Relayer {
             }
         };
 
-        reject::log_rejections(&reconstructed.rejected);
+        reject::log_rejections(&winner, &reconstructed.rejected);
 
         let mut outcome = RoundOutcome::default();
         for feed in &self.config.feeds {
@@ -452,6 +455,10 @@ impl Relayer {
                     };
                 }
                 () = tokio::time::sleep_until(next_attempt) => {
+                    // The deadline that just fired, kept so a good round can be
+                    // scheduled from it rather than from whenever it finished.
+                    let fired_at = next_attempt;
+
                     // The round races the shutdown rather than running to
                     // completion first. A fetch can take as long as the configured
                     // timeout, and an operator who asked a daemon to stop should
@@ -522,7 +529,20 @@ impl Relayer {
                         // R4's actual requirement: one good round and the daemon is
                         // back where it started.
                         streak.record_success();
-                        tokio::time::Instant::now() + heartbeat
+                        // Anchored to the deadline that fired, not to now. Adding
+                        // the heartbeat to the *completion* folds every round's
+                        // own duration into the interval, so a 200 ms round on a
+                        // one-second heartbeat publishes every 1.2 seconds and
+                        // drifts further with each one -- against a heartbeat
+                        // documented as the longest a feed may go without a
+                        // submission. Copilot on #82.
+                        //
+                        // A round that outlasts its heartbeat puts this in the
+                        // past and the next one fires at once, which is the right
+                        // answer and not a spin: the round itself takes real
+                        // time, and validation keeps its budget inside the
+                        // heartbeat in the first place.
+                        fired_at + heartbeat
                     };
                 }
             }
