@@ -15,22 +15,17 @@
 //! of the loop's shape and is expensive to retrofit onto a loop that cannot be
 //! interrupted.
 //!
-//! M4-02 has landed: [`gateway`] fetches a data service's latest packages and
-//! recovers the exact integers their signatures cover. The tick does not call it
-//! yet -- deciding *when* to submit is M4-04.
+//! # What is here
 //!
-//! M4-03 too: [`gateway::fetch_first_success`] asks every configured gateway at
-//! once and takes the first that answers, cancelling the rest.
+//! The module list below is the inventory; `TRACEABILITY.md` maps each task to
+//! the requirement it serves and is the thing that is actually checked. An
+//! in-prose "not here yet" list used to live here and went stale three pull
+//! requests running, so it is gone rather than corrected a fourth time --
+//! @diogofriggo's suggestion on #79.
 //!
-//! M4-04 is the [`triggers`] policy: heartbeat and deviation, decided from three
-//! numbers and nothing else. It is not wired into the tick, because there is
-//! nothing to submit yet -- and no task defines submission, which is worth
-//! raising rather than inventing.
-//!
-//! Not here yet, each with its own task: heartbeat and deviation triggers (M4-04), retry and
-//! back-off (M4-05), structured reject reasons (M4-06), wallet-balance monitoring
-//! (M4-07), and crash recovery (M4-08). The tick below says so out loud rather
-//! than looking like it is relaying.
+//! Nothing below is wired into the tick. The daemon fetches nothing and submits
+//! nothing; each piece is a policy or a transport its caller does not exist for
+//! yet, and no task in the plan defines submission.
 #![forbid(unsafe_code)]
 
 pub mod config;
