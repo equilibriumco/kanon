@@ -456,11 +456,18 @@ note = "Isolation here is structural, and saying so is the honest version: `subm
 
 [[row]]
 id = "R4"
-status = "planned"
+status = "partial"
 tasks = ["M4-05", "M4-08"]
 implemented_in = ["kanon-relayer"]
-verified_by = []
-note = "Fault injection and restart, not just a retry loop: the requirement is about the state the daemon is left in."
+verified_by = [
+  "test:a_success_clears_the_streak_so_the_next_outage_starts_from_the_base",
+  "test:growth_stops_at_the_ceiling_and_stays_there",
+  "test:a_streak_at_the_ceiling_stays_there_rather_than_wrapping_to_zero",
+  "test:two_daemons_do_not_retry_in_lockstep",
+  "test:a_round_that_could_outlast_its_heartbeat_is_refused_even_when_each_half_fits",
+  "test:when_every_gateway_fails_each_failure_is_reported",
+]
+note = "Fault injection and restart, not just a retry loop: the requirement is about the state the daemon is left in. M4-05 landed the back-off half, and the two things R4 asks for pull apart: retry too eagerly and a gateway outage becomes a tight loop against gateways already struggling; back off without limit and a thirty-second outage becomes an hour of silence after the feeds returned. So growth is exponential with a ceiling, and the ceiling is bounded by the heartbeat -- a back-off at least as long as the heartbeat does not delay a round, it skips one, and the published price ages out while the daemon waits on a gateway that is answering again. The configuration refuses that rather than documenting it. The reset is the half easy to leave out and the part R4 actually names: a round that succeeds clears the streak, so a week of brief blips does not leave the daemon coming back slower each time. Everything saturates -- a failure count large enough to overflow the doubling gives the ceiling rather than wrapping back to milliseconds, which would start hammering at the worst possible moment. A failed round submits nothing and advances nothing, because the only alternative is republishing a value whose signatures are no longer fresh. Two corrections from Copilot: the saturation test asserted a streak of forty and could not reach the ceiling it claimed to cover -- it now seeds the private field in a unit test, because wrapping there would read as a recovery that never happened and send the daemon from its longest back-off to retrying instantly. And the documented default was described as suiting every deployment when validation refuses it for any heartbeat of a minute or less; the field, the default and the error message now all say that a short heartbeat must set its own ceiling. A re-review by @diogofriggo added the piece the module's own argument had asked for and left out: jitter. A deterministic back-off puts every relayer that failed on the same outage in lockstep -- same second, then same two seconds -- against gateways that are just coming back, and these are RedStone's shared public ones rather than ours, so the ceiling protected the gateway from one daemon and not from the fleet. Delays are now squeezed by up to a quarter, downward only: a jitter that could lengthen one would undo the rule that the ceiling stays below the heartbeat. The seed comes from the process rather than a clock, so two daemons started on the same outage still diverge, and no dependency was added for it. He also found that nothing bounded the timeout and the ceiling together, though each was refused individually for outlasting a round -- a failed round spends the first failing and then waits the second, so two values each just inside the heartbeat add to nearly twice it; the sum is now checked. The retry defaults are derived from the heartbeat for the same reason the fetch timeout is. And Streak's doc claimed per-feed state when the fetch is per-round: one response covers the whole data service, so a fetch failure fails every feed at once, which is where the counter has to live when M4-08 wires it up. Partial rather than verified: M4-08 carries restart and fault injection, which is the state half of the requirement, and nothing yet exercises a real outage end to end."
 
 # -------------------------------------------------------------------- Performance
 

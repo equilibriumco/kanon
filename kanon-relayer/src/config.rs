@@ -52,6 +52,35 @@ pub enum ConfigError {
     #[error("timeout_ms is zero, so no gateway could ever answer in time")]
     ZeroTimeout,
 
+    #[error("retry base_ms is zero, which would retry a failed round without pausing")]
+    ZeroRetryBase,
+
+    #[error(
+        "retry max_ms is {max_ms} and base_ms is {base_ms}; a ceiling below the first wait \
+         is not a ceiling"
+    )]
+    RetryCeilingBelowBase { base_ms: u64, max_ms: u64 },
+
+    #[error(
+        "a failed round spends up to {timeout_ms} ms timing out and then waits up to {max_ms} \
+         ms, which is {heartbeat_ms} ms or more together -- the next round would be due before \
+         this one finished failing. Lower timeout_ms or [retry].max_ms, or raise heartbeat_ms"
+    )]
+    RoundOutlastsHeartbeat {
+        timeout_ms: u64,
+        max_ms: u64,
+        heartbeat_ms: u64,
+    },
+
+    #[error(
+        "retry max_ms is {max_ms} and heartbeat_ms is {heartbeat_ms}; a back-off at least as \
+         long as the heartbeat does not delay a round, it skips one, and the published price \
+         ages out while the daemon waits on a gateway that is answering again. Set \
+         [retry].max_ms below the heartbeat -- the default of 60000 assumes a heartbeat \
+         measured in minutes"
+    )]
+    RetryCeilingOutlastsHeartbeat { max_ms: u64, heartbeat_ms: u64 },
+
     #[error(
         "timeout_ms is {timeout_ms} and heartbeat_ms is {heartbeat_ms}; a fetch allowed to \
          outlast the round it is for would still be running when the next one is due"
@@ -119,6 +148,30 @@ pub struct Triggers {
     pub deviation_bps: u32,
 }
 
+/// What happens after a round fails.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Retry {
+    /// The wait after the first failure, or `None` to derive it. Each failure
+    /// after doubles it.
+    #[serde(default)]
+    pub base_ms: Option<u64>,
+    /// The ceiling on that growth, or `None` to derive it.
+    ///
+    /// Derived rather than fixed for the reason the fetch timeout is: a constant
+    /// minute is refused outright for any heartbeat of a minute or less, so the
+    /// documented default was one such a deployment had to override before the
+    /// daemon would start. @diogofriggo on #79. See [`RelayerConfig::backoff`].
+    #[serde(default)]
+    pub max_ms: Option<u64>,
+}
+
+/// The ceiling on a derived first wait.
+const DERIVED_RETRY_BASE_CEILING_MS: u64 = 1_000;
+
+/// The ceiling on a derived back-off ceiling.
+const DERIVED_RETRY_MAX_CEILING_MS: u64 = 60_000;
+
 /// One feed to relay.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -134,6 +187,11 @@ pub struct RelayerConfig {
     pub data_service: DataService,
     pub chain: Chain,
     pub triggers: Triggers,
+    /// Optional in full, and in part: anything omitted is derived from the
+    /// heartbeat by [`RelayerConfig::backoff_ms`], so it fits inside a round at
+    /// every heartbeat rather than only at a realistic one.
+    #[serde(default)]
+    pub retry: Retry,
     #[serde(default, rename = "feed")]
     pub feeds: Vec<Feed>,
 }
@@ -150,6 +208,28 @@ impl RelayerConfig {
             (self.triggers.heartbeat_ms / 2).clamp(1, DERIVED_TIMEOUT_CEILING_MS)
         });
         std::time::Duration::from_millis(ms)
+    }
+
+    /// The back-off settings, with anything omitted derived from the heartbeat.
+    ///
+    /// A quarter of the heartbeat for the ceiling and a fortieth for the first
+    /// wait, each capped at the constants above. Both together with the derived
+    /// fetch timeout stay inside one round at every heartbeat, which is what a
+    /// pair of fixed defaults could not do.
+    #[must_use]
+    pub fn backoff_ms(&self) -> (u64, u64) {
+        let max_ms = self.retry.max_ms.unwrap_or_else(|| {
+            (self.triggers.heartbeat_ms / 4).clamp(1, DERIVED_RETRY_MAX_CEILING_MS)
+        });
+        // Only a derived base is clamped to the ceiling. An operator who writes a
+        // base above their own ceiling has written something contradictory, and
+        // validation says so rather than silently making it consistent.
+        let base_ms = self.retry.base_ms.unwrap_or_else(|| {
+            (self.triggers.heartbeat_ms / 40)
+                .clamp(1, DERIVED_RETRY_BASE_CEILING_MS)
+                .min(max_ms)
+        });
+        (base_ms, max_ms)
     }
 
     /// Parses and validates, in that order.
@@ -206,6 +286,37 @@ impl RelayerConfig {
                     heartbeat_ms: self.triggers.heartbeat_ms,
                 });
             }
+        }
+        if let Some(base_ms) = self.retry.base_ms {
+            if base_ms == 0 {
+                return Err(ConfigError::ZeroRetryBase);
+            }
+        }
+        let (base_ms, max_ms) = self.backoff_ms();
+        if max_ms < base_ms {
+            return Err(ConfigError::RetryCeilingBelowBase { base_ms, max_ms });
+        }
+        if self.retry.max_ms.is_some() && max_ms >= self.triggers.heartbeat_ms {
+            return Err(ConfigError::RetryCeilingOutlastsHeartbeat {
+                max_ms,
+                heartbeat_ms: self.triggers.heartbeat_ms,
+            });
+        }
+
+        // The sum is what actually competes with the heartbeat. Each rule above
+        // refuses a value that alone could outlast a round, on the argument that
+        // work still running when the next round is due is a skipped round -- but
+        // a failed round spends the timeout failing and *then* waits the back-off,
+        // so two values each just inside the heartbeat add to nearly twice it.
+        // @diogofriggo on #79.
+        let timeout_ms = u64::try_from(self.fetch_timeout().as_millis()).unwrap_or(u64::MAX);
+        let spent = timeout_ms.saturating_add(max_ms);
+        if spent >= self.triggers.heartbeat_ms {
+            return Err(ConfigError::RoundOutlastsHeartbeat {
+                timeout_ms,
+                max_ms,
+                heartbeat_ms: self.triggers.heartbeat_ms,
+            });
         }
         if self.triggers.deviation_bps == 0 || self.triggers.deviation_bps >= 10_000 {
             return Err(ConfigError::DeviationOutOfRange(

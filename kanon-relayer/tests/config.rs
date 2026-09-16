@@ -151,7 +151,10 @@ fn an_omitted_timeout_is_derived_from_the_heartbeat_and_always_fits_inside_it() 
         "a fifteen-minute heartbeat takes the ceiling"
     );
 
-    for heartbeat_ms in [1_u64, 2, 100, 20_000, 60_000, 900_000] {
+    // Below about ten milliseconds a round cannot fit at all, which the sum rule
+    // says plainly; nothing sane configures one, and the derivation is not asked to
+    // rescue it.
+    for heartbeat_ms in [10_u64, 100, 20_000, 60_000, 900_000] {
         let text = valid().replace(
             "heartbeat_ms = 900000",
             &format!("heartbeat_ms = {heartbeat_ms}"),
@@ -160,7 +163,7 @@ fn an_omitted_timeout_is_derived_from_the_heartbeat_and_always_fits_inside_it() 
             .unwrap_or_else(|error| panic!("a {heartbeat_ms} ms heartbeat should parse: {error}"));
         let timeout = u64::try_from(config.fetch_timeout().as_millis()).expect("fits");
         assert!(
-            timeout < heartbeat_ms || heartbeat_ms <= 2,
+            timeout < heartbeat_ms,
             "a derived timeout of {timeout} ms does not fit inside a {heartbeat_ms} ms heartbeat"
         );
         assert!(timeout > 0, "a zero timeout would let nothing answer");
@@ -232,6 +235,90 @@ fn a_hostile_host_that_merely_starts_with_a_loopback_name_is_not_loopback() {
         assert!(
             RelayerConfig::parse(&text).is_ok(),
             "{allowed} should still be allowed"
+        );
+    }
+}
+
+#[test]
+fn omitted_retry_settings_are_derived_and_fit_inside_every_heartbeat() {
+    // Fixed defaults had the same flaw as the fixed timeout: a constant minute is
+    // refused outright for any heartbeat of a minute or less, so the documented
+    // default was one such a deployment had to override before starting.
+    let long = RelayerConfig::parse(&valid()).expect("the baseline omits [retry]");
+    assert_eq!(
+        long.backoff_ms(),
+        (1_000, 60_000),
+        "a long heartbeat takes both ceilings"
+    );
+
+    for heartbeat_ms in [10_u64, 100, 5_000, 60_000, 200_000, 900_000] {
+        let text = valid().replace(
+            "heartbeat_ms = 900000",
+            &format!("heartbeat_ms = {heartbeat_ms}"),
+        );
+        let config = RelayerConfig::parse(&text)
+            .unwrap_or_else(|error| panic!("a {heartbeat_ms} ms heartbeat should parse: {error}"));
+        let (base_ms, max_ms) = config.backoff_ms();
+        let timeout_ms = u64::try_from(config.fetch_timeout().as_millis()).expect("fits");
+        assert!(
+            base_ms > 0 && base_ms <= max_ms,
+            "{heartbeat_ms}: {base_ms} vs {max_ms}"
+        );
+        assert!(
+            timeout_ms + max_ms < heartbeat_ms,
+            "at a {heartbeat_ms} ms heartbeat a failed round spends {timeout_ms} + {max_ms} ms, \
+             so the next round is due before this one finished failing"
+        );
+    }
+}
+
+#[test]
+fn a_round_that_could_outlast_its_heartbeat_is_refused_even_when_each_half_fits() {
+    // The sum is what competes with the heartbeat: a failed round spends the
+    // timeout failing and then waits the back-off. @diogofriggo on #79.
+    let text = valid().replace("[chain]", "timeout_ms = 500000\n\n[chain]")
+        + "\n[retry]\nbase_ms = 1000\nmax_ms = 500000\n";
+    assert!(
+        matches!(
+            RelayerConfig::parse(&text),
+            Err(ConfigError::RoundOutlastsHeartbeat { .. })
+        ),
+        "each half is under the 900000 ms heartbeat but together they are over it"
+    );
+}
+
+#[test]
+fn a_zero_retry_base_is_refused() {
+    let text = valid() + "\n[retry]\nbase_ms = 0\nmax_ms = 60000\n";
+    assert_eq!(RelayerConfig::parse(&text), Err(ConfigError::ZeroRetryBase));
+}
+
+#[test]
+fn a_ceiling_below_the_first_wait_is_refused() {
+    let text = valid() + "\n[retry]\nbase_ms = 5000\nmax_ms = 1000\n";
+    assert_eq!(
+        RelayerConfig::parse(&text),
+        Err(ConfigError::RetryCeilingBelowBase {
+            base_ms: 5_000,
+            max_ms: 1_000
+        })
+    );
+}
+
+#[test]
+fn a_back_off_that_could_swallow_a_round_is_refused() {
+    // A ceiling at or past the heartbeat does not delay a round, it skips one:
+    // the published price ages out while the daemon waits on a gateway that is
+    // answering again.
+    for max_ms in [900_000_u64, 900_001] {
+        let text = valid() + &format!("\n[retry]\nbase_ms = 1000\nmax_ms = {max_ms}\n");
+        assert_eq!(
+            RelayerConfig::parse(&text),
+            Err(ConfigError::RetryCeilingOutlastsHeartbeat {
+                max_ms,
+                heartbeat_ms: 900_000
+            }),
+            "max_ms = {max_ms} should be refused against a 900000 ms heartbeat"
         );
     }
 }
