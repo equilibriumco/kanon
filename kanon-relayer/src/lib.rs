@@ -260,10 +260,6 @@ impl Relayer {
             wallet::log_monitoring_disabled();
         }
 
-        if self.config.wallet.is_none() {
-            wallet::log_monitoring_disabled();
-        }
-
         tracing::info!(
             data_service = %self.config.data_service.name,
             gateways = self.config.data_service.gateways.len(),
