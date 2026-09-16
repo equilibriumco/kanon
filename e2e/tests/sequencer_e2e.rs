@@ -530,6 +530,40 @@ async fn the_sequencer_is_there_and_producing_blocks() {
     );
 }
 
+/// The one call `kanon-relayer` hand-rolls, exercised against a real sequencer.
+///
+/// M4-07 reads the wallet balance with `getAccountBalance` over JSON-RPC it
+/// writes itself, because LEZ's typed client cannot go in a delivered lockfile --
+/// `kanon-relayer/src/chain.rs` has the whole argument. The cost of that is a
+/// wire format pinned by a string in a unit test, which a reviewer has to trust
+/// was copied from a live answer and which a sequencer-side rename would sail
+/// straight past. @diogofriggo on #81.
+///
+/// This is the guard. It runs against the standalone sequencer CI already starts,
+/// so it is not ignored: if a LEZ bump renames the method or changes what it
+/// answers, the typed client stops agreeing here and the relayer's hand-rolled
+/// copy is told before an operator is.
+#[tokio::test]
+async fn the_balance_call_the_relayer_hand_rolls_still_exists() {
+    let client = client();
+    let (_, admin_id) = test_admin();
+
+    // The annotation is doing the work, and it is deliberate. `u128` is the width
+    // `chain.rs` parses the answer at, so a LEZ bump that narrowed or widened it
+    // stops this compiling. The call itself is the other half: the method must
+    // exist and take one account id.
+    let _balance: u128 = client
+        .get_account_balance(admin_id)
+        .await
+        .expect("the sequencer answers getAccountBalance");
+
+    // The value is deliberately not asserted. Nothing spends a balance at the
+    // pinned LEZ, so it is zero on every chain this can run against, and a test
+    // demanding a number would be asserting on the absence of fees rather than
+    // on the call -- and would start failing the day fees arrive, which is the
+    // one day this test should keep working.
+}
+
 /// M2's done-gate line, and F7's five feeds: verify and publish, end to end, on a
 /// standalone sequencer, for BTC, ETH, SOL, XMR and ZEC.
 ///
