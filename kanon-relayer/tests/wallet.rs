@@ -295,6 +295,7 @@ fn a_plaintext_sequencer_is_refused_but_loopback_is_allowed() {
 struct FakeSequencer {
     url: String,
     requests: Arc<Mutex<Vec<String>>>,
+    connected: Arc<tokio::sync::Notify>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -310,6 +311,17 @@ impl FakeSequencer {
     fn requests(&self) -> Vec<String> {
         self.requests.lock().expect("no test panicked").clone()
     }
+
+    /// Resolves once the daemon has opened a connection.
+    ///
+    /// A signal rather than a sleep, and that is what makes the abandoned-tick
+    /// test deterministic: at the moment this resolves the daemon is inside the
+    /// read, waiting on a sequencer that will never answer. Timing it with a
+    /// clock instead means guessing where in the loop's cadence the stop lands,
+    /// and the cadence is M4-05's to change.
+    async fn first_connection(&self) {
+        self.connected.notified().await;
+    }
 }
 
 async fn fake_sequencer(status: u16, body: &'static str) -> FakeSequencer {
@@ -322,12 +334,15 @@ async fn fake_sequencer(status: u16, body: &'static str) -> FakeSequencer {
     );
     let requests = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&requests);
+    let connected = Arc::new(tokio::sync::Notify::new());
+    let opened = Arc::clone(&connected);
 
     let task = tokio::spawn(async move {
         loop {
             let Ok((mut socket, _)) = listener.accept().await else {
                 return;
             };
+            opened.notify_waiters();
             let mut scratch = [0_u8; 2048];
             let read = socket.read(&mut scratch).await.unwrap_or(0);
             seen.lock()
@@ -346,6 +361,7 @@ async fn fake_sequencer(status: u16, body: &'static str) -> FakeSequencer {
     FakeSequencer {
         url,
         requests,
+        connected,
         task,
     }
 }
@@ -440,6 +456,8 @@ async fn mute_sequencer() -> FakeSequencer {
     );
     let requests = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&requests);
+    let connected = Arc::new(tokio::sync::Notify::new());
+    let opened = Arc::clone(&connected);
 
     let task = tokio::spawn(async move {
         // Sockets are held rather than dropped: a closed connection is a failed
@@ -448,12 +466,14 @@ async fn mute_sequencer() -> FakeSequencer {
         while let Ok((socket, _)) = listener.accept().await {
             seen.lock().expect("no test panicked").push(String::new());
             held.push(socket);
+            opened.notify_waiters();
         }
     });
 
     FakeSequencer {
         url,
         requests,
+        connected,
         task,
     }
 }
@@ -466,11 +486,9 @@ async fn a_tick_abandoned_part_way_is_not_counted_as_one_that_happened() {
     // number disagreed with the log it sat beside. Copilot on #81.
     let sequencer = mute_sequencer().await;
 
-    // Between the tick at 300 ms and the read's own 100 ms timeout, so the stop
-    // lands while the read is still in flight rather than after it gave up.
-    let outcome = watching(&sequencer)
-        .run(tokio::time::sleep(Duration::from_millis(350)))
-        .await;
+    // The stop fires the moment the daemon opens the connection, so it lands
+    // inside the read by construction rather than by arithmetic on the heartbeat.
+    let outcome = watching(&sequencer).run(sequencer.first_connection()).await;
 
     assert!(outcome.stopped_on_request);
     assert_eq!(
