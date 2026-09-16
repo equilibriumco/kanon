@@ -478,10 +478,6 @@ fn is_transport_secure(gateway: &str) -> bool {
         return false;
     }
 
-    if !plaintext {
-        return true;
-    }
-
     // An IPv6 literal is bracketed and full of colons, so it is taken whole
     // before the port separator is looked for at all. What follows the bracket
     // must be a port or nothing: `[::1]evil.example` is a different host, and the
@@ -500,5 +496,20 @@ fn is_transport_secure(gateway: &str) -> bool {
         // @diogofriggo on #77.
         authority.split(':').next().unwrap_or("")
     };
+
+    // A scheme is not an address. `https://`, `https://?x` and `https://:8080`
+    // all satisfied the https branch, which looked no further than the prefix --
+    // so they passed validation and failed at the first `.post()` instead, which
+    // is exactly the contract validation exists to keep: a bad endpoint should
+    // cost a message at load, not a warning every tick for as long as the daemon
+    // runs. Copilot on #81.
+    if host.is_empty() {
+        return false;
+    }
+
+    if !plaintext {
+        return true;
+    }
+
     host == "127.0.0.1" || host == "localhost" || host == "::1"
 }

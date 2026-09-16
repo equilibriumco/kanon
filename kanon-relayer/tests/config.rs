@@ -230,6 +230,15 @@ fn a_hostile_host_that_merely_starts_with_a_loopback_name_is_not_loopback() {
         // the shape is, and a URL that carries credentials is not one an
         // operator means for either endpoint.
         "https://127.0.0.1@evil.example",
+        // A scheme is not an address. These all satisfied the https branch,
+        // which looked no further than the prefix, and failed at the first
+        // request instead of at load. Copilot on #81.
+        "https://",
+        "https://?x",
+        "https://:8080",
+        "https://#fragment",
+        "http://",
+        "http://:8080/data",
     ] {
         let text = valid().replace("https://oracle-gateway-1.a.redstone.finance", hostile);
         assert_eq!(
@@ -246,6 +255,7 @@ fn a_hostile_host_that_merely_starts_with_a_loopback_name_is_not_loopback() {
         "http://localhost:3000/data",
         "http://[::1]:8080",
         "http://[::1]",
+        "https://oracle-gateway-2.b.redstone.finance/v1",
         // A path may contain an `@` freely: the rule is about the authority, and
         // refusing this would be refusing a perfectly ordinary URL.
         "http://127.0.0.1:8080/data@latest",

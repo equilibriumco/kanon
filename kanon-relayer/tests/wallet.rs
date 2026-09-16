@@ -324,7 +324,8 @@ impl FakeSequencer {
     }
 }
 
-async fn fake_sequencer(status: u16, body: &'static str) -> FakeSequencer {
+async fn fake_sequencer(status: u16, body: impl Into<String>) -> FakeSequencer {
+    let body = body.into();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("a loopback port");
@@ -353,6 +354,7 @@ async fn fake_sequencer(status: u16, body: &'static str) -> FakeSequencer {
                 "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             );
+            let response = response.as_str();
             let _ = socket.write_all(response.as_bytes()).await;
             let _ = socket.shutdown().await;
         }
@@ -500,6 +502,90 @@ async fn a_tick_abandoned_part_way_is_not_counted_as_one_that_happened() {
         outcome.ticks, 0,
         "the one tick that started was abandoned, so none completed"
     );
+}
+
+#[tokio::test]
+async fn an_answer_too_large_to_be_one_is_refused_rather_than_buffered() {
+    // The sequencer is an operator-configured endpoint, and `Response::text()`
+    // buffers whatever arrives: a misconfigured or hostile one can answer with
+    // a body of any size, once per tick, for as long as the daemon runs.
+    // Copilot on #81.
+    //
+    // The padding is what makes this a test of the bound rather than of the JSON
+    // parser. The envelope is perfectly valid and carries a real balance, so
+    // without the limit this answer is *accepted* and the test sees `ample`;
+    // with it, the read stops at 64 KiB and reports a malformed answer.
+    let bloated = format!(
+        r#"{{"jsonrpc":"2.0","id":1,"result":9999,"padding":"{}"}}"#,
+        "x".repeat(200_000)
+    );
+    let sequencer = fake_sequencer(200, bloated).await;
+    let capture = capture::Capture::start();
+
+    let outcome = watching(&sequencer).run(tokio::time::sleep(ONE_TICK)).await;
+
+    assert!(outcome.stopped_on_request);
+    let event = capture.reason("sequencer_answer_malformed");
+    assert_eq!(event.level, tracing::Level::WARN);
+    assert!(
+        capture
+            .events()
+            .iter()
+            .all(|event| event.field("level") != Some("ample")),
+        "a balance was read out of an answer that should never have been \
+         buffered: {:#?}",
+        capture.events()
+    );
+}
+
+#[tokio::test]
+async fn a_sequencer_that_accepts_and_goes_quiet_is_a_timeout_not_an_unreachable_one() {
+    // `reqwest` folds every transport failure into one type, and calling all of
+    // them "unreachable" collapses the two things an operator does differently:
+    // an endpoint that is down, and one that is up and not answering. The
+    // gateway path already splits them; this one said `sequencer_unreachable`
+    // for both. Copilot on #81.
+    let sequencer = mute_sequencer().await;
+    let capture = capture::Capture::start();
+
+    // Long enough for the tick at 300 ms and the read's own 100 ms timeout to
+    // both have run, so the read fails on the timeout rather than being
+    // abandoned by the stop.
+    let outcome = watching(&sequencer)
+        .run(tokio::time::sleep(Duration::from_millis(600)))
+        .await;
+
+    assert!(outcome.stopped_on_request);
+    let event = capture.reason("sequencer_timeout");
+    assert_eq!(event.level, tracing::Level::WARN);
+    assert_eq!(event.field("account"), Some(ACCOUNT));
+}
+
+#[tokio::test]
+async fn a_sequencer_that_is_not_listening_is_unreachable() {
+    // The other half of the split: nothing accepted the connection at all.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a loopback port");
+    let url = format!(
+        "http://{}",
+        listener.local_addr().expect("the bound address")
+    );
+    drop(listener);
+
+    let text = with_wallet(
+        &url,
+        &format!("\n[wallet]\naccount = \"{ACCOUNT}\"\nwarn_below = 1000\ncritical_below = 100\n"),
+    );
+    let relayer = Relayer::new(RelayerConfig::parse(&text).expect("the fixture config is valid"));
+
+    let capture = capture::Capture::start();
+    let outcome = relayer.run(tokio::time::sleep(ONE_TICK)).await;
+
+    assert!(outcome.stopped_on_request);
+    let event = capture.reason("sequencer_unreachable");
+    assert_eq!(event.level, tracing::Level::WARN);
+    assert_eq!(event.field("account"), Some(ACCOUNT));
 }
 
 #[tokio::test]

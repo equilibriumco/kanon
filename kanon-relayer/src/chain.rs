@@ -66,10 +66,28 @@ impl BalanceError {
     ///
     /// Pinned by a test for the reason [`crate::reject::Reason`]'s codes are: an
     /// alert built on one of these strings breaks silently if it is renamed.
+    ///
+    /// Not `const`, because the transport arm has to ask `reqwest` which kind of
+    /// failure it was.
     #[must_use]
-    pub const fn code(&self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
-            Self::Transport { .. } => "sequencer_unreachable",
+            // `reqwest` folds every transport failure into one type, and this
+            // splits it the way `reject::Reason` splits the gateway's. The order
+            // is load-bearing and is the same order for the same reason: the
+            // timeout spans the connect phase, so a connection that never
+            // completed would otherwise read as a sequencer that answered and
+            // then went quiet -- and the whole point of a finite timeout here is
+            // that the second case exists. Copilot on #81.
+            Self::Transport { source, .. } => {
+                if source.is_connect() {
+                    "sequencer_unreachable"
+                } else if source.is_timeout() {
+                    "sequencer_timeout"
+                } else {
+                    "sequencer_unreachable"
+                }
+            }
             Self::Status { .. } => "sequencer_status",
             Self::Malformed { .. } => "sequencer_answer_malformed",
             Self::Refused { .. } => "sequencer_refused_the_call",
@@ -175,15 +193,50 @@ pub async fn account_balance(
         });
     }
 
-    let body = response
-        .text()
+    let body = read_bounded(sequencer_url, response).await?;
+    parse_answer(sequencer_url, &body)
+}
+
+/// The most an answer to this call may weigh.
+///
+/// A balance is `{"jsonrpc":"2.0","id":1,"result":<=39 digits>}` -- under a
+/// hundred bytes. Sixty-four kilobytes is four orders of magnitude of slack and
+/// still nothing a daemon has to think about holding.
+const MAX_ANSWER_BYTES: usize = 64 * 1024;
+
+/// Reads the body, refusing one too large to be an answer to this call.
+///
+/// `Response::text()` buffers whatever arrives, and the sequencer is an
+/// operator-configured endpoint: a misconfigured or hostile one can answer with
+/// an arbitrarily large -- or chunked and endless -- body, once per tick, for as
+/// long as the daemon runs. The read is bounded as it streams rather than after
+/// the fact, because after the fact is too late to be a bound. Copilot on #81.
+async fn read_bounded(url: &str, mut response: reqwest::Response) -> Result<String, BalanceError> {
+    let mut body: Vec<u8> = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
         .await
         .map_err(|source| BalanceError::Transport {
-            url: sequencer_url.to_owned(),
+            url: url.to_owned(),
             source,
-        })?;
+        })?
+    {
+        if body.len() + chunk.len() > MAX_ANSWER_BYTES {
+            return Err(BalanceError::Malformed {
+                url: url.to_owned(),
+                detail: format!(
+                    "the answer passed {MAX_ANSWER_BYTES} bytes, which no balance needs; \
+                     it was abandoned rather than buffered"
+                ),
+            });
+        }
+        body.extend_from_slice(&chunk);
+    }
 
-    parse_answer(sequencer_url, &body)
+    String::from_utf8(body).map_err(|error| BalanceError::Malformed {
+        url: url.to_owned(),
+        detail: format!("the answer was not UTF-8: {error}"),
+    })
 }
 
 /// An account id as the wire spells it.
