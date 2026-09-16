@@ -49,6 +49,15 @@ pub enum ConfigError {
     #[error("heartbeat_ms is zero, which would submit continuously rather than on a heartbeat")]
     ZeroHeartbeat,
 
+    #[error("timeout_ms is zero, so no gateway could ever answer in time")]
+    ZeroTimeout,
+
+    #[error(
+        "timeout_ms is {timeout_ms} and heartbeat_ms is {heartbeat_ms}; a fetch allowed to \
+         outlast the round it is for would still be running when the next one is due"
+    )]
+    TimeoutOutlastsHeartbeat { timeout_ms: u64, heartbeat_ms: u64 },
+
     #[error(
         "deviation_bps is {0}, and basis points are out of 10000; a threshold at or above \
          100% can never be crossed, so the deviation trigger would never fire"
@@ -66,7 +75,26 @@ pub struct DataService {
     /// Every gateway that serves `name`. Queried in parallel with first success
     /// taken (M4-03), so this is a redundancy list and not a fallback order.
     pub gateways: Vec<String>,
+    /// How long one gateway gets to answer, or `None` to derive it.
+    ///
+    /// Optional because an operator has no way to pick it on day one -- but never
+    /// absent in effect: `reqwest` applies no timeout of its own, so a gateway
+    /// that accepts and then goes quiet would hold a round open indefinitely and
+    /// the daemon would look alive while publishing nothing.
+    ///
+    /// Omitted, it is *derived from the heartbeat* rather than fixed. A constant
+    /// thirty seconds could not be used at all with a heartbeat of thirty seconds
+    /// or less, because validation refuses a timeout that could outlast the round
+    /// it is for -- so the documented default was one such a deployment had to
+    /// override before the daemon would start. @diogofriggo raised that on #77.
+    /// See [`RelayerConfig::fetch_timeout`].
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
 }
+
+/// The ceiling on a derived timeout: long enough for a 1.8 MB response over a
+/// slow link, and not worth exceeding however long the heartbeat is.
+const DERIVED_TIMEOUT_CEILING_MS: u64 = 30_000;
 
 /// The chain half: where submissions go.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -111,6 +139,19 @@ pub struct RelayerConfig {
 }
 
 impl RelayerConfig {
+    /// How long one gateway gets to answer.
+    ///
+    /// The operator's value when they gave one, and otherwise half the heartbeat
+    /// capped at thirty seconds -- always inside the round it belongs to, at every
+    /// heartbeat, with no configuration required and none to get wrong.
+    #[must_use]
+    pub fn fetch_timeout(&self) -> std::time::Duration {
+        let ms = self.data_service.timeout_ms.unwrap_or_else(|| {
+            (self.triggers.heartbeat_ms / 2).clamp(1, DERIVED_TIMEOUT_CEILING_MS)
+        });
+        std::time::Duration::from_millis(ms)
+    }
+
     /// Parses and validates, in that order.
     ///
     /// # Errors
@@ -153,6 +194,19 @@ impl RelayerConfig {
         if self.triggers.heartbeat_ms == 0 {
             return Err(ConfigError::ZeroHeartbeat);
         }
+        // Only a value the operator wrote is checked. A derived one is a function
+        // of the heartbeat and cannot break the rule.
+        if let Some(timeout_ms) = self.data_service.timeout_ms {
+            if timeout_ms == 0 {
+                return Err(ConfigError::ZeroTimeout);
+            }
+            if timeout_ms >= self.triggers.heartbeat_ms {
+                return Err(ConfigError::TimeoutOutlastsHeartbeat {
+                    timeout_ms,
+                    heartbeat_ms: self.triggers.heartbeat_ms,
+                });
+            }
+        }
         if self.triggers.deviation_bps == 0 || self.triggers.deviation_bps >= 10_000 {
             return Err(ConfigError::DeviationOutOfRange(
                 self.triggers.deviation_bps,
@@ -173,5 +227,23 @@ fn is_transport_secure(gateway: &str) -> bool {
     if gateway.starts_with("https://") {
         return true;
     }
-    gateway.starts_with("http://127.0.0.1") || gateway.starts_with("http://localhost")
+    let Some(rest) = gateway.strip_prefix("http://") else {
+        return false;
+    };
+    // The host ends at the first `:`, `/`, `?` or `#`; anything else after the
+    // loopback name makes it a different host entirely. Prefix-matching alone
+    // accepted `http://127.0.0.1.evil.tld` and `http://localhost.attacker.com`,
+    // which are not loopback and would have been fetched in plaintext.
+    // @diogofriggo on #77.
+    // An IPv6 literal is bracketed and full of colons, so it is taken whole before
+    // the port separator is looked for at all.
+    let host = if let Some(after) = rest.strip_prefix('[') {
+        match after.split_once(']') {
+            Some((inside, _)) => return inside == "::1",
+            None => return false,
+        }
+    } else {
+        rest.split([':', '/', '?', '#']).next().unwrap_or("")
+    };
+    host == "127.0.0.1" || host == "localhost"
 }

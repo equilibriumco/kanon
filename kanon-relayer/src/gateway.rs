@@ -359,6 +359,9 @@ pub enum FetchError {
 
     #[error("{gateway}: answered {status}")]
     Status { gateway: String, status: u16 },
+
+    #[error("{gateway}: the fetch did not run to completion: {detail}")]
+    TaskFailed { gateway: String, detail: String },
 }
 
 /// Fetches one gateway's `latest` response.
@@ -366,6 +369,15 @@ pub enum FetchError {
 /// Thin on purpose: the body comes back as text and [`parse_latest`] does the
 /// rest, so everything that can be got wrong is testable without a network. One
 /// gateway and one attempt -- parallel gateways are M4-03, retries are M4-05.
+///
+/// `timeout` is a parameter rather than a property of the client, so a caller
+/// cannot forget it. `reqwest` applies none by default, and a gateway that
+/// accepts the connection and then never answers would otherwise hang the fetch
+/// for as long as the socket stays open -- and because
+/// [`fetch_first_success`] drains every task before reporting failure, one such
+/// gateway hangs the whole round even when the others have already failed. A
+/// hung round is worse than a failed one: the daemon looks alive, the heartbeat
+/// does not fire, and nothing says why.
 ///
 /// # Errors
 ///
@@ -375,10 +387,12 @@ pub async fn fetch_latest(
     client: &reqwest::Client,
     gateway: &str,
     data_service: &str,
+    timeout: std::time::Duration,
 ) -> Result<String, FetchError> {
     let url = latest_url(gateway, data_service);
     let response = client
         .get(&url)
+        .timeout(timeout)
         .send()
         .await
         .map_err(|source| FetchError::Transport {
@@ -451,4 +465,89 @@ mod tests {
         assert!(parse_address("0xdEB2").is_err());
         assert!(parse_address("0xZZB22f54738d54976C4c0fe5ce6d408E40d88499").is_err());
     }
+}
+
+/// Which gateway answered, and what it said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answered {
+    /// The gateway that won, for the log line an operator reads.
+    pub gateway: String,
+    /// Its response body, for [`parse_latest`].
+    pub body: String,
+}
+
+/// Asks every gateway at once and takes the first that answers.
+///
+/// # Why parallel, and why first-success
+///
+/// The gateways serve the same data service, so this is **redundancy and not
+/// load-balancing**: one slow or broken gateway must not cost a round, and a
+/// round missed is a price that goes stale. Asking them in sequence would make
+/// the timeout of the first the latency floor of the whole fetch.
+///
+/// First success rather than first *response*: a gateway that answers 503
+/// immediately must not beat one that answers 200 a moment later, or the fastest
+/// broken gateway would win every round.
+///
+/// The losers are cancelled as soon as one wins -- returning drops the
+/// [`JoinSet`](tokio::task::JoinSet), which aborts what is still running. That
+/// matters more here than it usually would: the gateway ignores feed filtering
+/// and answers with every feed it serves, about 1.8 MB, so leaving three
+/// redundant transfers running would spend four times the bandwidth for nothing,
+/// every round, forever.
+///
+/// Bounded
+/// by `timeout`: every task carries it, so a gateway that accepts and then goes
+/// quiet cannot hold the round open while the others have already given up.
+///
+/// # Errors
+///
+/// Every gateway's error, in the order they failed, when none succeeded. All of
+/// them rather than the last: "which gateways are down" is the question an
+/// operator has, and the answer is the whole list. Returns an empty list only if
+/// asked with no gateways, which [`crate::RelayerConfig`] refuses to produce.
+pub async fn fetch_first_success(
+    client: &reqwest::Client,
+    gateways: &[String],
+    data_service: &str,
+    timeout: std::time::Duration,
+) -> Result<Answered, Vec<FetchError>> {
+    let mut running = tokio::task::JoinSet::new();
+    for gateway in gateways {
+        let client = client.clone();
+        let gateway = gateway.clone();
+        let data_service = data_service.to_owned();
+        // The gateway is returned alongside the result rather than only captured
+        // by the error, so a task that panics can still be attributed. Without it
+        // `TaskFailed` was the one variant that could not name its gateway, in a
+        // list whose whole purpose is naming them -- @diogofriggo on #77.
+        running.spawn(async move {
+            let outcome = fetch_latest(&client, &gateway, &data_service, timeout)
+                .await
+                .map(|body| Answered {
+                    gateway: gateway.clone(),
+                    body,
+                });
+            (gateway, outcome)
+        });
+    }
+
+    let mut failures = Vec::with_capacity(gateways.len());
+    while let Some(joined) = running.join_next().await {
+        match joined {
+            Ok((_, Ok(answered))) => return Ok(answered),
+            Ok((_, Err(error))) => failures.push(error),
+            // Only reachable if a fetch task panicked, which is a bug here rather
+            // than a gateway being down -- recorded rather than swallowed, so it
+            // cannot look like every gateway failed. The task id is what a
+            // `JoinError` carries; the gateway behind it is not recoverable from
+            // the error alone, so it is named as unattributable rather than
+            // guessed at.
+            Err(error) => failures.push(FetchError::TaskFailed {
+                gateway: "<panicked before reporting>".to_owned(),
+                detail: error.to_string(),
+            }),
+        }
+    }
+    Err(failures)
 }

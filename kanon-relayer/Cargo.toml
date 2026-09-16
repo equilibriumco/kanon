@@ -82,4 +82,7 @@ base64 = "0.22"
 # `start_paused` drives the heartbeat without waiting for it: the loop's timing is
 # the thing under test, and a test that really slept a heartbeat would either be
 # slow or would test a heartbeat nobody runs in production.
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "signal", "sync", "test-util"] }
+# `net` and `io-util` stand up a fake gateway on loopback, so the parallel fetch
+# is tested against sockets that really are slow or really do answer 503, rather
+# than against a mock of reqwest. No new dependency: the crate already has tokio.
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "signal", "sync", "test-util", "net", "io-util"] }

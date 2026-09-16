@@ -4,8 +4,11 @@
 #
 #     kanon-relayer /etc/kanon/relayer.toml
 #
-# Every key is required. Unknown keys are refused rather than ignored, so a typo
-# fails at startup instead of leaving a default nobody chose quietly in place.
+# Unknown keys are refused rather than ignored, so a typo fails at startup instead
+# of leaving a default nobody chose quietly in place.
+#
+# Most keys are required. The ones with a documented default -- `timeout_ms` below
+# -- may be omitted, and each says so where it is defined. Nothing else may.
 #
 # `tests/example_config.rs` parses this file, so it cannot drift from what the
 # daemon accepts.
@@ -29,6 +32,18 @@ gateways = [
   "https://oracle-gateway-1.a.redstone.finance",
   "https://oracle-gateway-2.a.redstone.finance",
 ]
+
+# How long one gateway gets to answer. Optional.
+#
+# Omit it and the daemon derives one: half the heartbeat, capped at thirty
+# seconds. That always fits inside the round it belongs to, at any heartbeat,
+# which a fixed default cannot -- the daemon refuses a timeout that could outlast
+# its round, so a constant thirty seconds would have been unusable below thirty
+# seconds of heartbeat.
+#
+# Set it if you want a shorter one. The floor is the response size: the gateway
+# answers with every feed it serves, about 1.8 MB, however few are configured here.
+# timeout_ms = 30000
 
 [chain]
 # The sequencer to submit to.

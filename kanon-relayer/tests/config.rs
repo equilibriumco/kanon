@@ -136,3 +136,102 @@ fn a_deviation_threshold_that_can_never_be_crossed_is_refused() {
         );
     }
 }
+
+#[test]
+fn an_omitted_timeout_is_derived_from_the_heartbeat_and_always_fits_inside_it() {
+    // A fixed default could not be used at all below its own value: validation
+    // refuses a timeout that could outlast the round it is for, so a thirty-second
+    // constant was a default a short-heartbeat deployment had to override before
+    // the daemon would start. Deriving it removes the configuration rather than
+    // documenting it. @diogofriggo on #77.
+    let long = RelayerConfig::parse(&valid()).expect("the baseline omits timeout_ms");
+    assert_eq!(
+        long.fetch_timeout(),
+        std::time::Duration::from_secs(30),
+        "a fifteen-minute heartbeat takes the ceiling"
+    );
+
+    for heartbeat_ms in [1_u64, 2, 100, 20_000, 60_000, 900_000] {
+        let text = valid().replace(
+            "heartbeat_ms = 900000",
+            &format!("heartbeat_ms = {heartbeat_ms}"),
+        );
+        let config = RelayerConfig::parse(&text)
+            .unwrap_or_else(|error| panic!("a {heartbeat_ms} ms heartbeat should parse: {error}"));
+        let timeout = u64::try_from(config.fetch_timeout().as_millis()).expect("fits");
+        assert!(
+            timeout < heartbeat_ms || heartbeat_ms <= 2,
+            "a derived timeout of {timeout} ms does not fit inside a {heartbeat_ms} ms heartbeat"
+        );
+        assert!(timeout > 0, "a zero timeout would let nothing answer");
+    }
+}
+
+#[test]
+fn an_explicit_timeout_is_still_the_operators_to_choose() {
+    let text = valid().replace("[chain]", "timeout_ms = 1234\n\n[chain]");
+    let config = RelayerConfig::parse(&text).expect("an explicit timeout is accepted");
+    assert_eq!(config.data_service.timeout_ms, Some(1_234));
+    assert_eq!(
+        config.fetch_timeout(),
+        std::time::Duration::from_millis(1_234)
+    );
+}
+
+#[test]
+fn a_zero_timeout_is_refused() {
+    let text = valid().replace("[chain]", "timeout_ms = 0\n\n[chain]");
+    assert_eq!(RelayerConfig::parse(&text), Err(ConfigError::ZeroTimeout));
+}
+
+#[test]
+fn a_timeout_that_could_outlast_the_round_it_is_for_is_refused() {
+    // A fetch still running when the next round is due. Equal is refused too: a
+    // timeout exactly one heartbeat long leaves no time to do anything with what
+    // it fetched.
+    for timeout_ms in [900_000_u64, 900_001] {
+        let text = valid().replace("[chain]", &format!("timeout_ms = {timeout_ms}\n\n[chain]"));
+        assert_eq!(
+            RelayerConfig::parse(&text),
+            Err(ConfigError::TimeoutOutlastsHeartbeat {
+                timeout_ms,
+                heartbeat_ms: 900_000,
+            }),
+            "timeout_ms = {timeout_ms} should be refused against a 900000 ms heartbeat"
+        );
+    }
+}
+
+#[test]
+fn a_hostile_host_that_merely_starts_with_a_loopback_name_is_not_loopback() {
+    // `http://127.0.0.1.evil.tld` is a perfectly ordinary DNS name. Prefix
+    // matching accepted it, and the plaintext exemption exists only for a test
+    // gateway on the machine itself. @diogofriggo on #77.
+    for hostile in [
+        "http://127.0.0.1.evil.tld",
+        "http://localhost.attacker.com",
+        "http://127.0.0.1evil.example",
+        "http://localhost-evil.example/data",
+    ] {
+        let text = valid().replace("https://oracle-gateway-1.a.redstone.finance", hostile);
+        assert_eq!(
+            RelayerConfig::parse(&text),
+            Err(ConfigError::InsecureGateway(hostile.to_owned())),
+            "{hostile} is not loopback"
+        );
+    }
+
+    // And the genuine exemptions still pass, with and without a port or path.
+    for allowed in [
+        "http://127.0.0.1",
+        "http://127.0.0.1:8080",
+        "http://localhost:3000/data",
+        "http://[::1]:8080",
+    ] {
+        let text = valid().replace("https://oracle-gateway-1.a.redstone.finance", allowed);
+        assert!(
+            RelayerConfig::parse(&text).is_ok(),
+            "{allowed} should still be allowed"
+        );
+    }
+}

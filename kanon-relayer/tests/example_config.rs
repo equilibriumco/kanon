@@ -47,3 +47,15 @@ fn the_example_heartbeat_does_not_exceed_the_longest_window_a_feed_may_register(
          may legally register, so a price published on it could expire before the next round"
     );
 }
+
+#[test]
+fn the_example_timeout_is_shorter_than_its_heartbeat() {
+    // The rule the daemon enforces, asserted on the file an operator copies: an
+    // example that could not be loaded is the worst kind of example.
+    let config = example();
+    let timeout = u64::try_from(config.fetch_timeout().as_millis()).expect("fits");
+    assert!(
+        timeout < config.triggers.heartbeat_ms,
+        "the example would be refused by its own validation"
+    );
+}
