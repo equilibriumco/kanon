@@ -53,8 +53,9 @@ fn the_example_timeout_is_shorter_than_its_heartbeat() {
     // The rule the daemon enforces, asserted on the file an operator copies: an
     // example that could not be loaded is the worst kind of example.
     let config = example();
+    let timeout = u64::try_from(config.fetch_timeout().as_millis()).expect("fits");
     assert!(
-        config.data_service.timeout_ms < config.triggers.heartbeat_ms,
+        timeout < config.triggers.heartbeat_ms,
         "the example would be refused by its own validation"
     );
 }
