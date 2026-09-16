@@ -119,6 +119,16 @@ deviation_bps = 50
 # order, and only critical pages. Low is the one an operator acts on in working
 # hours.
 #
+# When this section is present the daemon reads the balance from [chain]
+# sequencer_url once per tick, with getAccountBalance, and logs it at a severity
+# matching the level: info for ample, warn for low, error for critical or empty.
+# A read that fails is a warning and nothing more -- the sequencer is not the
+# price path, and a balance that cannot be read is not an empty one.
+#
+# account is hex, 64 characters, as TESTNET.md publishes it and as program_id is
+# spelled above. The daemon refuses anything else at load rather than letting the
+# sequencer refuse it once a tick forever.
+#
 # [wallet]
 # account = "5b0e4f6dddea8b9ef3118d6002a25c09ab379653ffb60586f4604f1fa6a0b392"
 # warn_below = 1000

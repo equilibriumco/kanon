@@ -78,6 +78,16 @@ serde_json = { version = "1", features = ["arbitrary_precision"] }
 # Signatures arrive base64.
 base64 = "0.22"
 
+# Account ids go on the sequencer's wire as base58, which is how LEZ's `AccountId`
+# serialises itself and what `TESTNET.md` tells an operator to paste into `curl`.
+# One small crate rather than the typed RPC client that would also encode it: that
+# client resolves the whole Bedrock node behind it and seven git sources
+# `deny.toml` marks `# harness-only`, which `traceability/tests/source_boundary.rs`
+# keeps out of every lockfile for something delivered -- this one included.
+# `kanon-relayer/src/chain.rs` has the whole argument. It costs no package: the
+# graph already resolved it through `serde_with`, so this only makes it direct.
+bs58 = "0.5"
+
 [dev-dependencies]
 # `start_paused` drives the heartbeat without waiting for it: the loop's timing is
 # the thing under test, and a test that really slept a heartbeat would either be

@@ -23,13 +23,15 @@
 //! requests running, so it is gone rather than corrected a fourth time --
 //! @diogofriggo's suggestion on #79.
 //!
-//! The tick runs a round: fetch the gateways, reconstruct the exact values their
+//! The tick reads the wallet balance, when an operator configured thresholds,
+//! and then runs a round: fetch the gateways, reconstruct the exact values their
 //! signatures cover, and decide per feed whether a submission is due. **It stops
 //! short of submitting**, and no task in the plan defines that step -- so a round
 //! ends at a decision and a log line saying what would have been sent. That is
 //! the entire gap between this and a working relayer.
 #![forbid(unsafe_code)]
 
+pub mod chain;
 pub mod config;
 pub mod gateway;
 pub mod reject;
@@ -39,6 +41,7 @@ pub mod wallet;
 
 use std::future::Future;
 
+pub use chain::BalanceError;
 pub use config::{ConfigError, RelayerConfig};
 pub use gateway::{Answered, FetchError, PackageError, Reconstructed, RoundFailed, SignedPackage};
 pub use reject::Reason;
@@ -250,6 +253,60 @@ impl Relayer {
         outcome
     }
 
+    /// Reads the wallet balance and says what an operator should make of it.
+    ///
+    /// Silent when no `[wallet]` section is configured, which is the default and
+    /// is announced once at startup instead -- see
+    /// [`wallet::log_monitoring_disabled`].
+    ///
+    /// A balance that cannot be read is a warning rather than anything stronger.
+    /// The sequencer is not the price path: a daemon that stopped, or backed
+    /// off, because a balance nothing spends could not be read would be down for
+    /// a reason unrelated to publishing prices.
+    ///
+    /// The fetch timeout is reused rather than given a knob of its own. It is
+    /// sized for a 1.8 MB gateway body and a JSON-RPC number is not that, so it
+    /// is a ceiling rather than a budget -- and validation already guarantees it
+    /// leaves room inside the heartbeat.
+    async fn check_wallet(&self, client: &reqwest::Client) {
+        let Some(wallet) = &self.config.wallet else {
+            return;
+        };
+        let Some(account) = config::account_bytes(&wallet.account) else {
+            // Unreachable through `RelayerConfig::parse`, which refuses this.
+            // Logged rather than ignored because `RelayerConfig`'s fields are
+            // public, so a caller can assemble one that never went through
+            // validation -- and ignoring it leaves monitoring silently off while
+            // an operator believes it is on, which is the failure mode the
+            // startup announcement exists to prevent.
+            tracing::error!(
+                account = %wallet.account,
+                reason = "wallet_account_malformed",
+                "the wallet account is not 32 bytes of hex, so no balance can be read"
+            );
+            return;
+        };
+
+        match chain::account_balance(
+            client,
+            &self.config.chain.sequencer_url,
+            &account,
+            self.config.fetch_timeout(),
+        )
+        .await
+        {
+            Ok(balance) => {
+                wallet::log_balance(&wallet.account, balance, wallet::assess(balance, wallet));
+            }
+            Err(error) => tracing::warn!(
+                account = %wallet.account,
+                reason = error.code(),
+                detail = %error,
+                "the wallet balance could not be read, so monitoring is blind this tick"
+            ),
+        }
+    }
+
     /// Runs until `shutdown` resolves.
     ///
     /// The tick interval is the heartbeat, because the heartbeat is the longest a
@@ -336,7 +393,7 @@ impl Relayer {
                     // The round races the shutdown rather than running to
                     // completion first. A fetch can take as long as the configured
                     // timeout, and an operator who asked a daemon to stop should
-                    // not wait out a gateway.
+                    // not wait out a gateway -- or a sequencer.
                     let outcome = tokio::select! {
                         () = &mut shutdown => {
                             tracing::info!(ticks, "shutdown requested mid-round, abandoning it");
@@ -346,7 +403,15 @@ impl Relayer {
                                 failures: streak.failures(),
                             };
                         }
-                        outcome = self.round(&client) => outcome,
+                        outcome = async {
+                            // Before the round rather than after. The round is a
+                            // 1.8 MB fetch per gateway and may fail; the balance
+                            // is one small read, and an operator asking why a feed
+                            // stopped wants that line whether or not the round
+                            // produced any.
+                            self.check_wallet(&client).await;
+                            self.round(&client).await
+                        } => outcome,
                     };
 
                     next_attempt = if outcome.failed() {
