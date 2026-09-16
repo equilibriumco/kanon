@@ -59,6 +59,19 @@ pub enum ConfigError {
     WalletAccountEmpty,
 
     #[error(
+        "the wallet account {0:?} is not 32 bytes of hex; an account id is 32 bytes, and \
+         `TESTNET.md` publishes them as 64 hex characters"
+    )]
+    WalletAccountMalformed(String),
+
+    #[error(
+        "the sequencer {0:?} is not https, and not http on loopback; the daemon reads the \
+         wallet balance from it, so a plaintext endpoint publishes which account an operator \
+         watches"
+    )]
+    InsecureSequencer(String),
+
+    #[error(
         "wallet critical_below is {critical_below} and warn_below is {warn_below}; a critical \
          threshold at or above the warning one means the warning can never fire on its own, \
          and the two levels exist to be reached in order"
@@ -198,7 +211,14 @@ const DERIVED_RETRY_MAX_CEILING_MS: u64 = 60_000;
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Wallet {
-    /// The account whose balance is watched.
+    /// The account whose balance is watched, hex, as `TESTNET.md` publishes it.
+    ///
+    /// Hex rather than the base58 the wire wants, because `TESTNET.md`'s address
+    /// table is hex and [`Chain::program_id`] is already hex two sections above
+    /// it -- one spelling per file beats one per field. [`account_bytes`] is the
+    /// single place the two meet, and validation refuses anything it cannot read
+    /// rather than leaving it to be discovered by a sequencer refusing every
+    /// tick.
     pub account: String,
     /// Below this, an operator should top up when convenient.
     ///
@@ -327,9 +347,22 @@ impl RelayerConfig {
                 });
             }
         }
+        if !is_transport_secure(&self.chain.sequencer_url) {
+            return Err(ConfigError::InsecureSequencer(
+                self.chain.sequencer_url.clone(),
+            ));
+        }
         if let Some(wallet) = &self.wallet {
             if wallet.account.is_empty() {
                 return Err(ConfigError::WalletAccountEmpty);
+            }
+            // Checked here rather than at the first read, because a daemon that
+            // accepted an unreadable address would come up, look monitored, and
+            // then log a refusal from the sequencer every tick forever. The
+            // configuration is validated before any network access precisely so
+            // that class of error costs a message instead.
+            if account_bytes(&wallet.account).is_none() {
+                return Err(ConfigError::WalletAccountMalformed(wallet.account.clone()));
             }
             if wallet.warn_below == 0 {
                 return Err(ConfigError::WalletWarnBelowZero);
@@ -380,6 +413,30 @@ impl RelayerConfig {
 
         Ok(())
     }
+}
+
+/// An account id, from the hex an operator writes to the 32 bytes the chain uses.
+///
+/// `None` for anything that is not exactly 32 bytes of hex. Length is part of the
+/// check rather than an afterthought: a 31-byte value left-padded to fit would
+/// address a different account, and the sequencer would answer about that one
+/// rather than failing.
+#[must_use]
+pub fn account_bytes(hex: &str) -> Option<[u8; 32]> {
+    if hex.len() != 64 {
+        return None;
+    }
+    let digits = hex.as_bytes();
+    let mut bytes = [0_u8; 32];
+    // Nibble by nibble rather than through `u8::from_str_radix`, which accepts a
+    // leading `+`: `"+1"` would have decoded as one, so a string of those would
+    // have passed validation and addressed an account of zeros and ones.
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        let high = char::from(digits[index * 2]).to_digit(16)?;
+        let low = char::from(digits[index * 2 + 1]).to_digit(16)?;
+        *byte = u8::try_from(high * 16 + low).ok()?;
+    }
+    Some(bytes)
 }
 
 /// Whether a gateway URL is one we will fetch from.

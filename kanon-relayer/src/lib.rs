@@ -23,11 +23,14 @@
 //! requests running, so it is gone rather than corrected a fourth time --
 //! @diogofriggo's suggestion on #79.
 //!
-//! Nothing below is wired into the tick. The daemon fetches nothing and submits
-//! nothing; each piece is a policy or a transport its caller does not exist for
-//! yet, and no task in the plan defines submission.
+//! Nothing below is wired into the tick except wallet monitoring, which reads the
+//! balance from the sequencer every tick when an operator configured thresholds.
+//! The daemon still fetches no prices and submits nothing; the rest is a policy
+//! or a transport whose caller does not exist yet, and no task in the plan
+//! defines submission.
 #![forbid(unsafe_code)]
 
+pub mod chain;
 pub mod config;
 pub mod gateway;
 pub mod reject;
@@ -37,6 +40,7 @@ pub mod wallet;
 
 use std::future::Future;
 
+pub use chain::BalanceError;
 pub use config::{ConfigError, RelayerConfig};
 pub use gateway::{Answered, FetchError, PackageError, Reconstructed, RoundFailed, SignedPackage};
 pub use reject::Reason;
@@ -76,6 +80,60 @@ impl Relayer {
         &self.config
     }
 
+    /// Reads the wallet balance and says what an operator should make of it.
+    ///
+    /// Silent when no `[wallet]` section is configured, which is the default and
+    /// is announced once at startup instead -- see
+    /// [`wallet::log_monitoring_disabled`].
+    ///
+    /// A balance that cannot be read is a warning rather than anything stronger.
+    /// The sequencer is not the price path: a daemon that stopped, or backed
+    /// off, because a balance nothing spends could not be read would be down for
+    /// a reason unrelated to publishing prices.
+    ///
+    /// The fetch timeout is reused rather than given a knob of its own. It is
+    /// sized for a 1.8 MB gateway body and a JSON-RPC number is not that, so it
+    /// is a ceiling rather than a budget -- and validation already guarantees it
+    /// leaves room inside the heartbeat.
+    async fn check_wallet(&self, client: &reqwest::Client) {
+        let Some(wallet) = &self.config.wallet else {
+            return;
+        };
+        let Some(account) = config::account_bytes(&wallet.account) else {
+            // Unreachable through `RelayerConfig::parse`, which refuses this.
+            // Logged rather than ignored because `RelayerConfig`'s fields are
+            // public, so a caller can assemble one that never went through
+            // validation -- and ignoring it leaves monitoring silently off while
+            // an operator believes it is on, which is the failure mode the
+            // startup announcement exists to prevent.
+            tracing::error!(
+                account = %wallet.account,
+                reason = "wallet_account_malformed",
+                "the wallet account is not 32 bytes of hex, so no balance can be read"
+            );
+            return;
+        };
+
+        match chain::account_balance(
+            client,
+            &self.config.chain.sequencer_url,
+            &account,
+            self.config.fetch_timeout(),
+        )
+        .await
+        {
+            Ok(balance) => {
+                wallet::log_balance(&wallet.account, balance, wallet::assess(balance, wallet));
+            }
+            Err(error) => tracing::warn!(
+                account = %wallet.account,
+                reason = error.code(),
+                detail = %error,
+                "the wallet balance could not be read, so monitoring is blind this tick"
+            ),
+        }
+    }
+
     /// Runs until `shutdown` resolves.
     ///
     /// The tick interval is the heartbeat, because the heartbeat is the longest a
@@ -100,6 +158,21 @@ impl Relayer {
 
         tokio::pin!(shutdown);
 
+        // Not an `expect`: this is a daemon's run loop, and a TLS stack that will
+        // not build is a reason to stop with a message rather than to panic. The
+        // outcome says it stopped for a reason nobody asked for, which is what
+        // `stopped_on_request` exists to make visible.
+        let client = match reqwest::Client::builder().build() {
+            Ok(client) => client,
+            Err(error) => {
+                tracing::error!(%error, "cannot build an HTTPS client, so nothing can be read");
+                return RunOutcome {
+                    ticks: 0,
+                    stopped_on_request: false,
+                };
+            }
+        };
+
         if self.config.wallet.is_none() {
             wallet::log_monitoring_disabled();
         }
@@ -121,6 +194,19 @@ impl Relayer {
                 }
                 _ = heartbeat.tick() => {
                     ticks = ticks.saturating_add(1);
+
+                    // Raced against the shutdown rather than run to completion:
+                    // the read can take as long as the configured timeout, and an
+                    // operator who asked a daemon to stop should not wait out a
+                    // sequencer that accepted the connection and went quiet.
+                    tokio::select! {
+                        () = &mut shutdown => {
+                            tracing::info!(ticks, "shutdown requested mid-tick, abandoning it");
+                            return RunOutcome { ticks, stopped_on_request: true };
+                        }
+                        () = self.check_wallet(&client) => {}
+                    }
+
                     // Said out loud every tick, deliberately. A skeleton that logged
                     // "relaying" would be indistinguishable from a working relayer in
                     // an operator's log, which is the worst way to discover M4-02 is
