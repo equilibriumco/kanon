@@ -90,7 +90,12 @@ impl RoundOutcome {
 /// exits quietly on its own is the failure mode this type exists to make visible.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunOutcome {
-    /// Ticks completed before the shutdown signal arrived.
+    /// Ticks **completed** before the shutdown signal arrived.
+    ///
+    /// A tick abandoned part-way is not one of them. The counter used to be
+    /// raised on entry, so a stop arriving while the sequencer was slow reported
+    /// work the daemon had just thrown away -- and nothing had been logged for
+    /// it either. Copilot on #81.
     pub ticks: u64,
     /// Whether the loop stopped because it was asked to.
     pub stopped_on_request: bool,
@@ -388,8 +393,6 @@ impl Relayer {
                     };
                 }
                 () = tokio::time::sleep_until(next_attempt) => {
-                    ticks = ticks.saturating_add(1);
-
                     // The round races the shutdown rather than running to
                     // completion first. A fetch can take as long as the configured
                     // timeout, and an operator who asked a daemon to stop should
@@ -413,6 +416,11 @@ impl Relayer {
                             self.round(&client).await
                         } => outcome,
                     };
+
+                    // Counted here rather than on entry, so `ticks` means what
+                    // `RunOutcome` says it means: the round abandoned above is
+                    // not one that happened. Copilot on #81.
+                    ticks = ticks.saturating_add(1);
 
                     next_attempt = if outcome.failed() {
                         let failures = streak.record_failure();
