@@ -135,7 +135,10 @@ fn with_wallet(sequencer_url: &str, section: &str) -> String {
         r#"
 [data_service]
 name = "redstone-primary-prod"
-gateways = ["https://oracle-gateway-1.a.redstone.finance"]
+# A port nothing listens on, so a round that fetches fails at once rather than
+# reaching the real gateways. Nothing here is about prices; what is under test is
+# the balance read that happens beside them.
+gateways = ["http://127.0.0.1:1"]
 timeout_ms = 100
 
 [chain]
@@ -373,12 +376,15 @@ async fn the_daemon_reads_the_configured_account_from_the_sequencer_each_tick() 
     let outcome = watching(&sequencer).run(tokio::time::sleep(ONE_TICK)).await;
 
     assert!(outcome.stopped_on_request);
-    assert_eq!(outcome.ticks, 1, "one heartbeat elapsed");
+    assert!(outcome.ticks >= 1, "at least one heartbeat elapsed");
 
+    // One read per tick, however many ticks elapsed. Counted against `ticks`
+    // rather than against a number, so this stays true on a loop whose pacing is
+    // M4-05's to change.
     let requests = sequencer.requests();
     assert_eq!(
-        requests.len(),
-        1,
+        u64::try_from(requests.len()).expect("a plausible number of ticks"),
+        outcome.ticks,
         "one tick, one balance read: {requests:#?}"
     );
     let request = &requests[0];
@@ -392,7 +398,12 @@ async fn the_daemon_reads_the_configured_account_from_the_sequencer_each_tick() 
     // 500 is below warn_below and above critical_below, so the operator-facing
     // claim is "top up when convenient" at a severity a filter keeps.
     let logged = capture.with_message("the relayer's wallet is low; top it up when convenient");
-    assert_eq!(logged.len(), 1, "what was logged: {:#?}", capture.events());
+    assert_eq!(
+        u64::try_from(logged.len()).expect("a plausible number of ticks"),
+        outcome.ticks,
+        "what was logged: {:#?}",
+        capture.events()
+    );
     assert_eq!(logged[0].level, tracing::Level::WARN);
     assert_eq!(logged[0].field("level"), Some("low"));
     assert_eq!(logged[0].field("balance"), Some("500"));
