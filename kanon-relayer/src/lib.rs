@@ -63,12 +63,62 @@ pub struct RoundOutcome {
     pub due: usize,
     /// Whether the fetch itself failed, so nothing could be assessed.
     pub fetch_failed: bool,
-    /// Whether whatever went wrong is the kind of thing retrying can clear.
+    /// What kind of failure this was, and therefore what to do about it.
+    pub verdict: Verdict,
+}
+
+/// Why a round failed, at the resolution the response turns on.
+///
+/// A single `transient` flag was too coarse, and the way it was too coarse ended
+/// the process. `reject::Reason` declares both a 403 from a gateway and a package
+/// no candidate verifies "permanent", which is true of each in its own terms --
+/// but they are permanent about different things, and only one of them is about
+/// anything an operator can fix. @diogofriggo on #82.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Verdict {
+    /// Nothing went wrong, or nothing a retry will not clear.
+    #[default]
+    Weather,
+
+    /// The data served this round cannot be used.
     ///
-    /// Carried from [`crate::reject::Reason`] rather than assumed. A round that
-    /// keeps failing because a URL is wrong should not look, in a log, like a
-    /// round failing because a gateway is having a bad afternoon.
-    pub transient: bool,
+    /// Permanent about *this round's bytes* and about nothing else. The next
+    /// round is new data: a rendering the scaler cannot read, or a signature no
+    /// candidate matches, is a property of what the service published this
+    /// minute. The live service already serves `1e-7` for `MOG` and `SWELL/ETH`,
+    /// which `scale_decimal` refuses -- so a daemon that exited over this would
+    /// exit because `RedStone` used exponent notation, which is not a
+    /// misconfiguration anybody can act on.
+    DataUnusable,
+
+    /// The endpoint refused, for a reason no retry can change.
+    ///
+    /// Permanent about the *configuration*: a wrong URL, a revoked credential, a
+    /// path that no longer exists. This is the one worth stopping for, because
+    /// stopping is what surfaces it -- and even here not on the first round. See
+    /// [`REFUSALS_BEFORE_STOPPING`].
+    EndpointRefused,
+}
+
+impl Verdict {
+    /// The stable code, emitted as a field beside the round's other reasons.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Weather => "weather",
+            Self::DataUnusable => "data_unusable",
+            Self::EndpointRefused => "endpoint_refused",
+        }
+    }
+
+    /// Whether retrying this round could ever produce a different answer.
+    ///
+    /// `DataUnusable` says yes, and that is the whole distinction: the retry is
+    /// against data that will have moved on, not against the same bytes.
+    #[must_use]
+    pub const fn is_transient(self) -> bool {
+        !matches!(self, Self::EndpointRefused)
+    }
 }
 
 impl RoundOutcome {
@@ -107,6 +157,23 @@ pub struct RunOutcome {
     /// restart is allowed to forget it.
     pub failures: u32,
 }
+
+/// Consecutive endpoint-refusing rounds before the daemon stops itself.
+///
+/// Not one, and that is the whole point. The shipped example configures two
+/// gateways at the same provider -- same WAF, same DNS zone -- so a bot-challenge
+/// 403, a 404 during a path change, or a redirect into a captive portal reaches
+/// both at once. That is *one* event, not two independent ones, and on the first
+/// round it is indistinguishable from the wrong-URL case that stopping exists to
+/// surface. The daemon would exit, the supervisor would restart it into the same
+/// 403, and prices would stop -- the outcome the forever-retry was rejected for,
+/// arrived at from the other side. @diogofriggo on #82.
+///
+/// Three rounds rather than a longer count because the back-off doubles between
+/// them: three spans a real interval rather than three attempts in quick
+/// succession, so a provider-wide blip has time to clear while a wrong URL still
+/// surfaces within a few minutes of a heartbeat.
+const REFUSALS_BEFORE_STOPPING: u32 = 3;
 
 /// The daemon, holding what an operator configured.
 #[derive(Debug, Clone)]
@@ -169,25 +236,47 @@ impl Relayer {
         // have been retried politely forever. Copilot on #82.
         let mut refusals: Vec<reject::Reason> = Vec::new();
 
+        // Tracked apart from `refusals`, rather than pushed into it as a reason.
+        // A body that would not parse has no reason code -- there is no variant
+        // that means "truncated, or their API changed, and nothing here can tell
+        // which" -- and inventing one would put a guess into a taxonomy that is
+        // an interface. A flag keeps the benefit of the doubt explicit and makes
+        // it compose: one unparseable body keeps the whole round weather however
+        // many other gateways refused permanently.
+        let mut unparseable = false;
+
         let (winner, reconstructed) = loop {
             if remaining.is_empty() {
-                // Transient unless every reason says otherwise. A gateway serving
-                // nothing usable *for a feed* may be a gap that closes, so an
-                // empty list of reasons stays weather -- a daemon that stopped on
-                // a missing feed would take itself down over a data gap. But when
-                // reasons were recorded and none of them can clear, saying
-                // "transient" is a claim the taxonomy contradicts.
-                let transient =
-                    refusals.is_empty() || refusals.iter().any(|reason| reason.is_transient());
+                // `DataUnusable` at worst, never `EndpointRefused`. Everything
+                // reaching here is about what the gateways *served*, not about
+                // whether they can be reached, so none of it is evidence that the
+                // configuration is wrong -- and the daemon must not exit over it.
+                //
+                // Weather still wins where anything could clear: an empty list of
+                // reasons is a feed simply not served this minute, and a body that
+                // would not parse may be a truncated response as easily as a
+                // changed API. `unparseable` is tracked separately for that, which
+                // is what makes the exemption hold however many *other* gateways
+                // recorded a permanent reason -- @diogofriggo on #82 caught the
+                // comment claiming it while the expression did not.
+                let verdict = if refusals.is_empty()
+                    || unparseable
+                    || refusals.iter().any(|reason| reason.is_transient())
+                {
+                    Verdict::Weather
+                } else {
+                    Verdict::DataUnusable
+                };
                 tracing::error!(
                     reason = "no_gateway_served_a_usable_body",
-                    transient,
+                    verdict = verdict.code(),
                     refusals = refusals.len(),
+                    unparseable,
                     "every gateway either failed or served something unreadable"
                 );
                 return RoundOutcome {
                     fetch_failed: true,
-                    transient,
+                    verdict,
                     ..RoundOutcome::default()
                 };
             }
@@ -205,7 +294,7 @@ impl Relayer {
                 );
                 return RoundOutcome {
                     fetch_failed: true,
-                    transient: true,
+                    verdict: Verdict::Weather,
                     ..RoundOutcome::default()
                 };
             }
@@ -220,14 +309,24 @@ impl Relayer {
             {
                 Ok(answered) => answered,
                 Err(round) => {
-                    let transient = round
+                    // The one path that can reach `EndpointRefused`: nothing
+                    // answered usefully and the reasons are about the endpoints
+                    // themselves -- a wrong URL, a revoked credential, a path
+                    // that is gone. Even here it takes several consecutive rounds
+                    // to stop the daemon; see `REFUSALS_BEFORE_STOPPING`.
+                    let verdict = if round
                         .failures
                         .iter()
-                        .any(|error| reject::Reason::from(error).is_transient());
+                        .any(|error| reject::Reason::from(error).is_transient())
+                    {
+                        Verdict::Weather
+                    } else {
+                        Verdict::EndpointRefused
+                    };
                     reject::log_fetch_failures(&round);
                     return RoundOutcome {
                         fetch_failed: true,
-                        transient,
+                        verdict,
                         ..RoundOutcome::default()
                     };
                 }
@@ -275,12 +374,14 @@ impl Relayer {
                         detail = %error,
                         "the gateway's response was not the documented shape; trying the others"
                     );
-                    // Left out of `refusals`, which keeps the round transient on
-                    // this path alone. A body that does not parse may be a
-                    // truncated response as easily as a changed API, and there is
-                    // no reason code that distinguishes them -- so this is the one
-                    // place the benefit of the doubt is given deliberately rather
-                    // than by omission.
+                    // Recorded, not merely omitted. Leaving it out of `refusals`
+                    // kept the round transient only while nothing *else* had
+                    // recorded a reason -- and the loop exists to visit several
+                    // gateways, so one truncated body plus one gateway serving
+                    // permanently-bad packages read as permanent. A truncated
+                    // response must not become permanent because a different
+                    // gateway was independently broken. @diogofriggo on #82.
+                    unparseable = true;
                     remaining.retain(|gateway| gateway != &answered.gateway);
                 }
             }
@@ -389,6 +490,7 @@ impl Relayer {
         S: Future<Output = ()> + Send,
     {
         let mut ticks = 0_u64;
+        let mut refused_in_a_row = 0_u32;
         let mut streak = retry::Streak::new();
         let backoff = retry::Backoff::new(&self.config);
         let mut jitter = retry::Jitter::from_process_entropy();
@@ -495,28 +597,25 @@ impl Relayer {
 
                     next_attempt = if outcome.failed() {
                         let failures = streak.record_failure();
-                        let delay = backoff.jittered(failures, jitter.roll());
-                        tracing::warn!(
-                            tick = ticks,
-                            failures,
-                            transient = outcome.transient,
-                            assessed = outcome.assessed,
-                            retry_in_ms = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
-                            "the round produced nothing; backing off before the next attempt"
-                        );
-                        if !outcome.transient {
-                            // The distinction M4-06 built, acted on rather than
-                            // merely logged. A wrong URL or a revoked credential
-                            // is not weather: retrying it politely forever
-                            // generates traffic, never recovers, and never tells
-                            // the supervisor anything. Stopping is what surfaces
-                            // it -- the exit is non-zero, and an operator sees a
-                            // daemon that will not start rather than one quietly
-                            // publishing nothing. Copilot on #82.
+
+                        refused_in_a_row = if outcome.verdict == Verdict::EndpointRefused {
+                            refused_in_a_row.saturating_add(1)
+                        } else {
+                            0
+                        };
+
+                        // Decided before anything is logged, because the log is an
+                        // interface. The previous order emitted a populated
+                        // `retry_in_ms` and *then* stopped, so anything reading
+                        // that field -- a dashboard, or a human at 3am -- was told
+                        // about a retry that never happened. @diogofriggo on #82.
+                        if refused_in_a_row >= REFUSALS_BEFORE_STOPPING {
                             tracing::error!(
                                 tick = ticks,
                                 reason = "round_permanently_failing",
-                                "this round failed for a reason retrying cannot clear; stopping"
+                                refused_in_a_row,
+                                "every gateway refused for a reason no retry can clear, \
+                                 {REFUSALS_BEFORE_STOPPING} rounds running; stopping"
                             );
                             return RunOutcome {
                                 ticks,
@@ -524,11 +623,23 @@ impl Relayer {
                                 failures,
                             };
                         }
+
+                        let delay = backoff.jittered(failures, jitter.roll());
+                        tracing::warn!(
+                            tick = ticks,
+                            failures,
+                            verdict = outcome.verdict.code(),
+                            refused_in_a_row,
+                            assessed = outcome.assessed,
+                            retry_in_ms = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
+                            "the round produced nothing; backing off before the next attempt"
+                        );
                         tokio::time::Instant::now() + delay
                     } else {
                         // R4's actual requirement: one good round and the daemon is
                         // back where it started.
                         streak.record_success();
+                        refused_in_a_row = 0;
                         // Anchored to the deadline that fired, not to now. Adding
                         // the heartbeat to the *completion* folds every round's
                         // own duration into the interval, so a 200 ms round on a

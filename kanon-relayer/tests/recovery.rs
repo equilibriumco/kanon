@@ -19,6 +19,8 @@
 //! -- because it is the kind of claim that quietly stops being true the moment
 //! somebody adds a cache.
 
+#[path = "support/capture.rs"]
+mod capture;
 #[path = "support/fake_gateway.rs"]
 mod fake_gateway;
 
@@ -120,30 +122,33 @@ const UNVERIFIABLE: &str = r#"{"BTC":[{"timestampMilliseconds":1758000000000,
 "dataPoints":[{"dataFeedId":"BTC","value":77756.79}]}]}"#;
 
 #[tokio::test]
-async fn a_service_serving_only_unusable_packages_is_not_treated_as_weather() {
-    // The round marked itself transient whenever no gateway served anything
-    // usable, whatever the reason -- so a service whose every package fails
-    // verification was retried politely forever, against a taxonomy that declares
-    // exactly that reason permanent. Nothing would ever have cleared it and
-    // nothing would ever have paged. Copilot on #82.
+async fn a_service_serving_only_unusable_packages_keeps_going_rather_than_exiting() {
+    // This asserted the opposite a commit ago, and @diogofriggo on #82 is why.
+    // `PackageValueMalformed` and `PackageUnverifiable` are permanent, but they
+    // are permanent about *this round's bytes*: the next round is new data. The
+    // live service already serves `1e-7` for `MOG` and `SWELL/ETH`, which
+    // `scale_decimal` refuses, so a daemon that exited here would be a daemon
+    // that exits because RedStone used exponent notation -- one rendering change
+    // away from BTC, and not a misconfiguration anybody can act on.
     let bad = fake_gateway::fixed(200, UNVERIFIABLE, Duration::ZERO).await;
     let relayer = Relayer::new(config(std::slice::from_ref(&bad.url)));
 
-    // A stop that never comes: the daemon has to end this itself. Wrapped in a
-    // timeout so that a regression *fails* rather than hanging -- an unbounded
-    // `pending()` here would leave the suite spinning forever against the very
-    // forever-retry this test exists to rule out.
-    let outcome = tokio::time::timeout(Duration::from_secs(5), relayer.run(std::future::pending()))
-        .await
-        .expect("the daemon stops itself on a permanent fault rather than retrying forever");
+    let outcome = relayer
+        .run(async { tokio::time::sleep(Duration::from_millis(600)).await })
+        .await;
 
     assert!(
-        !outcome.stopped_on_request,
-        "the daemon stopped itself, which is what a permanent fault must do"
+        outcome.stopped_on_request,
+        "the daemon ended its own run over data that the next round replaces"
     );
     assert!(
         outcome.failures >= 1,
-        "the round failed before the daemon gave up"
+        "the rounds still failed and still backed off"
+    );
+    assert!(
+        bad.served() >= 2,
+        "it should have kept trying across rounds, not stopped at the first: {} requests",
+        bad.served()
     );
 }
 
@@ -265,8 +270,11 @@ id = "BTC"
     // 300 ms, the longer of the read and the round, and is counted. In sequence
     // it completes at about 550 ms, so at 400 ms it is still running, is
     // abandoned, and is not counted.
+    // Together the tick completes at about 300 ms, the longer of the read and the
+    // round; in sequence at about 550 ms. 425 ms is the midpoint, which is the
+    // most slack this comparison can be given -- 125 ms either side.
     let outcome = relayer
-        .run(async { tokio::time::sleep(Duration::from_millis(400)).await })
+        .run(async { tokio::time::sleep(Duration::from_millis(425)).await })
         .await;
     held.abort();
 
@@ -438,6 +446,92 @@ async fn a_round_that_assesses_nothing_is_not_a_recovery() {
 }
 
 #[tokio::test]
+async fn a_truncated_body_stays_weather_even_beside_a_permanently_broken_gateway() {
+    // The exemption for an unparseable body used to be "leave it out of the
+    // reasons", which held only while nothing *else* recorded one -- and the
+    // fallback loop exists to visit several gateways in a round. One truncated
+    // response plus one gateway serving permanently-bad packages read as
+    // permanent. A response that may simply have been cut short must not become
+    // permanent because a different gateway was independently broken.
+    // @diogofriggo on #82.
+    let truncated = fake_gateway::fixed(200, "{\"BTC\": [{\"timesta", Duration::ZERO).await;
+    let unusable = fake_gateway::fixed(200, UNVERIFIABLE, Duration::ZERO).await;
+    let relayer = Relayer::new(config(&[truncated.url.clone(), unusable.url.clone()]));
+
+    let capture = capture::Capture::start();
+    let outcome = relayer
+        .run(async { tokio::time::sleep(Duration::from_millis(400)).await })
+        .await;
+
+    assert!(outcome.stopped_on_request);
+    let event = capture.reason("no_gateway_served_a_usable_body");
+    assert_eq!(
+        event.field("verdict"),
+        Some("weather"),
+        "one gateway's truncated body was made permanent by another gateway's \
+         packages: {:#?}",
+        capture.events()
+    );
+    assert_eq!(event.field("unparseable"), Some("true"));
+}
+
+#[tokio::test]
+async fn the_round_that_stops_the_daemon_does_not_promise_a_retry_first() {
+    // The fields are an interface, and the order they were emitted in made one of
+    // them lie: a populated `retry_in_ms`, and only then "stopping". Anything
+    // reading that field -- a dashboard, or a human at 3am -- was told about a
+    // retry that never happened. @diogofriggo on #82.
+    let refusing = fake_gateway::fixed(404, "no such service", Duration::ZERO).await;
+    let relayer = Relayer::new(config(std::slice::from_ref(&refusing.url)));
+
+    let capture = capture::Capture::start();
+    let outcome = relayer
+        .run(async { tokio::time::sleep(Duration::from_secs(5)).await })
+        .await;
+
+    assert!(!outcome.stopped_on_request, "the daemon stopped itself");
+    let promised: Vec<_> = capture
+        .events()
+        .into_iter()
+        .filter(|event| event.field("retry_in_ms").is_some())
+        .collect();
+    assert_eq!(
+        u32::try_from(promised.len()).expect("a plausible number of rounds"),
+        outcome.failures - 1,
+        "every failing round but the last promises a retry, and the last one \
+         stops instead: {:#?}",
+        capture.events()
+    );
+}
+
+#[tokio::test]
+async fn one_provider_wide_refusal_does_not_end_the_run() {
+    // The shipped example points at two gateways behind one provider -- same WAF,
+    // same DNS zone -- so a bot-challenge 403 or a 404 during a path change
+    // reaches both at once. That is one event, and on the first round it is
+    // indistinguishable from the wrong URL that stopping exists to surface.
+    // Exiting there means the supervisor restarts into the same 403 and prices
+    // stop: the outcome the forever-retry was rejected for, from the other side.
+    // @diogofriggo on #82.
+    let blip = fake_gateway::refusing_then_recovering(2, 403, SERVED).await;
+    let relayer = Relayer::new(config(std::slice::from_ref(&blip.url)));
+
+    let outcome = relayer
+        .run(async { tokio::time::sleep(Duration::from_millis(900)).await })
+        .await;
+
+    assert!(
+        outcome.stopped_on_request,
+        "two refusing rounds ended the run, so one provider-wide blip takes the \
+         daemon down"
+    );
+    assert_eq!(
+        outcome.failures, 0,
+        "the streak should have cleared when the gateway came back"
+    );
+}
+
+#[tokio::test]
 async fn a_failure_no_retry_can_clear_stops_the_daemon() {
     // A 404 is a wrong URL or a revoked credential: retrying it politely forever
     // generates traffic, never recovers, and never tells a supervisor anything.
@@ -456,8 +550,14 @@ async fn a_failure_no_retry_can_clear_stops_the_daemon() {
         "a permanently failing round should end the run rather than wait for a stop"
     );
     assert!(
-        refusing.served() < 5,
+        refusing.served() < 8,
         "it kept retrying a permanent failure: {} requests",
         refusing.served()
+    );
+    assert!(
+        outcome.failures >= 3,
+        "it stopped after {} failed rounds; a refusal has to persist across \
+         several before the daemon may conclude the configuration is wrong",
+        outcome.failures
     );
 }

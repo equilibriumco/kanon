@@ -106,7 +106,12 @@ async fn the_heartbeat_does_not_grow_by_the_time_a_round_takes() {
 
     let outcome = relayer
         .run(async {
-            tokio::time::sleep(std::time::Duration::from_millis(1_190)).await;
+            // Anchored, completions fall at 150, 450, 750 and 1050 ms and the
+            // fifth at 1350. Drifting, they fall at 150, 600, 1050 and 1500. So
+            // exactly four versus exactly three holds for any `T` in
+            // [1050, 1350), and 1200 ms is its midpoint -- 150 ms of slack either
+            // way, which is the most this comparison can be given.
+            tokio::time::sleep(std::time::Duration::from_millis(1_200)).await;
         })
         .await;
 
@@ -158,16 +163,22 @@ async fn a_round_that_succeeds_is_followed_by_the_heartbeat_and_not_sooner() {
 
     let outcome = relayer
         .run(async {
-            // Three heartbeats plus most of a fourth, and the margin is the
-            // point. The next attempt is set from *now* when a round finishes,
-            // so a round costing `r` puts the fourth completion at `4r + 900` and
-            // the fifth at `5r + 1200`. Exactly four therefore needs
-            // `4r + 900 <= T < 5r + 1200`, which at the old T of 1050 ms held
-            // only while a round stayed under 37 ms -- a fetch and a full
-            // reconstruction of the fixture, on a shared CI runner. At 1190 ms it
-            // holds up to 72 ms, and the upper bound cannot be crossed at all.
-            // Copilot on #82.
-            tokio::time::sleep(std::time::Duration::from_millis(1_190)).await;
+            // The window, written down rather than guessed, because
+            // @diogofriggo flagged these on #82 as the tests that flake first.
+            //
+            // Attempts are now anchored to the deadline that fired, so with a
+            // round costing `r` the fourth completes at `900 + r` and the fifth
+            // at `1200 + r`. Exactly four needs `900 + r <= T < 1200 + r`. The
+            // widest safe `T` is the one furthest from both bounds for a round
+            // that could take anything from nothing to most of the timeout: at
+            // 1100 ms this holds for every `r` up to 200 ms, against a round that
+            // is a loopback fetch and one reconstruction of a two-feed fixture.
+            //
+            // It was 1190 ms, which was right for the *drifting* schedule this
+            // PR replaced and left only about 10 ms of headroom under the
+            // anchored one. That is the kind of arithmetic that silently stops
+            // matching when the thing it describes changes.
+            tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
         })
         .await;
 

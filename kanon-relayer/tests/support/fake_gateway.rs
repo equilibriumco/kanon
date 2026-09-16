@@ -55,6 +55,27 @@ pub async fn recovering(failures: usize, body: &'static str) -> FakeGateway {
     .await
 }
 
+/// Answers `status` for the first `failures` requests, then 200 with `body`.
+///
+/// The status is the caller's, unlike [`recovering`]'s fixed 503, because a
+/// provider-wide 403 that clears is a different claim from a gateway that was
+/// briefly unavailable -- one is the blip that must not end the run, the other is
+/// the outage the back-off is for.
+pub async fn refusing_then_recovering(
+    failures: usize,
+    status: u16,
+    body: &'static str,
+) -> FakeGateway {
+    spawn(move |served| {
+        if served < failures {
+            (status, "refused".to_owned(), Duration::ZERO)
+        } else {
+            (200, body.to_owned(), Duration::ZERO)
+        }
+    })
+    .await
+}
+
 /// A listener whose answer is decided per request by `decide`.
 async fn spawn<F>(decide: F) -> FakeGateway
 where
