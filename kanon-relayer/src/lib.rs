@@ -125,11 +125,12 @@ impl Relayer {
     /// gap between this daemon and a working relayer, and it is stated here
     /// rather than left to be discovered.
     ///
-    /// Nothing is remembered between rounds. What is published lives on the
-    /// chain, so the comparison a trigger needs is a read rather than a memory --
-    /// which is why `published` is `None` here for now, and why a restart costs
-    /// nothing to recover. See [`Self::run`].
-    async fn round(&self, client: &reqwest::Client, triggers: &triggers::Triggers) -> RoundOutcome {
+    /// Nothing is remembered between rounds, and nothing needs to be: what is
+    /// published lives on the chain, so the comparison a trigger needs is a read
+    /// rather than a memory. That is why a restart costs nothing to recover, and
+    /// why [`triggers`] is not called from here -- it cannot be, until something
+    /// can read the feed and price accounts. See [`Self::run`].
+    async fn round(&self, client: &reqwest::Client) -> RoundOutcome {
         // Gateways are dropped from this list as they disqualify themselves, and
         // the round retries with the rest. Without that, a gateway answering 200
         // with something unparseable wins the race, cancels the others, and fails
@@ -144,7 +145,12 @@ impl Relayer {
                 );
                 return RoundOutcome {
                     fetch_failed: true,
-                    transient: false,
+                    // Transient, deliberately. A gateway serving nothing usable
+                    // for a feed may be a gap that closes, and only the HTTP
+                    // status can say something is permanent -- a daemon that
+                    // stopped on a missing feed would take itself down over a
+                    // data gap, which is worse than the forever-retry it avoids.
+                    transient: true,
                     ..RoundOutcome::default()
                 };
             }
@@ -172,8 +178,32 @@ impl Relayer {
                 }
             };
 
-            match gateway::parse_latest(&answered.body, self.config.data_service.decimals) {
-                Ok(reconstructed) => break reconstructed,
+            match gateway::parse_latest(&answered.body, |feed_id| self.config.decimals_for(feed_id))
+            {
+                Ok(reconstructed) => {
+                    // A body that parses but carries no usable package for any
+                    // configured feed is as useless as one that does not parse,
+                    // and disqualifies its gateway the same way. Otherwise a
+                    // gateway whose packages all fail reconstruction wins the
+                    // race, cancels the healthy ones, and fails the round alone.
+                    // Copilot on #82.
+                    if self
+                        .config
+                        .feeds
+                        .iter()
+                        .any(|feed| reconstructed.kept.contains_key(&feed.id))
+                    {
+                        break reconstructed;
+                    }
+                    tracing::warn!(
+                        gateway = %answered.gateway,
+                        reason = "gateway_served_no_usable_feed",
+                        rejected = reconstructed.rejected.len(),
+                        "the gateway served nothing usable for any configured feed; trying the others"
+                    );
+                    reject::log_rejections(&reconstructed.rejected);
+                    remaining.retain(|gateway| gateway != &answered.gateway);
+                }
                 Err(error) => {
                     tracing::warn!(
                         gateway = %answered.gateway,
@@ -200,20 +230,21 @@ impl Relayer {
             };
             outcome.assessed = outcome.assessed.saturating_add(1);
 
-            // `published` is None until something reads the price account, so
-            // every feed reads as a first publication. That is honest rather than
-            // convenient: the read belongs with the submission, and neither
-            // exists.
-            let candidate = Q64::from_q64_64(0);
-            let decision = triggers.decide(None, candidate, 0);
-            if decision.submits() {
-                outcome.due = outcome.due.saturating_add(1);
-            }
+            // No decision is taken here, and pretending otherwise was worse than
+            // taking none. The previous version called `decide` with a zero
+            // candidate, no published price and a zero clock, so every feed came
+            // back `FirstPublication` whatever the packages said -- a decision
+            // shaped like one but derived from nothing. Copilot on #82.
+            //
+            // A real one needs two reads this daemon cannot make: the feed
+            // account, for the signer set and threshold a verification is against,
+            // and the price account, for what is already published. Both arrive
+            // with the submission no task defines.
             tracing::info!(
                 feed = %feed.id,
                 packages = packages.len(),
-                decision = ?decision,
-                "would submit, if submitting existed"
+                decimals = self.config.decimals_for(&feed.id),
+                "reconstructed a round; deciding needs the feed and price accounts"
             );
         }
         outcome
@@ -237,7 +268,6 @@ impl Relayer {
         let mut streak = retry::Streak::new();
         let backoff = retry::Backoff::new(&self.config);
         let mut jitter = retry::Jitter::from_process_entropy();
-        let triggers = triggers::Triggers::new(&self.config);
 
         // Not an `expect`: this is a daemon's run loop, and a TLS stack that will
         // not build is a reason to stop with a message rather than to panic. The
@@ -280,7 +310,13 @@ impl Relayer {
         // next attempt to now plus the delay, a good one sets it to now plus the
         // heartbeat.
         let heartbeat = std::time::Duration::from_millis(self.config.triggers.heartbeat_ms);
-        let mut next_attempt = tokio::time::Instant::now() + heartbeat;
+        // Immediately, not after a heartbeat. A daemon that waited one would be
+        // silent for a quarter of an hour after a crash on F7's heartbeat, which
+        // is exactly the window the restart was supposed to close -- Copilot on
+        // #82. The old argument for waiting was that starting up must not
+        // republish whatever is already there, and that is the trigger's job: a
+        // round decides, and a decision with nothing to say costs a fetch.
+        let mut next_attempt = tokio::time::Instant::now();
 
         tokio::pin!(shutdown);
 
@@ -310,7 +346,7 @@ impl Relayer {
                                 failures: streak.failures(),
                             };
                         }
-                        outcome = self.round(&client, &triggers) => outcome,
+                        outcome = self.round(&client) => outcome,
                     };
 
                     next_attempt = if outcome.failed() {
@@ -325,15 +361,24 @@ impl Relayer {
                             "the round produced nothing; backing off before the next attempt"
                         );
                         if !outcome.transient {
-                            // The distinction M4-06 built and this loop would
-                            // otherwise ignore: backing off a wrong URL or a
-                            // revoked credential politely forever is not a fix,
-                            // and nothing will clear it but a person.
+                            // The distinction M4-06 built, acted on rather than
+                            // merely logged. A wrong URL or a revoked credential
+                            // is not weather: retrying it politely forever
+                            // generates traffic, never recovers, and never tells
+                            // the supervisor anything. Stopping is what surfaces
+                            // it -- the exit is non-zero, and an operator sees a
+                            // daemon that will not start rather than one quietly
+                            // publishing nothing. Copilot on #82.
                             tracing::error!(
                                 tick = ticks,
                                 reason = "round_permanently_failing",
-                                "this round failed for a reason retrying cannot clear"
+                                "this round failed for a reason retrying cannot clear; stopping"
                             );
+                            return RunOutcome {
+                                ticks,
+                                stopped_on_request: false,
+                                failures,
+                            };
                         }
                         tokio::time::Instant::now() + delay
                     } else {

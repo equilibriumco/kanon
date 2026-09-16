@@ -70,9 +70,14 @@ async fn a_stop_during_the_wait_is_honoured_without_waiting_out_the_heartbeat() 
         outcome.stopped_on_request,
         "the loop stopped for some reason other than being asked to"
     );
-    assert_eq!(
-        outcome.ticks, 0,
-        "nothing should have ticked: the stop was already pending when the loop started"
+    // No longer "nothing ticked": since Copilot's finding on #82 the first attempt
+    // is immediate, because a daemon that waited a heartbeat would be silent for
+    // fifteen minutes after a crash on F7's. At most one round can have started
+    // before a stop that was already pending.
+    assert!(
+        outcome.ticks <= 1,
+        "a day-long heartbeat cannot have produced {} rounds",
+        outcome.ticks
     );
 }
 
@@ -94,9 +99,10 @@ async fn a_round_that_succeeds_is_followed_by_the_heartbeat_and_not_sooner() {
 
     assert!(outcome.stopped_on_request);
     assert_eq!(
-        outcome.ticks, 3,
-        "three heartbeats elapsed, so three rounds: a fourth would mean the daemon ran one \
-         the instant it started, which republishes whatever is already there"
+        outcome.ticks, 4,
+        "one round at startup and then one per heartbeat: at 0, 300, 600 and 900 ms. \
+         Three would mean the first was deferred, which is the fifteen minutes of silence \
+         after a crash that Copilot flagged on #82"
     );
     assert_eq!(
         outcome.failures, 0,

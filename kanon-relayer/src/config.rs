@@ -56,8 +56,8 @@ pub enum ConfigError {
     ZeroRetryBase,
 
     #[error(
-        "decimals is {0}; a scale of zero reads every value as a whole number and one past 38 \
-         does not fit the integer a value is carried in"
+        "decimals is {0}, past the largest scale the price conversion supports; above that \
+         there is no canonical Q64.64 price to produce"
     )]
     DecimalsOutOfRange(u8),
 
@@ -126,7 +126,7 @@ pub struct DataService {
     /// Every gateway that serves `name`. Queried in parallel with first success
     /// taken (M4-03), so this is a redundancy list and not a fallback order.
     pub gateways: Vec<String>,
-    /// The scale the service publishes values at.
+    /// The scale the service publishes values at, unless a feed overrides it.
     ///
     /// Eight for `redstone-primary-prod`, which `FEEDS.md` records alongside the
     /// roster -- but the service is configurable, so the exponent cannot be a
@@ -236,6 +236,12 @@ pub struct Wallet {
 pub struct Feed {
     /// The `RedStone` feed id, e.g. `BTC`. Padded into 32 bytes on chain.
     pub id: String,
+    /// This feed's scale, when it differs from the service's.
+    ///
+    /// Per feed because ADR 17 records that `RedStone`'s feeds need not share an
+    /// exponent, and the verifier's `FeedConfig` carries one each.
+    #[serde(default)]
+    pub decimals: Option<u8>,
 }
 
 /// An operator's whole configuration, validated.
@@ -258,6 +264,16 @@ pub struct RelayerConfig {
 }
 
 impl RelayerConfig {
+    /// The scale a feed is published at: its own, or the service's.
+    #[must_use]
+    pub fn decimals_for(&self, feed_id: &str) -> u8 {
+        self.feeds
+            .iter()
+            .find(|feed| feed.id == feed_id)
+            .and_then(|feed| feed.decimals)
+            .unwrap_or(self.data_service.decimals)
+    }
+
     /// How long one gateway gets to answer.
     ///
     /// The operator's value when they gave one, and otherwise half the heartbeat
@@ -348,10 +364,17 @@ impl RelayerConfig {
                 });
             }
         }
-        // A scale of zero would read every value as a whole number; past 38 no
-        // decimal fits a `u128` at all, so neither can be what an operator meant.
-        if self.data_service.decimals == 0 || self.data_service.decimals > 38 {
-            return Err(ConfigError::DecimalsOutOfRange(self.data_service.decimals));
+        // Bounded by what the price conversion supports, not by what a `u128` can
+        // parse. `Value::to_q64_64` has a table up to `MAX_DECIMALS` and answers
+        // `None` above it, so a scale past that produces no canonical price at
+        // all -- and zero is perfectly valid, for a feed published in whole units.
+        // Copilot on #82 caught the check being wrong in both directions.
+        for decimals in std::iter::once(self.data_service.decimals)
+            .chain(self.feeds.iter().filter_map(|feed| feed.decimals))
+        {
+            if decimals > verifier_core::value::MAX_DECIMALS {
+                return Err(ConfigError::DecimalsOutOfRange(decimals));
+            }
         }
         if let Some(wallet) = &self.wallet {
             if wallet.account.is_empty() {

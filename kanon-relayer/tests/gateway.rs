@@ -30,7 +30,7 @@ impl TimeSource for FixedClock {
 
 #[test]
 fn every_package_in_a_real_gateway_response_reconstructs() {
-    let out = gateway::parse_latest(FIXTURE, DECIMALS).expect("the fixture parses");
+    let out = gateway::parse_latest(FIXTURE, |_| DECIMALS).expect("the fixture parses");
     let (kept, rejected) = (out.kept, out.rejected);
 
     assert!(
@@ -52,7 +52,7 @@ fn every_package_in_a_real_gateway_response_reconstructs() {
 
 #[test]
 fn the_assembled_payload_decodes_and_verifies_through_the_guests_own_library() {
-    let kept = gateway::parse_latest(FIXTURE, DECIMALS)
+    let kept = gateway::parse_latest(FIXTURE, |_| DECIMALS)
         .expect("the fixture parses")
         .kept;
     let packages = kept.get("BTC").expect("BTC is in the fixture");
@@ -109,7 +109,7 @@ fn a_value_the_signature_does_not_cover_is_rejected_rather_than_relayed() {
     // bytes on chain whose signature fails, which is an unexplained rejection.
     let tampered = FIXTURE.replacen("\"value\":", "\"value\": 1.0, \"ignored\":", 1);
     let out =
-        gateway::parse_latest(&tampered, DECIMALS).expect("the tampered fixture still parses");
+        gateway::parse_latest(&tampered, |_| DECIMALS).expect("the tampered fixture still parses");
     let (kept, rejected) = (out.kept, out.rejected);
 
     assert_eq!(

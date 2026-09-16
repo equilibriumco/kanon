@@ -200,10 +200,10 @@ async fn a_restart_inherits_nothing_from_the_run_before_it() {
         first.failures
     );
 
-    // Long enough for exactly one round: if a streak had been inherited the
-    // count would resume above one.
+    // Long enough for exactly one round and no more: the first attempt is
+    // immediate, and the next would follow the 200 ms back-off.
     let second = Relayer::new(config)
-        .run(async { tokio::time::sleep(Duration::from_millis(500)).await })
+        .run(async { tokio::time::sleep(Duration::from_millis(120)).await })
         .await;
     assert_eq!(
         second.ticks, 1,
@@ -258,5 +258,30 @@ async fn a_round_that_assesses_nothing_is_not_a_recovery() {
     assert!(
         outcome.failures >= 1,
         "a round that assessed no configured feed must not clear the streak"
+    );
+}
+
+#[tokio::test]
+async fn a_failure_no_retry_can_clear_stops_the_daemon() {
+    // A 404 is a wrong URL or a revoked credential: retrying it politely forever
+    // generates traffic, never recovers, and never tells a supervisor anything.
+    // Stopping is what surfaces it -- the exit is non-zero and an operator sees a
+    // daemon that will not start, rather than one quietly publishing nothing.
+    // Copilot on #82.
+    let refusing = fake_gateway::fixed(404, "no such service", Duration::ZERO).await;
+    let relayer = Relayer::new(config(std::slice::from_ref(&refusing.url)));
+
+    let outcome = relayer
+        .run(async { tokio::time::sleep(Duration::from_secs(5)).await })
+        .await;
+
+    assert!(
+        !outcome.stopped_on_request,
+        "a permanently failing round should end the run rather than wait for a stop"
+    );
+    assert!(
+        refusing.served() < 5,
+        "it kept retrying a permanent failure: {} requests",
+        refusing.served()
     );
 }

@@ -144,6 +144,13 @@ pub struct Reconstructed {
 
 /// Parses a gateway's `latest` response into packages with exact values.
 ///
+/// `decimals_for` resolves the scale **per feed** rather than per service. ADR 17
+/// records that `RedStone`'s feeds need not share an exponent and the verifier's
+/// own `FeedConfig` carries one each, so a single service-wide scale would
+/// reconstruct every feed at the first one's exponent -- rejecting the others'
+/// signatures, or finding a candidate that verifies at a value nobody meant.
+/// Copilot on #82.
+///
 /// The map is keyed by the feed id the gateway filed each package under. Packages
 /// that cannot be reconstructed are left out of the result and reported in the
 /// second half of the pair, because a relayer that silently returned four signers
@@ -153,7 +160,10 @@ pub struct Reconstructed {
 ///
 /// [`serde_json::Error`] when the body is not the shape the gateway documents.
 /// Individual package failures are not errors: they are returned as rejections.
-pub fn parse_latest(body: &str, decimals: u8) -> Result<Reconstructed, serde_json::Error> {
+pub fn parse_latest(
+    body: &str,
+    decimals_for: impl Fn(&str) -> u8,
+) -> Result<Reconstructed, serde_json::Error> {
     let served: BTreeMap<String, Vec<RawPackage>> = serde_json::from_str(body)?;
     let backend = InProgramBackend;
 
@@ -162,7 +172,7 @@ pub fn parse_latest(body: &str, decimals: u8) -> Result<Reconstructed, serde_jso
 
     for (feed_id, packages) in served {
         for raw in packages {
-            match reconstruct(&feed_id, &raw, decimals, &backend) {
+            match reconstruct(&feed_id, &raw, decimals_for(&feed_id), &backend) {
                 Ok(package) => kept.entry(feed_id.clone()).or_default().push(package),
                 Err(error) => rejected.push((feed_id.clone(), error)),
             }
