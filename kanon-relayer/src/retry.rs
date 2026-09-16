@@ -27,7 +27,7 @@
 
 use std::time::Duration;
 
-use crate::config;
+use crate::RelayerConfig;
 
 /// Exponential back-off with a ceiling.
 #[derive(Debug, Clone, Copy)]
@@ -36,14 +36,35 @@ pub struct Backoff {
     max_ms: u64,
 }
 
+#[allow(clippy::cast_possible_truncation)]
 impl Backoff {
-    /// Takes the operator's settings, already validated by [`config`].
+    /// Takes the back-off from a configuration that has been validated.
+    ///
+    /// A whole [`RelayerConfig`] rather than its `retry` table, for the reason
+    /// `Triggers::new` takes one: the table's fields are public and optional, so a
+    /// caller could hand over settings nothing had checked or derived. A
+    /// `RelayerConfig` is only obtainable through [`RelayerConfig::parse`], and
+    /// the derivation of anything omitted lives there too. @diogofriggo on #78
+    /// and #79.
     #[must_use]
-    pub const fn new(retry: &config::Retry) -> Self {
-        Self {
-            base_ms: retry.base_ms,
-            max_ms: retry.max_ms,
-        }
+    pub fn new(config: &RelayerConfig) -> Self {
+        let (base_ms, max_ms) = config.backoff_ms();
+        Self { base_ms, max_ms }
+    }
+
+    /// [`Self::delay_after`], squeezed by a roll from [`Jitter`].
+    ///
+    /// Between 75% and 100% of the unjittered delay: never longer, so the
+    /// heartbeat bound the ceiling carries is preserved exactly.
+    #[must_use]
+    pub const fn jittered(self, failures: u32, roll: u16) -> Duration {
+        // The delay is built from `u64` milliseconds and capped at `max_ms`, so
+        // this cannot truncate; `as_millis` widening to `u128` is an artefact of
+        // `Duration`'s interface rather than a range this can reach.
+        let full = self.delay_after(failures).as_millis() as u64;
+        let span = 10_000 - JITTER_FLOOR;
+        let keep = JITTER_FLOOR + (roll as u64 * span) / (u16::MAX as u64);
+        Duration::from_millis(full * keep / 10_000)
     }
 
     /// How long to wait after `failures` consecutive failures.
@@ -77,10 +98,82 @@ impl Backoff {
     }
 }
 
+/// The narrowest a jittered delay may be squeezed, in parts of ten thousand.
+///
+/// Seventy-five percent. Enough to decorrelate a fleet, small enough that the
+/// back-off still does its job on the low roll.
+const JITTER_FLOOR: u64 = 7_500;
+
+/// Spreads a fleet's retries so they do not arrive together.
+///
+/// Without this, every relayer that failed on the same gateway outage retries at
+/// the same second, then the same two seconds, in lockstep -- against a gateway
+/// that is just coming back. The ceiling protects the gateway from one daemon and
+/// not from the fleet, and these are `RedStone`'s shared public gateways rather
+/// than ours. @diogofriggo on #79.
+///
+/// **Downward only.** A jitter that could lengthen a delay would undo the rule
+/// that the ceiling stays below the heartbeat, and reintroduce the skipped round
+/// the ceiling exists to prevent. Squeezing is free; stretching is not.
+///
+/// Seeded from the process rather than from a clock or a counter, so two daemons
+/// started at the same instant on the same outage still diverge. No dependency:
+/// `RandomState` is seeded randomly per process, which is exactly the property
+/// needed, and the rest is a two-line generator whose statistical quality does
+/// not matter for picking a number between 0.75 and 1.
+#[derive(Debug, Clone)]
+pub struct Jitter {
+    state: u64,
+}
+
+impl Jitter {
+    /// Seeded from this process, so separate daemons decorrelate.
+    #[must_use]
+    pub fn from_process_entropy() -> Self {
+        use std::hash::{BuildHasher as _, Hasher as _};
+        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+        hasher.write_u64(0x6b61_6e6f_6e5f_6a74);
+        Self::from_seed(hasher.finish())
+    }
+
+    /// Seeded explicitly, for tests that need the same sequence twice.
+    #[must_use]
+    pub const fn from_seed(seed: u64) -> Self {
+        // Zero is the one state xorshift cannot leave, so it is nudged.
+        Self {
+            state: if seed == 0 {
+                0x9e37_79b9_7f4a_7c15
+            } else {
+                seed
+            },
+        }
+    }
+
+    /// The next roll, for [`Backoff::jittered`].
+    pub const fn roll(&mut self) -> u16 {
+        // xorshift64. Not cryptographic and does not need to be: it chooses how
+        // much of a delay to keep.
+        self.state ^= self.state << 13;
+        self.state ^= self.state >> 7;
+        self.state ^= self.state << 17;
+        (self.state >> 48) as u16
+    }
+}
+
+impl Default for Jitter {
+    fn default() -> Self {
+        Self::from_process_entropy()
+    }
+}
+
 /// Consecutive failures, and the reset that is R4's actual requirement.
 ///
 /// Held separately from [`Backoff`] because one is a policy and the other is
-/// state: the same policy serves every feed, and each feed fails on its own.
+/// state. **The state is per *round*, not per feed**: M4-03 fetches one response
+/// for the whole data service, so a fetch failure fails every feed at once and no
+/// feed can fail independently of the others. An earlier version of this comment
+/// said per-feed, which would have put the counter in the wrong place when M4-08
+/// wires it up. @diogofriggo on #79.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Streak {
     failures: u32,
