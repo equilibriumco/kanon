@@ -11,7 +11,7 @@
 //! every tick or a price that never updates, and neither shows up as a crash.
 //! Everything here is decided from three numbers the caller supplies.
 
-use crate::config;
+use crate::RelayerConfig;
 
 /// A price in the representation the chain stores.
 ///
@@ -90,12 +90,19 @@ pub struct Triggers {
 }
 
 impl Triggers {
-    /// Takes the operator's thresholds, already validated by [`config`].
+    /// Takes the thresholds from a configuration that has been validated.
+    ///
+    /// A whole [`RelayerConfig`] rather than its `triggers` table, because the
+    /// table's fields are public and a caller could build one with
+    /// `deviation_bps = 0` -- never validated, and a policy that fires `Deviation`
+    /// on every tick. "Already validated" was a comment; a `RelayerConfig` is only
+    /// obtainable through [`RelayerConfig::parse`], so it is a constraint.
+    /// @diogofriggo on #78.
     #[must_use]
-    pub const fn new(triggers: &config::Triggers) -> Self {
+    pub const fn new(config: &RelayerConfig) -> Self {
         Self {
-            heartbeat_ms: triggers.heartbeat_ms,
-            deviation_bps: triggers.deviation_bps,
+            heartbeat_ms: config.triggers.heartbeat_ms,
+            deviation_bps: config.triggers.deviation_bps,
         }
     }
 
@@ -111,6 +118,13 @@ impl Triggers {
     /// deviation_bps` -- because a threshold that a value can sit exactly on
     /// without firing is a threshold that never fires on a chain whose clock
     /// ticks in whole milliseconds.
+    ///
+    /// The basis-point figure truncates, which biases the other way: a 49.99 bps
+    /// move reads as 49 and holds against a threshold of 50, so the effective
+    /// threshold is up to one basis point higher than the configured one. Left
+    /// as it is because it errs toward submitting less rather than more, but
+    /// stated because everything else here is documented to the boundary.
+    /// @diogofriggo on #78.
     #[must_use]
     pub fn decide(self, published: Option<Published>, candidate: Q64, now_ms: u64) -> Decision {
         let Some(published) = published else {

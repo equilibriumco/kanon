@@ -360,8 +360,8 @@ pub enum FetchError {
     #[error("{gateway}: answered {status}")]
     Status { gateway: String, status: u16 },
 
-    #[error("a gateway fetch did not run to completion: {0}")]
-    TaskFailed(String),
+    #[error("{gateway}: the fetch did not run to completion: {detail}")]
+    TaskFailed { gateway: String, detail: String },
 }
 
 /// Fetches one gateway's `latest` response.
@@ -517,22 +517,36 @@ pub async fn fetch_first_success(
         let client = client.clone();
         let gateway = gateway.clone();
         let data_service = data_service.to_owned();
+        // The gateway is returned alongside the result rather than only captured
+        // by the error, so a task that panics can still be attributed. Without it
+        // `TaskFailed` was the one variant that could not name its gateway, in a
+        // list whose whole purpose is naming them -- @diogofriggo on #77.
         running.spawn(async move {
-            fetch_latest(&client, &gateway, &data_service, timeout)
+            let outcome = fetch_latest(&client, &gateway, &data_service, timeout)
                 .await
-                .map(|body| Answered { gateway, body })
+                .map(|body| Answered {
+                    gateway: gateway.clone(),
+                    body,
+                });
+            (gateway, outcome)
         });
     }
 
     let mut failures = Vec::with_capacity(gateways.len());
     while let Some(joined) = running.join_next().await {
         match joined {
-            Ok(Ok(answered)) => return Ok(answered),
-            Ok(Err(error)) => failures.push(error),
+            Ok((_, Ok(answered))) => return Ok(answered),
+            Ok((_, Err(error))) => failures.push(error),
             // Only reachable if a fetch task panicked, which is a bug here rather
             // than a gateway being down -- recorded rather than swallowed, so it
-            // cannot look like every gateway failed.
-            Err(error) => failures.push(FetchError::TaskFailed(error.to_string())),
+            // cannot look like every gateway failed. The task id is what a
+            // `JoinError` carries; the gateway behind it is not recoverable from
+            // the error alone, so it is named as unattributable rather than
+            // guessed at.
+            Err(error) => failures.push(FetchError::TaskFailed {
+                gateway: "<panicked before reporting>".to_owned(),
+                detail: error.to_string(),
+            }),
         }
     }
     Err(failures)

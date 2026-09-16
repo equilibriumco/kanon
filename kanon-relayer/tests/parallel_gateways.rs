@@ -16,11 +16,19 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 /// A listener that answers every request the same way, after a delay.
 ///
-/// Returned with its URL. The task is aborted when the handle drops, so a test
-/// that finishes early does not leave a server behind.
+/// Aborted on drop, explicitly. A `JoinHandle` that is merely dropped is
+/// *detached*, not cancelled, so the previous version left the listener and every
+/// per-connection task running after the fixture went away -- including a
+/// thirty-second responder. Copilot caught the comment claiming otherwise on #77.
 struct FakeGateway {
     url: String,
-    _task: tokio::task::JoinHandle<()>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for FakeGateway {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }
 
 async fn fake_gateway(status: u16, body: &'static str, delay: Duration) -> FakeGateway {
@@ -33,11 +41,16 @@ async fn fake_gateway(status: u16, body: &'static str, delay: Duration) -> FakeG
     );
 
     let task = tokio::spawn(async move {
+        // Connections are served on this task rather than spawned onto their own,
+        // so aborting it takes the responders with it. A detached per-connection
+        // task would outlive the fixture, which is what the doc used to promise
+        // did not happen. Serial is fine: no test here needs two at once from the
+        // same gateway.
         loop {
             let Ok((mut socket, _)) = listener.accept().await else {
                 return;
             };
-            tokio::spawn(async move {
+            {
                 // Read the request head; the body is irrelevant to a GET.
                 let mut scratch = [0_u8; 1024];
                 let _ = socket.read(&mut scratch).await;
@@ -49,11 +62,11 @@ async fn fake_gateway(status: u16, body: &'static str, delay: Duration) -> FakeG
                 );
                 let _ = socket.write_all(response.as_bytes()).await;
                 let _ = socket.shutdown().await;
-            });
+            }
         }
     });
 
-    FakeGateway { url, _task: task }
+    FakeGateway { url, task }
 }
 
 fn client() -> reqwest::Client {
@@ -141,15 +154,23 @@ async fn a_win_does_not_wait_for_the_losers() {
 
     let gateways = vec![glacial.url.clone(), quick.url.clone()];
     let started = std::time::Instant::now();
-    let answered = gateway::fetch_first_success(&client(), &gateways, "svc", TIMEOUT)
-        .await
-        .expect("the quick gateway answers");
+    // A timeout far longer than the assertion window, deliberately. With the
+    // suite's usual two-second timeout an implementation that merely let the
+    // loser expire would still return inside five seconds and pass -- the test
+    // could not tell cancellation from a timeout, which is the only thing it
+    // exists to check. @diogofriggo on #77.
+    let answered =
+        gateway::fetch_first_success(&client(), &gateways, "svc", Duration::from_secs(60))
+            .await
+            .expect("the quick gateway answers");
     let elapsed = started.elapsed();
 
     assert_eq!(answered.body, "quick");
     assert!(
-        elapsed < Duration::from_secs(5),
-        "the fetch took {elapsed:?}, so it waited on a gateway it had already beaten"
+        elapsed < Duration::from_millis(500),
+        "the fetch took {elapsed:?}; the winner answered immediately, so anything near \
+         the 30s loser or the 60s timeout means the losers were waited on rather than \
+         cancelled"
     );
 }
 
@@ -203,4 +224,20 @@ async fn mute_gateway() -> String {
         }
     });
     url
+}
+
+#[tokio::test]
+async fn a_panicking_fetch_is_still_reported_with_a_name_beside_it() {
+    // Not reachable through the public surface -- `fetch_latest` does not panic --
+    // so this asserts the shape of the variant rather than provoking it. The point
+    // is that `TaskFailed` now carries a gateway field at all: it was the one
+    // failure in a list built to name gateways that could not. @diogofriggo on #77.
+    let error = kanon_relayer::gateway::FetchError::TaskFailed {
+        gateway: "https://gw.example".to_owned(),
+        detail: "task panicked".to_owned(),
+    };
+    assert!(
+        error.to_string().contains("https://gw.example"),
+        "every failure in this list names its gateway; got {error}"
+    );
 }

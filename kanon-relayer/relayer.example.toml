@@ -33,13 +33,17 @@ gateways = [
   "https://oracle-gateway-2.a.redstone.finance",
 ]
 
-# How long one gateway gets to answer. Optional; thirty seconds if omitted.
+# How long one gateway gets to answer. Optional.
 #
-# It has to be shorter than the heartbeat, and the daemon refuses a config where
-# it is not: a fetch allowed to outlast the round it is for would still be running
-# when the next one is due. The floor is set by the response size -- the gateway
+# Omit it and the daemon derives one: half the heartbeat, capped at thirty
+# seconds. That always fits inside the round it belongs to, at any heartbeat,
+# which a fixed default cannot -- the daemon refuses a timeout that could outlast
+# its round, so a constant thirty seconds would have been unusable below thirty
+# seconds of heartbeat.
+#
+# Set it if you want a shorter one. The floor is the response size: the gateway
 # answers with every feed it serves, about 1.8 MB, however few are configured here.
-timeout_ms = 30000
+# timeout_ms = 30000
 
 [chain]
 # The sequencer to submit to.
@@ -67,22 +71,27 @@ heartbeat_ms = 900000
 # consumer's price may be during a move, which is exactly when staleness matters.
 deviation_bps = 50
 
-# What happens after a round fails. Optional in full: omit the section and a
-# failure waits a second, then two, then four, to a minute.
+# What happens after a round fails. Optional in full, and in part.
 #
-# The ceiling has to stay below the heartbeat, and the daemon refuses a config
-# where it does not -- a back-off at least as long as the heartbeat does not delay
-# a round, it skips one, and the published price ages out while the daemon is
-# waiting on a gateway that has already come back.
+# Anything omitted is derived from the heartbeat: a quarter of it for the ceiling
+# and a fortieth for the first wait, capped at a minute and a second. Fixed
+# defaults could not do that -- a constant minute is refused outright for any
+# heartbeat of a minute or less, so the documented default was one such a
+# deployment had to override before the daemon would start.
 #
-# So the 60s default assumes a heartbeat measured in minutes, as below. A shorter
-# heartbeat must set max_ms itself; the daemon will not start until it does.
+# Two rules the daemon enforces rather than documents. The ceiling stays below the
+# heartbeat: a back-off at least as long does not delay a round, it skips one, and
+# the published price ages out while the daemon waits on a gateway that has
+# already come back. And the timeout and the ceiling together stay below it too,
+# because a failed round spends the first failing and then waits the second.
 #
 # A round that succeeds clears the count, so a week of brief blips does not leave
-# the daemon coming back slower each time.
-[retry]
-base_ms = 1000
-max_ms = 60000
+# the daemon coming back slower each time. Delays are jittered downward by up to a
+# quarter, so a fleet that failed on the same outage does not retry in lockstep
+# against gateways that are just coming back.
+# [retry]
+# base_ms = 1000
+# max_ms = 60000
 
 # F7's five feeds, the ones M2-00 confirmed on `redstone-primary-prod` and M2-11
 # registered on the testnet. The id is the RedStone feed id, padded into 32 bytes

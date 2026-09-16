@@ -6,8 +6,8 @@
 //! on a value that would break the arithmetic.
 
 use kanon_relayer::{
-    config::Triggers as Configured,
     triggers::{Decision, Published, Triggers, Q64},
+    RelayerConfig,
 };
 
 /// Both sides are `Q64.64`, the representation the price account stores and the
@@ -20,11 +20,28 @@ fn scaled(value: u128) -> Q64 {
 const HEARTBEAT_MS: u64 = 900_000;
 const DEVIATION_BPS: u32 = 50;
 
+/// Built through `parse`, because that is the only way to obtain a
+/// `RelayerConfig` -- which is the point of `Triggers::new` taking one.
 fn triggers() -> Triggers {
-    Triggers::new(&Configured {
-        heartbeat_ms: HEARTBEAT_MS,
-        deviation_bps: DEVIATION_BPS,
-    })
+    let text = format!(
+        r#"
+[data_service]
+name = "redstone-primary-prod"
+gateways = ["https://oracle-gateway-1.a.redstone.finance"]
+
+[chain]
+sequencer_url = "https://testnet.lez.logos.co"
+program_id = "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7"
+
+[triggers]
+heartbeat_ms = {HEARTBEAT_MS}
+deviation_bps = {DEVIATION_BPS}
+
+[[feed]]
+id = "BTC"
+"#
+    );
+    Triggers::new(&RelayerConfig::parse(&text).expect("the fixture config is valid"))
 }
 
 /// A published price the basis-point arithmetic is easy to read against:
