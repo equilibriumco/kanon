@@ -446,26 +446,59 @@ pub fn account_bytes(hex: &str) -> Option<[u8; 32]> {
 /// deliberately loopback and not "any private address", because the second is a
 /// rule nobody can check at a glance.
 fn is_transport_secure(gateway: &str) -> bool {
-    if gateway.starts_with("https://") {
-        return true;
-    }
-    let Some(rest) = gateway.strip_prefix("http://") else {
+    let (plaintext, rest) = if let Some(rest) = gateway.strip_prefix("https://") {
+        (false, rest)
+    } else if let Some(rest) = gateway.strip_prefix("http://") {
+        (true, rest)
+    } else {
         return false;
     };
-    // The host ends at the first `:`, `/`, `?` or `#`; anything else after the
-    // loopback name makes it a different host entirely. Prefix-matching alone
-    // accepted `http://127.0.0.1.evil.tld` and `http://localhost.attacker.com`,
-    // which are not loopback and would have been fetched in plaintext.
-    // @diogofriggo on #77.
-    // An IPv6 literal is bracketed and full of colons, so it is taken whole before
-    // the port separator is looked for at all.
-    let host = if let Some(after) = rest.strip_prefix('[') {
+
+    // The authority is everything before the path, query or fragment. Taken
+    // whole and first, because every rule below is about the authority and
+    // reading past it is what made the old check wrong.
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+
+    // Userinfo is refused outright, under either scheme. In
+    // `http://localhost:80@evil.example` the authority is
+    // `localhost:80@evil.example`: everything before the `@` is *credentials*,
+    // and the host `reqwest` connects to is `evil.example`. Reading the host as
+    // the text before the first `:` called that loopback, so the watched account
+    // would have been posted in plaintext to somebody else's server -- Copilot on
+    // #81, and the same hole let `http://[::1]@evil.example` through the bracket
+    // branch below.
+    //
+    // Refused rather than parsed past, and that is the deliberate part. Stripping
+    // userinfo means choosing a boundary, and the two specifications disagree:
+    // RFC 3986 ends it at the first `@`, WHATWG at the last. A check whose answer
+    // depends on which one `reqwest` happens to follow is not a check. Neither a
+    // gateway nor a sequencer has any use for credentials in a URL, so the whole
+    // shape is out.
+    if authority.contains('@') {
+        return false;
+    }
+
+    if !plaintext {
+        return true;
+    }
+
+    // An IPv6 literal is bracketed and full of colons, so it is taken whole
+    // before the port separator is looked for at all. What follows the bracket
+    // must be a port or nothing: `[::1]evil.example` is a different host, and the
+    // old code returned on the text inside the brackets without ever looking.
+    let host = if let Some(after) = authority.strip_prefix('[') {
         match after.split_once(']') {
-            Some((inside, _)) => return inside == "::1",
-            None => return false,
+            Some((inside, "")) => inside,
+            Some((inside, port)) if port.starts_with(':') => inside,
+            _ => return false,
         }
     } else {
-        rest.split([':', '/', '?', '#']).next().unwrap_or("")
+        // The host ends at the first `:`; anything else after the loopback name
+        // makes it a different host entirely. Prefix-matching alone accepted
+        // `http://127.0.0.1.evil.tld` and `http://localhost.attacker.com`, which
+        // are not loopback and would have been fetched in plaintext.
+        // @diogofriggo on #77.
+        authority.split(':').next().unwrap_or("")
     };
-    host == "127.0.0.1" || host == "localhost"
+    host == "127.0.0.1" || host == "localhost" || host == "::1"
 }

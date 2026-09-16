@@ -387,12 +387,29 @@ async fn the_daemon_reads_the_configured_account_from_the_sequencer_each_tick() 
         outcome.ticks,
         "one tick, one balance read: {requests:#?}"
     );
+    // Parsed rather than grepped. A substring check passes on a body that names
+    // the method but sends `params` as an object, or omits it, or answers under
+    // the wrong id -- each of which a real sequencer rejects while this stayed
+    // green. Copilot on #81.
     let request = &requests[0];
-    assert!(request.contains("getAccountBalance"), "{request}");
     assert!(
-        request.contains(ACCOUNT_BASE58),
-        "the account goes on the wire as base58, not as the hex an operator \
-         writes: {request}"
+        request.starts_with("POST "),
+        "a JSON-RPC call is a POST: {request}"
+    );
+    let (_, body) = request
+        .split_once("\r\n\r\n")
+        .unwrap_or_else(|| panic!("a request with a body: {request}"));
+    let sent: serde_json::Value =
+        serde_json::from_str(body).unwrap_or_else(|error| panic!("{error}: {body}"));
+
+    assert_eq!(sent["jsonrpc"], "2.0", "{sent}");
+    assert_eq!(sent["id"].as_u64(), Some(1), "{sent}");
+    assert_eq!(sent["method"], "getAccountBalance", "{sent}");
+    assert_eq!(
+        sent["params"],
+        serde_json::json!([ACCOUNT_BASE58]),
+        "params is a one-element array holding the account as base58, not the \
+         hex an operator writes: {sent}"
     );
 
     // 500 is below warn_below and above critical_below, so the operator-facing
@@ -407,6 +424,64 @@ async fn the_daemon_reads_the_configured_account_from_the_sequencer_each_tick() 
     assert_eq!(logged[0].level, tracing::Level::WARN);
     assert_eq!(logged[0].field("level"), Some("low"));
     assert_eq!(logged[0].field("balance"), Some("500"));
+}
+
+/// A sequencer that accepts the connection and then never answers.
+///
+/// The one shape a timeout exists for, and the one that makes a stop arrive
+/// mid-read rather than between reads.
+async fn mute_sequencer() -> FakeSequencer {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a loopback port");
+    let url = format!(
+        "http://{}",
+        listener.local_addr().expect("the bound address")
+    );
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&requests);
+
+    let task = tokio::spawn(async move {
+        // Sockets are held rather than dropped: a closed connection is a failed
+        // read, and what this fixture is for is a read that never finishes.
+        let mut held = Vec::new();
+        while let Ok((socket, _)) = listener.accept().await {
+            seen.lock().expect("no test panicked").push(String::new());
+            held.push(socket);
+        }
+    });
+
+    FakeSequencer {
+        url,
+        requests,
+        task,
+    }
+}
+
+#[tokio::test]
+async fn a_tick_abandoned_part_way_is_not_counted_as_one_that_happened() {
+    // `RunOutcome::ticks` documents completed ticks. The counter was raised on
+    // entry, so a stop arriving while the sequencer was slow reported work the
+    // daemon had just thrown away -- and nothing was logged for it either, so the
+    // number disagreed with the log it sat beside. Copilot on #81.
+    let sequencer = mute_sequencer().await;
+
+    // Between the tick at 300 ms and the read's own 100 ms timeout, so the stop
+    // lands while the read is still in flight rather than after it gave up.
+    let outcome = watching(&sequencer)
+        .run(tokio::time::sleep(Duration::from_millis(350)))
+        .await;
+
+    assert!(outcome.stopped_on_request);
+    assert_eq!(
+        sequencer.requests().len(),
+        1,
+        "the tick did start, so this is an abandoned tick rather than no tick"
+    );
+    assert_eq!(
+        outcome.ticks, 0,
+        "the one tick that started was abandoned, so none completed"
+    );
 }
 
 #[tokio::test]

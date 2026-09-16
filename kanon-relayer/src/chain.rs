@@ -85,15 +85,28 @@ impl BalanceError {
 /// account encoding to read it.
 const METHOD: &str = "getAccountBalance";
 
+/// The id every request carries, and the one every answer must carry back.
+///
+/// A constant because nothing here pipelines: one call, one answer, and the id is
+/// checked rather than ignored. See [`parse_answer`] for what that check is for.
+const REQUEST_ID: u64 = 1;
+
 /// What the sequencer answers.
 ///
-/// `result` and `error` are both optional because JSON-RPC sends exactly one of
-/// them, and which one is the thing being tested. Deserialised into this rather
-/// than into `serde_json::Value`: `arbitrary_precision` is on for the gateway's
-/// sake, and under it a `Value` number is a string, so a balance read through
-/// `Value` would need converting back. Straight into `u128` avoids the question.
+/// Every field is optional so that a body which is *not* this shape becomes a
+/// reportable error rather than a deserialisation failure with no explanation.
+/// The checks are in [`parse_answer`].
+///
+/// Deserialised into this rather than into `serde_json::Value`:
+/// `arbitrary_precision` is on for the gateway's sake, and under it a `Value`
+/// number is a string, so a balance read through `Value` would need converting
+/// back. Straight into `u128` avoids the question.
 #[derive(Debug, Deserialize)]
 struct Answer {
+    #[serde(default)]
+    jsonrpc: Option<String>,
+    #[serde(default)]
+    id: Option<u64>,
     #[serde(default)]
     result: Option<u128>,
     #[serde(default)]
@@ -133,7 +146,7 @@ pub async fn account_balance(
 ) -> Result<u128, BalanceError> {
     let request = serde_json::json!({
         "jsonrpc": "2.0",
-        "id": 1,
+        "id": REQUEST_ID,
         "method": METHOD,
         "params": [wire_account(account)],
     });
@@ -183,27 +196,58 @@ fn wire_account(account: &[u8; 32]) -> String {
 }
 
 /// Turns one answer into a balance, so the wire format is testable without one.
+///
+/// The envelope is checked, not just the payload, and the reason is what a wrong
+/// answer would do here. A balance is read to decide whether to page an operator,
+/// so a body that is *some* JSON object carrying a `result` -- a proxy's own
+/// error page, a cached answer to a different call, a reply to somebody else's
+/// request -- would be reported as this wallet's balance. A large enough one
+/// suppresses the empty-wallet alert entirely, which is the failure this module
+/// exists to prevent. Copilot on #81.
+///
+/// So: the version must be `2.0`, the id must be the one that was sent, and
+/// exactly one of `result` and `error` must be present. A body carrying both is
+/// refused rather than resolved in either direction -- it is not an answer this
+/// call can have produced, and guessing which half to believe is how a confused
+/// proxy gets believed.
 fn parse_answer(url: &str, body: &str) -> Result<u128, BalanceError> {
-    let answer: Answer = serde_json::from_str(body).map_err(|error| BalanceError::Malformed {
+    let malformed = |detail: String| BalanceError::Malformed {
         url: url.to_owned(),
-        detail: error.to_string(),
-    })?;
+        detail,
+    };
 
-    // Checked before `result`, because JSON-RPC sends one or the other and an
-    // error carrying a null result would otherwise read as a malformed answer --
-    // hiding the reason the sequencer actually gave.
-    if let Some(refusal) = answer.error {
-        return Err(BalanceError::Refused {
+    let answer: Answer =
+        serde_json::from_str(body).map_err(|error| malformed(error.to_string()))?;
+
+    match answer.jsonrpc.as_deref() {
+        Some("2.0") => {}
+        other => {
+            return Err(malformed(format!(
+                "jsonrpc is {other:?}, not \"2.0\", so this is not a JSON-RPC 2.0 answer"
+            )))
+        }
+    }
+    if answer.id != Some(REQUEST_ID) {
+        return Err(malformed(format!(
+            "id is {:?}, not {REQUEST_ID}, so this answers some other request",
+            answer.id
+        )));
+    }
+
+    match (answer.result, answer.error) {
+        (Some(balance), None) => Ok(balance),
+        (None, Some(refusal)) => Err(BalanceError::Refused {
             url: url.to_owned(),
             code: refusal.code,
             message: refusal.message,
-        });
+        }),
+        (Some(_), Some(_)) => Err(malformed(
+            "both a result and an error, which is not an answer this call can \
+             have produced"
+                .to_owned(),
+        )),
+        (None, None) => Err(malformed("neither a result nor an error".to_owned())),
     }
-
-    answer.result.ok_or_else(|| BalanceError::Malformed {
-        url: url.to_owned(),
-        detail: "neither a result nor an error".to_owned(),
-    })
 }
 
 #[cfg(test)]
@@ -286,6 +330,30 @@ mod tests {
         for body in [r#"{"jsonrpc":"2.0","id":1}"#, "{}"] {
             let error = parse_answer(URL, body).expect_err("{body} is not a balance");
             assert_eq!(error.code(), "sequencer_answer_malformed");
+        }
+    }
+
+    #[test]
+    fn an_answer_to_some_other_request_is_not_this_wallets_balance() {
+        // The envelope is what distinguishes this call's answer from a proxy's
+        // own page, a cached reply to a different call, or somebody else's
+        // request. Each of these carries a perfectly readable number, and
+        // accepting any of them would report it as the balance -- a large one
+        // silently suppressing the empty-wallet alert. Copilot on #81.
+        for body in [
+            // No version at all.
+            r#"{"id":1,"result":9999}"#,
+            // JSON-RPC 1.0, or something claiming to be.
+            r#"{"jsonrpc":"1.0","id":1,"result":9999}"#,
+            // The right shape, answering a request this client never sent.
+            r#"{"jsonrpc":"2.0","id":2,"result":9999}"#,
+            // No id to match against.
+            r#"{"jsonrpc":"2.0","result":9999}"#,
+            // Both halves, which no single call can have produced.
+            r#"{"jsonrpc":"2.0","id":1,"result":9999,"error":{"code":-1,"message":"no"}}"#,
+        ] {
+            let error = parse_answer(URL, body).expect_err("{body} is not this call's answer");
+            assert_eq!(error.code(), "sequencer_answer_malformed", "{body}");
         }
     }
 

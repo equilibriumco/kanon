@@ -55,7 +55,12 @@ pub use wallet::Level;
 /// exits quietly on its own is the failure mode this type exists to make visible.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunOutcome {
-    /// Ticks completed before the shutdown signal arrived.
+    /// Ticks **completed** before the shutdown signal arrived.
+    ///
+    /// A tick abandoned part-way is not one of them. The counter used to be
+    /// raised on entry, so a stop arriving while the sequencer was slow reported
+    /// work the daemon had just thrown away -- and nothing had been logged for
+    /// it either. Copilot on #81.
     pub ticks: u64,
     /// Whether the loop stopped because it was asked to.
     pub stopped_on_request: bool,
@@ -193,8 +198,6 @@ impl Relayer {
                     return RunOutcome { ticks, stopped_on_request: true };
                 }
                 _ = heartbeat.tick() => {
-                    ticks = ticks.saturating_add(1);
-
                     // Raced against the shutdown rather than run to completion:
                     // the read can take as long as the configured timeout, and an
                     // operator who asked a daemon to stop should not wait out a
@@ -206,6 +209,11 @@ impl Relayer {
                         }
                         () = self.check_wallet(&client) => {}
                     }
+
+                    // Counted here rather than on entry, so `ticks` means what
+                    // `RunOutcome` says it means: the abandoned tick above is not
+                    // one that happened.
+                    ticks = ticks.saturating_add(1);
 
                     // Said out loud every tick, deliberately. A skeleton that logged
                     // "relaying" would be indistinguishable from a working relayer in

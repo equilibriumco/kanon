@@ -215,6 +215,21 @@ fn a_hostile_host_that_merely_starts_with_a_loopback_name_is_not_loopback() {
         "http://localhost.attacker.com",
         "http://127.0.0.1evil.example",
         "http://localhost-evil.example/data",
+        // Userinfo, which is the same trick one level up. Everything before the
+        // `@` is credentials, so the host here is `evil.example` and the
+        // loopback name is only the username -- the old check read the text
+        // before the first `:` and called it loopback. Copilot on #81.
+        "http://localhost:80@evil.example",
+        "http://127.0.0.1@evil.example",
+        "http://user:pass@evil.example",
+        // The same hole through the bracket branch, which used to return on
+        // whatever was inside the brackets without reading the rest.
+        "http://[::1]@evil.example",
+        "http://[::1]evil.example",
+        // Refused under https too. The transport is not the problem there, but
+        // the shape is, and a URL that carries credentials is not one an
+        // operator means for either endpoint.
+        "https://127.0.0.1@evil.example",
     ] {
         let text = valid().replace("https://oracle-gateway-1.a.redstone.finance", hostile);
         assert_eq!(
@@ -230,6 +245,10 @@ fn a_hostile_host_that_merely_starts_with_a_loopback_name_is_not_loopback() {
         "http://127.0.0.1:8080",
         "http://localhost:3000/data",
         "http://[::1]:8080",
+        "http://[::1]",
+        // A path may contain an `@` freely: the rule is about the authority, and
+        // refusing this would be refusing a perfectly ordinary URL.
+        "http://127.0.0.1:8080/data@latest",
     ] {
         let text = valid().replace("https://oracle-gateway-1.a.redstone.finance", allowed);
         assert!(
