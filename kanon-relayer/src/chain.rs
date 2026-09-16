@@ -85,7 +85,12 @@ impl BalanceError {
                 } else if source.is_timeout() {
                     "sequencer_timeout"
                 } else {
-                    "sequencer_unreachable"
+                    // Its own code rather than a second `unreachable` arm. A TLS
+                    // handshake that failed and a body that would not decode are
+                    // neither of the two above, and reporting them as
+                    // "unreachable" is the same overclaiming this split was made
+                    // to stop one level up -- @diogofriggo on #81.
+                    "sequencer_transport_failed"
                 }
             }
             Self::Status { .. } => "sequencer_status",

@@ -54,6 +54,21 @@ curl -s -X POST https://testnet.lez.logos.co/ -H 'content-type: application/json
 
 `program_owner` on each feed account is the program id above.
 
+The balance the relayer watches (M4-07) comes from a method of its own, with the
+same envelope and the same base58 parameter:
+
+```sh
+curl -s -X POST https://testnet.lez.logos.co/ -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"getAccountBalance","params":["<base58 account id>"]}'
+```
+
+It answers `{"jsonrpc":"2.0","id":1,"result":0}` for every account here, and will
+keep answering zero until LEZ ships fees: `FeeDeclaration` exists at v0.2.5-rc1
+and in no released version, so nothing on this chain spends a balance yet.
+Documented because `kanon-relayer/src/chain.rs` hand-rolls exactly this call and
+points here for the shape -- @diogofriggo on #81 noted the module claimed that
+before it was true.
+
 ## Re-running it
 
 `the_five_feeds_register_on_the_public_testnet` in `e2e/tests/sequencer_e2e.rs`:

@@ -520,9 +520,15 @@ fn is_transport_secure(gateway: &str) -> bool {
     // Refused rather than parsed past, and that is the deliberate part. Stripping
     // userinfo means choosing a boundary, and the two specifications disagree:
     // RFC 3986 ends it at the first `@`, WHATWG at the last. A check whose answer
-    // depends on which one `reqwest` happens to follow is not a check. Neither a
-    // gateway nor a sequencer has any use for credentials in a URL, so the whole
-    // shape is out.
+    // depends on which one `reqwest` happens to follow is not a check.
+    //
+    // The cost is stated rather than incidental, @diogofriggo on #81: this also
+    // refuses `https://user:pass@gateway.example`, so an operator whose gateway
+    // wants HTTP basic auth cannot express it here. That is a deliberate
+    // trade. The `RedStone` DDL gateways this is pointed at are public and take
+    // no credentials at all, and a credential in a configuration file is one that
+    // reaches logs and process listings -- so if an authenticated gateway is ever
+    // needed, the answer is a header from a secret, not a URL.
     if authority.contains('@') {
         return false;
     }
