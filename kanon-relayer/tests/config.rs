@@ -259,6 +259,81 @@ fn a_hostile_host_that_merely_starts_with_a_loopback_name_is_not_loopback() {
 }
 
 #[test]
+fn a_feeds_own_scale_wins_over_the_services_and_the_service_is_the_fallback() {
+    // ADR 17: RedStone's feeds need not share an exponent, so the per-feed
+    // override is the thing that makes `decimals_for` more than a constant. It
+    // had no test at all, and a regression returning the service's exponent for
+    // every feed would have stayed green while every overridden feed
+    // reconstructed against the wrong scale. Copilot on #82.
+    let text = valid()
+        .replace("[chain]", "decimals = 6\n\n[chain]")
+        .replace("id = \"ETH\"", "id = \"ETH\"\ndecimals = 18");
+    let config = RelayerConfig::parse(&text).expect("a per-feed override is valid");
+
+    assert_eq!(config.decimals_for("ETH"), 18, "the feed's own exponent");
+    assert_eq!(
+        config.decimals_for("BTC"),
+        6,
+        "no override, so the service's"
+    );
+    assert_eq!(
+        config.decimals_for("NOT-CONFIGURED"),
+        6,
+        "a feed nobody configured still falls back rather than panicking"
+    );
+}
+
+#[test]
+fn the_default_scale_is_the_one_the_shipped_service_publishes_at() {
+    let config = RelayerConfig::parse(&valid()).expect("the baseline omits decimals");
+    assert_eq!(
+        config.decimals_for("BTC"),
+        8,
+        "redstone-primary-prod publishes at eight, and a wrong default reconstructs \
+         every value against the wrong exponent"
+    );
+}
+
+#[test]
+fn a_scale_the_price_conversion_cannot_represent_is_refused() {
+    // Bounded by what `Value::to_q64_64` supports, not by what a `u8` holds: it
+    // has a table up to MAX_DECIMALS and answers `None` above it, so a scale past
+    // that produces no canonical price at all. Both ends are checked because the
+    // rule was wrong in both directions once already.
+    let max = verifier_core::value::MAX_DECIMALS;
+
+    for decimals in [0, 1, max] {
+        let service = valid().replace("[chain]", &format!("decimals = {decimals}\n\n[chain]"));
+        assert!(
+            RelayerConfig::parse(&service).is_ok(),
+            "a service scale of {decimals} is inside the table and should be accepted"
+        );
+        let feed = valid().replace(
+            "id = \"ETH\"",
+            &format!("id = \"ETH\"\ndecimals = {decimals}"),
+        );
+        assert!(
+            RelayerConfig::parse(&feed).is_ok(),
+            "a feed scale of {decimals} is inside the table and should be accepted"
+        );
+    }
+
+    let past = max + 1;
+    let service = valid().replace("[chain]", &format!("decimals = {past}\n\n[chain]"));
+    assert_eq!(
+        RelayerConfig::parse(&service),
+        Err(ConfigError::DecimalsOutOfRange(past)),
+        "one past the table is not a scale any price can be read at"
+    );
+    let feed = valid().replace("id = \"ETH\"", &format!("id = \"ETH\"\ndecimals = {past}"));
+    assert_eq!(
+        RelayerConfig::parse(&feed),
+        Err(ConfigError::DecimalsOutOfRange(past)),
+        "a per-feed override is held to the same bound as the service's"
+    );
+}
+
+#[test]
 fn omitted_retry_settings_are_derived_and_fit_inside_every_heartbeat() {
     // Fixed defaults had the same flaw as the fixed timeout: a constant minute is
     // refused outright for any heartbeat of a minute or less, so the documented

@@ -92,8 +92,16 @@ async fn a_round_that_succeeds_is_followed_by_the_heartbeat_and_not_sooner() {
 
     let outcome = relayer
         .run(async {
-            // Three heartbeats, and a little slack for the round itself.
-            tokio::time::sleep(std::time::Duration::from_millis(1_050)).await;
+            // Three heartbeats plus most of a fourth, and the margin is the
+            // point. The next attempt is set from *now* when a round finishes,
+            // so a round costing `r` puts the fourth completion at `4r + 900` and
+            // the fifth at `5r + 1200`. Exactly four therefore needs
+            // `4r + 900 <= T < 5r + 1200`, which at the old T of 1050 ms held
+            // only while a round stayed under 37 ms -- a fetch and a full
+            // reconstruction of the fixture, on a shared CI runner. At 1190 ms it
+            // holds up to 72 ms, and the upper bound cannot be crossed at all.
+            // Copilot on #82.
+            tokio::time::sleep(std::time::Duration::from_millis(1_190)).await;
         })
         .await;
 

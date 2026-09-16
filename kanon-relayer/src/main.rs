@@ -77,9 +77,17 @@ fn main() -> ExitCode {
     });
     let requested = listening.load(std::sync::atomic::Ordering::SeqCst);
 
+    // `outcome.stopped_on_request` is the loop's view: its shutdown future
+    // resolved. That is true even when the future resolved because the signal
+    // handlers could not be registered, so logging it raw claimed a clean
+    // operator shutdown beside an exit code that says failure -- the log and the
+    // exit contradicting each other in the one place an operator reads both.
+    // Copilot on #82. What is logged now is what the exit code is derived from,
+    // with `signal_registered` there to explain a `false`.
     tracing::info!(
         ticks = outcome.ticks,
-        stopped_on_request = outcome.stopped_on_request,
+        stopped_on_request = outcome.stopped_on_request && requested,
+        signal_registered = requested,
         failures = outcome.failures,
         "relayer stopped"
     );

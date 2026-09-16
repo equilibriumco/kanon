@@ -24,11 +24,13 @@
 //! @diogofriggo's suggestion on #79.
 //!
 //! The tick reads the wallet balance, when an operator configured thresholds,
-//! and then runs a round: fetch the gateways, reconstruct the exact values their
-//! signatures cover, and decide per feed whether a submission is due. **It stops
-//! short of submitting**, and no task in the plan defines that step -- so a round
-//! ends at a decision and a log line saying what would have been sent. That is
-//! the entire gap between this and a working relayer.
+//! and runs a round beside it: fetch the gateways and reconstruct the exact
+//! values their signatures cover. **It neither decides nor submits.** Deciding
+//! needs the feed and price accounts, submitting needs a transaction, and no task
+//! in the plan defines either -- so a round ends at a reconstructed package and a
+//! log line saying what is missing. That is the entire gap between this and a
+//! working relayer, and an earlier version of this paragraph claimed the round
+//! decided, which Copilot checked against the code on #82 and found false.
 #![forbid(unsafe_code)]
 
 pub mod chain;
@@ -125,13 +127,19 @@ impl Relayer {
         &self.config
     }
 
-    /// One round: fetch, reconstruct, and decide for each configured feed.
+    /// One round: fetch and reconstruct for each configured feed.
     ///
-    /// **It stops short of submitting**, because nothing here can submit and no
-    /// task in the plan defines it. What the round produces is a decision per
-    /// feed and a log line saying what would have been sent. That is the whole
-    /// gap between this daemon and a working relayer, and it is stated here
-    /// rather than left to be discovered.
+    /// **It neither decides nor submits.** [`triggers::decide`] is not called
+    /// from here and cannot be: a decision needs the feed account, for the signer
+    /// set and threshold, and the price account, for what is already published,
+    /// and nothing here can read either. So a round ends at a reconstructed
+    /// package and a log line saying what is missing, not at a decision --
+    /// [`RoundOutcome::due`] is always zero. An earlier version of this comment
+    /// claimed the round decided, which is the claim Copilot checked against the
+    /// code on #82 and found false.
+    ///
+    /// That gap, and the submission behind it, is the whole distance between this
+    /// daemon and a working relayer, and no task in the plan defines it.
     ///
     /// Nothing is remembered between rounds, and nothing needs to be: what is
     /// published lives on the chain, so the comparison a trigger needs is a read
@@ -145,19 +153,58 @@ impl Relayer {
         // the round on its own -- one broken gateway defeating the redundancy the
         // parallel fetch exists to provide. Copilot on #82.
         let mut remaining: Vec<String> = self.config.data_service.gateways.clone();
+
+        // One deadline for the whole round rather than a fresh timeout per
+        // attempt. Each disqualified gateway sends the loop round again, and
+        // giving every pass the full timeout made a round cost up to N times it
+        // -- while validation budgets exactly one, so a round could outlast the
+        // heartbeat it belongs to and postpone the recovery the back-off exists
+        // to schedule. Copilot on #82.
+        let deadline = tokio::time::Instant::now() + self.config.fetch_timeout();
+
+        // Why each gateway disqualified itself, so the round can say whether
+        // retrying could ever clear it. Unconditionally transient was wrong:
+        // `PackageUnverifiable` and the malformed-value reasons are declared
+        // permanent by `reject::Reason`, and a service serving only those would
+        // have been retried politely forever. Copilot on #82.
+        let mut refusals: Vec<reject::Reason> = Vec::new();
+
         let reconstructed = loop {
             if remaining.is_empty() {
+                // Transient unless every reason says otherwise. A gateway serving
+                // nothing usable *for a feed* may be a gap that closes, so an
+                // empty list of reasons stays weather -- a daemon that stopped on
+                // a missing feed would take itself down over a data gap. But when
+                // reasons were recorded and none of them can clear, saying
+                // "transient" is a claim the taxonomy contradicts.
+                let transient =
+                    refusals.is_empty() || refusals.iter().any(|reason| reason.is_transient());
                 tracing::error!(
                     reason = "no_gateway_served_a_usable_body",
+                    transient,
+                    refusals = refusals.len(),
                     "every gateway either failed or served something unreadable"
                 );
                 return RoundOutcome {
                     fetch_failed: true,
-                    // Transient, deliberately. A gateway serving nothing usable
-                    // for a feed may be a gap that closes, and only the HTTP
-                    // status can say something is permanent -- a daemon that
-                    // stopped on a missing feed would take itself down over a
-                    // data gap, which is worse than the forever-retry it avoids.
+                    transient,
+                    ..RoundOutcome::default()
+                };
+            }
+
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() {
+                // Weather, and deliberately: the round ran out of time, which
+                // says nothing about whether the gateways still standing are
+                // healthy. The back-off is the response.
+                tracing::error!(
+                    reason = "round_deadline_exhausted",
+                    untried = remaining.len(),
+                    "the round spent its whole timeout before any gateway served \
+                     something usable"
+                );
+                return RoundOutcome {
+                    fetch_failed: true,
                     transient: true,
                     ..RoundOutcome::default()
                 };
@@ -167,7 +214,7 @@ impl Relayer {
                 client,
                 &remaining,
                 &self.config.data_service.name,
-                self.config.fetch_timeout(),
+                left,
             )
             .await
             {
@@ -210,6 +257,12 @@ impl Relayer {
                         "the gateway served nothing usable for any configured feed; trying the others"
                     );
                     reject::log_rejections(&reconstructed.rejected);
+                    refusals.extend(
+                        reconstructed
+                            .rejected
+                            .iter()
+                            .map(|(_, error)| reject::Reason::from(error)),
+                    );
                     remaining.retain(|gateway| gateway != &answered.gateway);
                 }
                 Err(error) => {
@@ -219,6 +272,12 @@ impl Relayer {
                         detail = %error,
                         "the gateway's response was not the documented shape; trying the others"
                     );
+                    // Left out of `refusals`, which keeps the round transient on
+                    // this path alone. A body that does not parse may be a
+                    // truncated response as easily as a changed API, and there is
+                    // no reason code that distinguishes them -- so this is the one
+                    // place the benefit of the doubt is given deliberately rather
+                    // than by omission.
                     remaining.retain(|gateway| gateway != &answered.gateway);
                 }
             }
@@ -407,13 +466,18 @@ impl Relayer {
                             };
                         }
                         outcome = async {
-                            // Before the round rather than after. The round is a
-                            // 1.8 MB fetch per gateway and may fail; the balance
-                            // is one small read, and an operator asking why a feed
-                            // stopped wants that line whether or not the round
-                            // produced any.
-                            self.check_wallet(&client).await;
-                            self.round(&client).await
+                            // Together rather than one after the other. Both are
+                            // bounded by `fetch_timeout`, and run in sequence they
+                            // could spend two of them inside a heartbeat that
+                            // validation budgeted one for -- a tick that outlasts
+                            // its own heartbeat. Copilot on #82. They share no
+                            // state and neither needs the other's answer, so the
+                            // tick costs the longer of the two rather than the
+                            // sum, and an operator still gets the balance line
+                            // whether or not the round produced any.
+                            let (_, outcome) =
+                                tokio::join!(self.check_wallet(&client), self.round(&client));
+                            outcome
                         } => outcome,
                     };
 
