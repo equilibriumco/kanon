@@ -19,6 +19,15 @@
 # of the service rather than of these feeds.
 name = "redstone-primary-prod"
 
+# The scale the service publishes at. Optional; eight if omitted, which is what
+# redstone-primary-prod uses and what FEEDS.md records.
+#
+# Not a constant, because the service above is configurable: pointed at one that
+# publishes at a different scale, a hard-coded eight would reconstruct every value
+# against the wrong exponent and either reject every signature or find a candidate
+# that verifies at a value nobody meant.
+# decimals = 8
+
 # Every gateway that serves the data service above. Queried in parallel with the
 # first success taken (M4-03), so this is a redundancy list and not a fallback
 # order -- adding one lowers the chance a round is missed, it does not add

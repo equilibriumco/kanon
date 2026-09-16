@@ -68,9 +68,19 @@ fn main() -> ExitCode {
     tracing::info!(
         ticks = outcome.ticks,
         stopped_on_request = outcome.stopped_on_request,
+        failures = outcome.failures,
         "relayer stopped"
     );
-    ExitCode::SUCCESS
+
+    // A daemon that fell out of its own loop must not report success. A
+    // supervisor reads the exit code and nothing else, and a clean exit is an
+    // instruction not to restart -- which is the opposite of what a loop that
+    // ended without being asked needs. Copilot on #82.
+    if outcome.stopped_on_request {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 /// Resolves when the process is asked to stop.

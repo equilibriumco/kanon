@@ -55,6 +55,12 @@ pub enum ConfigError {
     #[error("retry base_ms is zero, which would retry a failed round without pausing")]
     ZeroRetryBase,
 
+    #[error(
+        "decimals is {0}; a scale of zero reads every value as a whole number and one past 38 \
+         does not fit the integer a value is carried in"
+    )]
+    DecimalsOutOfRange(u8),
+
     #[error("the wallet account is empty, so there is no balance to watch")]
     WalletAccountEmpty,
 
@@ -120,6 +126,16 @@ pub struct DataService {
     /// Every gateway that serves `name`. Queried in parallel with first success
     /// taken (M4-03), so this is a redundancy list and not a fallback order.
     pub gateways: Vec<String>,
+    /// The scale the service publishes values at.
+    ///
+    /// Eight for `redstone-primary-prod`, which `FEEDS.md` records alongside the
+    /// roster -- but the service is configurable, so the exponent cannot be a
+    /// constant. Pointed at a service that publishes at a different scale, a
+    /// hard-coded eight reconstructs every value against the wrong exponent and
+    /// either rejects every signature or, worse, finds a candidate that verifies
+    /// at a value nobody meant. Copilot on #82.
+    #[serde(default = "default_decimals")]
+    pub decimals: u8,
     /// How long one gateway gets to answer, or `None` to derive it.
     ///
     /// Optional because an operator has no way to pick it on day one -- but never
@@ -135,6 +151,11 @@ pub struct DataService {
     /// See [`RelayerConfig::fetch_timeout`].
     #[serde(default)]
     pub timeout_ms: Option<u64>,
+}
+
+/// What `redstone-primary-prod` publishes at, and what `FEEDS.md` records.
+const fn default_decimals() -> u8 {
+    8
 }
 
 /// The ceiling on a derived timeout: long enough for a 1.8 MB response over a
@@ -326,6 +347,11 @@ impl RelayerConfig {
                     heartbeat_ms: self.triggers.heartbeat_ms,
                 });
             }
+        }
+        // A scale of zero would read every value as a whole number; past 38 no
+        // decimal fits a `u128` at all, so neither can be what an operator meant.
+        if self.data_service.decimals == 0 || self.data_service.decimals > 38 {
+            return Err(ConfigError::DecimalsOutOfRange(self.data_service.decimals));
         }
         if let Some(wallet) = &self.wallet {
             if wallet.account.is_empty() {

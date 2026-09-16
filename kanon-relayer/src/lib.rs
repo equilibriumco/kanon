@@ -23,16 +23,12 @@
 //! requests running, so it is gone rather than corrected a fourth time --
 //! @diogofriggo's suggestion on #79.
 //!
-//! Nothing below is wired into the tick. The daemon fetches nothing and submits
-//! nothing; each piece is a policy or a transport its caller does not exist for
-//! yet, and no task in the plan defines submission.
+//! The tick runs a round: fetch the gateways, reconstruct the exact values their
+//! signatures cover, and decide per feed whether a submission is due. **It stops
+//! short of submitting**, and no task in the plan defines that step -- so a round
+//! ends at a decision and a log line saying what would have been sent. That is
+//! the entire gap between this and a working relayer.
 #![forbid(unsafe_code)]
-
-/// The scale `RedStone` publishes F7's feeds at.
-///
-/// A constant rather than configuration: it is a property of the data service,
-/// and `FEEDS.md` records it alongside the roster.
-const DECIMALS: u8 = 8;
 
 pub mod config;
 pub mod gateway;
@@ -62,6 +58,26 @@ pub struct RoundOutcome {
     pub due: usize,
     /// Whether the fetch itself failed, so nothing could be assessed.
     pub fetch_failed: bool,
+    /// Whether whatever went wrong is the kind of thing retrying can clear.
+    ///
+    /// Carried from [`crate::reject::Reason`] rather than assumed. A round that
+    /// keeps failing because a URL is wrong should not look, in a log, like a
+    /// round failing because a gateway is having a bad afternoon.
+    pub transient: bool,
+}
+
+impl RoundOutcome {
+    /// Whether this round is one to back off from.
+    ///
+    /// A fetch that failed, **or** a round that assessed nothing. The second is
+    /// the one worth stating: a gateway answering `{}` is a successful HTTP
+    /// request that produced no price, and counting it as a good round clears an
+    /// outage streak on data that never arrived -- missing data masquerading as
+    /// recovery. Copilot on #82.
+    #[must_use]
+    pub const fn failed(self) -> bool {
+        self.fetch_failed || self.assessed == 0
+    }
 }
 
 /// How a run ended, and what it did.
@@ -114,38 +130,62 @@ impl Relayer {
     /// which is why `published` is `None` here for now, and why a restart costs
     /// nothing to recover. See [`Self::run`].
     async fn round(&self, client: &reqwest::Client, triggers: &triggers::Triggers) -> RoundOutcome {
-        let gateways = &self.config.data_service.gateways;
-        let answered = match gateway::fetch_first_success(
-            client,
-            gateways,
-            &self.config.data_service.name,
-            self.config.fetch_timeout(),
-        )
-        .await
-        {
-            Ok(answered) => answered,
-            Err(round) => {
-                reject::log_fetch_failures(&round);
+        // Gateways are dropped from this list as they disqualify themselves, and
+        // the round retries with the rest. Without that, a gateway answering 200
+        // with something unparseable wins the race, cancels the others, and fails
+        // the round on its own -- one broken gateway defeating the redundancy the
+        // parallel fetch exists to provide. Copilot on #82.
+        let mut remaining: Vec<String> = self.config.data_service.gateways.clone();
+        let reconstructed = loop {
+            if remaining.is_empty() {
+                tracing::error!(
+                    reason = "no_gateway_served_a_usable_body",
+                    "every gateway either failed or served something unreadable"
+                );
                 return RoundOutcome {
                     fetch_failed: true,
+                    transient: false,
                     ..RoundOutcome::default()
                 };
             }
+
+            let answered = match gateway::fetch_first_success(
+                client,
+                &remaining,
+                &self.config.data_service.name,
+                self.config.fetch_timeout(),
+            )
+            .await
+            {
+                Ok(answered) => answered,
+                Err(round) => {
+                    let transient = round
+                        .failures
+                        .iter()
+                        .any(|error| reject::Reason::from(error).is_transient());
+                    reject::log_fetch_failures(&round);
+                    return RoundOutcome {
+                        fetch_failed: true,
+                        transient,
+                        ..RoundOutcome::default()
+                    };
+                }
+            };
+
+            match gateway::parse_latest(&answered.body, self.config.data_service.decimals) {
+                Ok(reconstructed) => break reconstructed,
+                Err(error) => {
+                    tracing::warn!(
+                        gateway = %answered.gateway,
+                        reason = "gateway_body_malformed",
+                        detail = %error,
+                        "the gateway's response was not the documented shape; trying the others"
+                    );
+                    remaining.retain(|gateway| gateway != &answered.gateway);
+                }
+            }
         };
 
-        let Ok(reconstructed) = gateway::parse_latest(&answered.body, DECIMALS) else {
-            // A body that is not the documented shape is the gateway serving
-            // something this daemon cannot read: a failed round, not an empty one.
-            tracing::error!(
-                gateway = %answered.gateway,
-                reason = "gateway_body_malformed",
-                "the gateway's response was not the documented shape"
-            );
-            return RoundOutcome {
-                fetch_failed: true,
-                ..RoundOutcome::default()
-            };
-        };
         reject::log_rejections(&reconstructed.rejected);
 
         let mut outcome = RoundOutcome::default();
@@ -198,10 +238,12 @@ impl Relayer {
         let backoff = retry::Backoff::new(&self.config);
         let mut jitter = retry::Jitter::from_process_entropy();
         let triggers = triggers::Triggers::new(&self.config);
+
         // Not an `expect`: this is a daemon's run loop, and a TLS stack that will
         // not build is a reason to stop with a message rather than to panic. The
         // outcome says it stopped for a reason nobody asked for, which is what
-        // `stopped_on_request` exists to make visible.
+        // `stopped_on_request` exists to make visible -- and `main` turns that
+        // into a non-zero exit so a supervisor restarts it.
         let client = match reqwest::Client::builder().build() {
             Ok(client) => client,
             Err(error) => {
@@ -217,14 +259,6 @@ impl Relayer {
         if self.config.wallet.is_none() {
             wallet::log_monitoring_disabled();
         }
-        let period = std::time::Duration::from_millis(self.config.triggers.heartbeat_ms);
-        let mut heartbeat = tokio::time::interval(period);
-        // The first tick of a tokio interval completes immediately; a relayer that
-        // submits the instant it starts would republish whatever is already there.
-        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        heartbeat.tick().await;
-
-        tokio::pin!(shutdown);
 
         tracing::info!(
             data_service = %self.config.data_service.name,
@@ -234,6 +268,21 @@ impl Relayer {
             deviation_bps = self.config.triggers.deviation_bps,
             "relayer started"
         );
+
+        // An explicit deadline rather than a `tokio::interval`, and the reason is
+        // the whole of M4-05. An interval schedules its next tick before the round
+        // runs, and the configuration guarantees `timeout + max_ms < heartbeat` --
+        // so a back-off slept between ticks always finished before the next one
+        // fired, and the exponential delay never moved a retry by a millisecond.
+        // Retries were heartbeat-paced whatever the back-off said. Copilot on #82.
+        //
+        // With a deadline the back-off *is* the pacing: a failed round sets the
+        // next attempt to now plus the delay, a good one sets it to now plus the
+        // heartbeat.
+        let heartbeat = std::time::Duration::from_millis(self.config.triggers.heartbeat_ms);
+        let mut next_attempt = tokio::time::Instant::now() + heartbeat;
+
+        tokio::pin!(shutdown);
 
         loop {
             tokio::select! {
@@ -245,14 +294,13 @@ impl Relayer {
                         failures: streak.failures(),
                     };
                 }
-                _ = heartbeat.tick() => {
+                () = tokio::time::sleep_until(next_attempt) => {
                     ticks = ticks.saturating_add(1);
 
                     // The round races the shutdown rather than running to
                     // completion first. A fetch can take as long as the configured
                     // timeout, and an operator who asked a daemon to stop should
-                    // not wait out a gateway -- M4-08's clean shutdown is about
-                    // the round as much as about the wait between rounds.
+                    // not wait out a gateway.
                     let outcome = tokio::select! {
                         () = &mut shutdown => {
                             tracing::info!(ticks, "shutdown requested mid-round, abandoning it");
@@ -265,34 +313,35 @@ impl Relayer {
                         outcome = self.round(&client, &triggers) => outcome,
                     };
 
-                    if outcome.fetch_failed {
+                    next_attempt = if outcome.failed() {
                         let failures = streak.record_failure();
                         let delay = backoff.jittered(failures, jitter.roll());
                         tracing::warn!(
                             tick = ticks,
                             failures,
+                            transient = outcome.transient,
+                            assessed = outcome.assessed,
                             retry_in_ms = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
-                            "the round fetched nothing; backing off before the next attempt"
+                            "the round produced nothing; backing off before the next attempt"
                         );
-                        // The back-off races the shutdown too, for the same reason:
-                        // at the ceiling this is a minute an operator would
-                        // otherwise wait through.
-                        tokio::select! {
-                            () = &mut shutdown => {
-                                tracing::info!(ticks, "shutdown requested during back-off");
-                                return RunOutcome {
-                                    ticks,
-                                    stopped_on_request: true,
-                                    failures: streak.failures(),
-                                };
-                            }
-                            () = tokio::time::sleep(delay) => {}
+                        if !outcome.transient {
+                            // The distinction M4-06 built and this loop would
+                            // otherwise ignore: backing off a wrong URL or a
+                            // revoked credential politely forever is not a fix,
+                            // and nothing will clear it but a person.
+                            tracing::error!(
+                                tick = ticks,
+                                reason = "round_permanently_failing",
+                                "this round failed for a reason retrying cannot clear"
+                            );
                         }
+                        tokio::time::Instant::now() + delay
                     } else {
                         // R4's actual requirement: one good round and the daemon is
                         // back where it started.
                         streak.record_success();
-                    }
+                        tokio::time::Instant::now() + heartbeat
+                    };
                 }
             }
         }

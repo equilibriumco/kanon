@@ -61,10 +61,19 @@ impl Backoff {
         // The delay is built from `u64` milliseconds and capped at `max_ms`, so
         // this cannot truncate; `as_millis` widening to `u128` is an artefact of
         // `Duration`'s interface rather than a range this can reach.
-        let full = self.delay_after(failures).as_millis() as u64;
+        let full = self.delay_after(failures).as_millis();
         let span = 10_000 - JITTER_FLOOR;
         let keep = JITTER_FLOOR + (roll as u64 * span) / (u16::MAX as u64);
-        Duration::from_millis(full * keep / 10_000)
+        // Widened before the multiply. `max_ms` is an operator's number and can
+        // sit near `u64::MAX` under a long heartbeat, and scaling by ten thousand
+        // first would panic in debug or wrap to a *short* delay in release --
+        // turning the longest back-off into the tightest loop. Copilot on #82.
+        let squeezed = full * keep as u128 / 10_000;
+        Duration::from_millis(if squeezed > u64::MAX as u128 {
+            u64::MAX
+        } else {
+            squeezed as u64
+        })
     }
 
     /// How long to wait after `failures` consecutive failures.
