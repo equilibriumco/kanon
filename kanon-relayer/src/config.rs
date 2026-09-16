@@ -327,6 +327,20 @@ impl RelayerConfig {
                 });
             }
         }
+        if let Some(wallet) = &self.wallet {
+            if wallet.account.is_empty() {
+                return Err(ConfigError::WalletAccountEmpty);
+            }
+            if wallet.warn_below == 0 {
+                return Err(ConfigError::WalletWarnBelowZero);
+            }
+            if wallet.critical_below >= wallet.warn_below {
+                return Err(ConfigError::WalletThresholdsInverted {
+                    warn_below: wallet.warn_below,
+                    critical_below: wallet.critical_below,
+                });
+            }
+        }
         if let Some(base_ms) = self.retry.base_ms {
             if base_ms == 0 {
                 return Err(ConfigError::ZeroRetryBase);
