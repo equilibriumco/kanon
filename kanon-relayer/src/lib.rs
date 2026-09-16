@@ -30,13 +30,15 @@
 
 pub mod config;
 pub mod gateway;
+pub mod reject;
 pub mod retry;
 pub mod triggers;
 
 use std::future::Future;
 
 pub use config::{ConfigError, RelayerConfig};
-pub use gateway::{Answered, FetchError, PackageError, Reconstructed, SignedPackage};
+pub use gateway::{Answered, FetchError, PackageError, Reconstructed, RoundFailed, SignedPackage};
+pub use reject::Reason;
 pub use retry::{Backoff, Jitter, Streak};
 pub use triggers::{Decision, Published, Triggers, Q64};
 

@@ -467,6 +467,33 @@ mod tests {
     }
 }
 
+impl FetchError {
+    /// The gateway this failure belongs to.
+    ///
+    /// Every variant carries one, so a log line can put it in a field of its own
+    /// rather than leaving it inside the prose.
+    #[must_use]
+    pub fn gateway(&self) -> &str {
+        match self {
+            Self::Transport { gateway, .. }
+            | Self::Status { gateway, .. }
+            | Self::TaskFailed { gateway, .. } => gateway,
+        }
+    }
+}
+
+/// Every gateway failed, so the round fetched nothing.
+///
+/// A type rather than a bare `Vec`, because the summary an operator reads --
+/// "every gateway failed" -- is a claim about completeness that a slice cannot
+/// carry. Only [`fetch_first_success`] can make it, and only by having asked them
+/// all. @diogofriggo on #80.
+#[derive(Debug)]
+pub struct RoundFailed {
+    /// Each gateway's failure, in the order they failed.
+    pub failures: Vec<FetchError>,
+}
+
 /// Which gateway answered, and what it said.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answered {
@@ -511,7 +538,7 @@ pub async fn fetch_first_success(
     gateways: &[String],
     data_service: &str,
     timeout: std::time::Duration,
-) -> Result<Answered, Vec<FetchError>> {
+) -> Result<Answered, RoundFailed> {
     let mut running = tokio::task::JoinSet::new();
     for gateway in gateways {
         let client = client.clone();
@@ -549,5 +576,5 @@ pub async fn fetch_first_success(
             }),
         }
     }
-    Err(failures)
+    Err(RoundFailed { failures })
 }

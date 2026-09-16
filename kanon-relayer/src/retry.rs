@@ -36,7 +36,6 @@ pub struct Backoff {
     max_ms: u64,
 }
 
-#[allow(clippy::cast_possible_truncation)]
 impl Backoff {
     /// Takes the back-off from a configuration that has been validated.
     ///
@@ -57,6 +56,7 @@ impl Backoff {
     /// Between 75% and 100% of the unjittered delay: never longer, so the
     /// heartbeat bound the ceiling carries is preserved exactly.
     #[must_use]
+    #[allow(clippy::cast_possible_truncation)]
     pub const fn jittered(self, failures: u32, roll: u16) -> Duration {
         // The delay is built from `u64` milliseconds and capped at `max_ms`, so
         // this cannot truncate; `as_millis` widening to `u128` is an artefact of
