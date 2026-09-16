@@ -12,6 +12,44 @@ use kanon_relayer::{
     reject::Reason,
 };
 
+/// Forces `EVERY_REASON` to be updated when a variant is added.
+///
+/// Copilot on #80: an array is not exhaustive in Rust, so a new variant could be
+/// added, matched in `code` and `is_transient`, and still be missing here --
+/// silently exempt from the uniqueness, naming and transient tests that are the
+/// safeguards this taxonomy relies on. This match is exhaustive, so the compiler
+/// refuses the omission.
+fn assert_inventory_is_complete(reason: Reason) {
+    let known = match reason {
+        Reason::GatewayUnreachable
+        | Reason::GatewayRejected
+        | Reason::GatewayRefused
+        | Reason::GatewayTimeout
+        | Reason::FetchInternal
+        | Reason::PackageSignatureMalformed
+        | Reason::PackageSignerMalformed
+        | Reason::PackageValueMalformed
+        | Reason::PackageUnverifiable => true,
+    };
+    assert!(
+        known && EVERY_REASON.contains(&reason),
+        "{} is missing from EVERY_REASON",
+        reason.code()
+    );
+}
+
+#[test]
+fn the_inventory_covers_every_variant() {
+    for reason in EVERY_REASON {
+        assert_inventory_is_complete(reason);
+    }
+    assert_eq!(
+        EVERY_REASON.len(),
+        9,
+        "a variant was added without extending the inventory"
+    );
+}
+
 /// Every variant, so the tests below cannot quietly miss one.
 const EVERY_REASON: [Reason; 9] = [
     Reason::GatewayUnreachable,
@@ -219,5 +257,43 @@ fn server_errors_are_what_the_back_off_is_for() {
         };
         assert_eq!(Reason::from(&error), Reason::GatewayRejected);
         assert!(Reason::from(&error).is_transient());
+    }
+}
+
+#[test]
+fn a_gateway_failure_carries_its_gateway_in_a_field_of_its_own() {
+    // The module's own premise. `detail` may be reworded freely because nothing
+    // depends on it -- so a shipper that kept only the fields could not answer
+    // "which gateway is down", which is the question #77 aggregated every failure
+    // to answer. @diogofriggo on #80.
+    let error = FetchError::Status {
+        gateway: "https://gw.example".to_owned(),
+        status: 503,
+    };
+    assert_eq!(error.gateway(), "https://gw.example");
+
+    let timed_out = FetchError::TaskFailed {
+        gateway: "https://other.example".to_owned(),
+        detail: "panicked".to_owned(),
+    };
+    assert_eq!(timed_out.gateway(), "https://other.example");
+}
+
+#[test]
+fn a_redirect_or_an_informational_status_is_not_retried_forever() {
+    // 1xx and 3xx reach the classifier too: `fetch_latest` raises Status on
+    // anything that is not a success, and reqwest has already followed the
+    // redirects it will follow. A gateway answering 301 to the request this
+    // daemon is configured to make is a misconfiguration, not weather.
+    for status in [100_u16, 101, 301, 302, 307, 308] {
+        let error = FetchError::Status {
+            gateway: "https://gw.example".to_owned(),
+            status,
+        };
+        let reason = Reason::from(&error);
+        assert!(
+            !reason.is_transient(),
+            "{status} was classified as weather, so it would be retried forever"
+        );
     }
 }

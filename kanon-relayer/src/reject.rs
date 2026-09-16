@@ -21,7 +21,7 @@
 //! [`FetchError`] without deciding how an operator should see it stops compiling,
 //! which is the only reliable way to keep a taxonomy complete.
 
-use crate::gateway::{FetchError, PackageError};
+use crate::gateway::{FetchError, PackageError, RoundFailed};
 
 /// The closed set of reasons the daemon refuses or drops something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -121,7 +121,7 @@ impl From<&FetchError> for Reason {
                 }
             }
             FetchError::Status { status, .. } => classify_status(*status),
-            FetchError::TaskFailed(_) => Self::FetchInternal,
+            FetchError::TaskFailed { .. } => Self::FetchInternal,
         }
     }
 }
@@ -147,11 +147,28 @@ impl From<&PackageError> for Reason {
 /// 4xx is this daemon asking for something that does not exist or is not allowed,
 /// and no amount of back-off changes that. The two exceptions are the 4xx that
 /// explicitly mean *later*: 408 and 429.
+// The arms are deliberately not merged. Two pairs share a body, and collapsing
+// them would put 408 beside 5xx and a redirect beside a 404 -- which is where the
+// reasoning lives, and the reasoning is the only thing keeping this table honest
+// as statuses are added.
+#[allow(clippy::match_same_arms)]
 const fn classify_status(status: u16) -> Reason {
     match status {
+        // "not now" rather than "not ever": exactly what a back-off is for.
         408 | 429 => Reason::GatewayRejected,
+        // The rest of 4xx is this daemon asking for something that does not exist
+        // or is not allowed, which no amount of retrying changes.
         400..=499 => Reason::GatewayRefused,
-        _ => Reason::GatewayRejected,
+        // A server having a bad day.
+        500..=599 => Reason::GatewayRejected,
+        // 1xx and 3xx reach here too, because `fetch_latest` raises `Status` on
+        // anything that is not a success and `reqwest` has already followed the
+        // redirects it is willing to follow. A gateway answering 301 to a request
+        // this daemon is configured to make is a misconfiguration, not weather,
+        // so it is permanent rather than retried forever. Copilot on #80 caught
+        // the catch-all sending these to the transient arm while the comment said
+        // 5xx.
+        _ => Reason::GatewayRefused,
     }
 }
 
@@ -178,19 +195,30 @@ pub fn log_rejections(rejections: &[(String, PackageError)]) {
 ///
 /// The summary exists because "every gateway failed" is a different event from
 /// "a gateway failed", and only the first means the round produced nothing.
-pub fn log_fetch_failures(failures: &[FetchError]) {
-    for error in failures {
+///
+/// Takes a [`RoundFailed`] rather than a slice of errors, because that is the
+/// type that carries the guarantee the summary asserts. A `&[FetchError]` could
+/// be any subset, and the line saying every gateway failed would have been true
+/// only for today's one caller. @diogofriggo on #80.
+///
+/// `gateway` is a field of its own. It was inside `detail` -- the field the
+/// module doc says may be reworded freely because nothing depends on it -- so
+/// "which gateway is down", the question #77 aggregated every failure to answer,
+/// was exactly what a shipper keeping only the fields could not group by.
+pub fn log_fetch_failures(round: &RoundFailed) {
+    for error in &round.failures {
         let reason = Reason::from(error);
         tracing::warn!(
+            gateway = %error.gateway(),
             reason = reason.code(),
             transient = reason.is_transient(),
             detail = %error,
             "a gateway did not answer"
         );
     }
-    if !failures.is_empty() {
+    if !round.failures.is_empty() {
         tracing::error!(
-            gateways = failures.len(),
+            gateways = round.failures.len(),
             "every gateway failed, so this round fetched nothing"
         );
     }

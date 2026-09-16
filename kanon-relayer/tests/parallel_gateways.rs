@@ -127,6 +127,7 @@ async fn when_every_gateway_fails_each_failure_is_reported() {
         .await
         .expect_err("no gateway could answer");
 
+    let failures = failures.failures;
     assert_eq!(
         failures.len(),
         2,
@@ -198,7 +199,11 @@ async fn a_gateway_that_accepts_and_never_answers_cannot_hold_the_round_open() {
     .await
     .expect_err("a gateway that never answers is not a success");
 
-    assert_eq!(failures.len(), 2, "both mute gateways should be reported");
+    assert_eq!(
+        failures.failures.len(),
+        2,
+        "both mute gateways should be reported"
+    );
     assert!(
         started.elapsed() < Duration::from_secs(5),
         "the fetch ran for {:?}, so the timeout did not bound it",
