@@ -97,20 +97,30 @@ pub fn assess(balance: u128, thresholds: &config::Wallet) -> Level {
 /// `gateway` is in [`crate::reject`]: a shipper that kept only the fields has to
 /// be able to chart the number and alert on the level.
 pub fn log_balance(account: &str, balance: u128, level: Level) {
-    if level.pages() {
-        tracing::error!(
-            account = %account,
-            balance,
-            level = level.code(),
-            "the relayer's wallet needs topping up"
-        );
-    } else {
-        tracing::info!(
+    // Three severities for four levels, and `Low` deliberately warns rather than
+    // informs. It is the level an operator is meant to act on during working
+    // hours, so a pipeline filtered to warnings and above -- which is most of them
+    // -- would otherwise drop the only notice before the one that pages.
+    // Copilot on #81.
+    match level {
+        Level::Ample => tracing::info!(
             account = %account,
             balance,
             level = level.code(),
             "wallet balance"
-        );
+        ),
+        Level::Low => tracing::warn!(
+            account = %account,
+            balance,
+            level = level.code(),
+            "the relayer's wallet is low; top it up when convenient"
+        ),
+        Level::Critical | Level::Empty => tracing::error!(
+            account = %account,
+            balance,
+            level = level.code(),
+            "the relayer's wallet needs topping up now"
+        ),
     }
 }
 

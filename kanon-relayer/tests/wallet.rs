@@ -132,3 +132,22 @@ fn a_wallet_section_without_an_account_or_with_a_zero_warning_is_refused() {
         Err(ConfigError::WalletWarnBelowZero)
     );
 }
+
+#[test]
+fn the_level_that_pages_and_the_level_that_warns_are_not_the_same_severity() {
+    // `Low` exists to be seen before anything pages. A pipeline filtered to
+    // warnings and above -- which is most of them -- would drop it entirely if it
+    // were logged at info, leaving an operator with no notice at all between
+    // "fine" and "wake up". Copilot on #81.
+    //
+    // The severities themselves are not observable from here without capturing a
+    // subscriber, so what this pins is the classification they are derived from:
+    // three groups, not two.
+    assert!(!Level::Ample.pages() && !Level::Low.pages());
+    assert!(Level::Critical.pages() && Level::Empty.pages());
+    assert_ne!(
+        Level::Ample.code(),
+        Level::Low.code(),
+        "the two non-paging levels must stay distinguishable in a log"
+    );
+}
