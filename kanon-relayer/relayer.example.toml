@@ -93,6 +93,27 @@ deviation_bps = 50
 # base_ms = 1000
 # max_ms = 60000
 
+# Watching the balance the daemon submits from. Optional, and off when absent.
+#
+# There is no default, because there is no unit to pick one in: nothing spends the
+# balance at the LEZ this is pinned to. FeeDeclaration -- payer, gas limit, tip,
+# maximum fee -- exists at v0.2.5-rc1 and in no released version, and the public
+# testnet answers no getFeeState. A transaction costs nothing today.
+#
+# So a threshold here would be a number invented to look responsible, and it would
+# page somebody about a balance nothing consumes. Configure it when fees land; the
+# daemon says at startup that monitoring is off, rather than staying quiet and
+# looking content.
+#
+# critical_below must be under warn_below: the two levels exist to be reached in
+# order, and only critical pages. Low is the one an operator acts on in working
+# hours.
+#
+# [wallet]
+# account = "5b0e4f6dddea8b9ef3118d6002a25c09ab379653ffb60586f4604f1fa6a0b392"
+# warn_below = 1000
+# critical_below = 100
+
 # F7's five feeds, the ones M2-00 confirmed on `redstone-primary-prod` and M2-11
 # registered on the testnet. The id is the RedStone feed id, padded into 32 bytes
 # on chain; a feed registered here must already be registered on chain, or its

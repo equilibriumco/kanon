@@ -55,6 +55,22 @@ pub enum ConfigError {
     #[error("retry base_ms is zero, which would retry a failed round without pausing")]
     ZeroRetryBase,
 
+    #[error("the wallet account is empty, so there is no balance to watch")]
+    WalletAccountEmpty,
+
+    #[error(
+        "wallet critical_below is {critical_below} and warn_below is {warn_below}; a critical \
+         threshold at or above the warning one means the warning can never fire on its own, \
+         and the two levels exist to be reached in order"
+    )]
+    WalletThresholdsInverted {
+        warn_below: u64,
+        critical_below: u64,
+    },
+
+    #[error("wallet warn_below is zero, so no balance could ever be below it")]
+    WalletWarnBelowZero,
+
     #[error(
         "retry max_ms is {max_ms} and base_ms is {base_ms}; a ceiling below the first wait \
          is not a ceiling"
@@ -172,6 +188,27 @@ const DERIVED_RETRY_BASE_CEILING_MS: u64 = 1_000;
 /// The ceiling on a derived back-off ceiling.
 const DERIVED_RETRY_MAX_CEILING_MS: u64 = 60_000;
 
+/// Thresholds for the balance the daemon submits from.
+///
+/// Optional in full, and off when absent. There is no default, because there is
+/// no unit to pick one in: no fee schedule exists at the pinned LEZ to size a
+/// threshold against, so any number here would be invented to look responsible
+/// and would page an operator about a balance nothing consumes. See
+/// [`crate::wallet`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wallet {
+    /// The account whose balance is watched.
+    pub account: String,
+    /// Below this, an operator should top up when convenient.
+    ///
+    /// `u64` rather than the `u128` a LEZ balance is: TOML has no `u128`, and a
+    /// threshold beyond `u64::MAX` is not a number an operator means.
+    pub warn_below: u64,
+    /// Below this, an operator should top up now.
+    pub critical_below: u64,
+}
+
 /// One feed to relay.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -192,6 +229,9 @@ pub struct RelayerConfig {
     /// every heartbeat rather than only at a realistic one.
     #[serde(default)]
     pub retry: Retry,
+    /// Absent means wallet monitoring is off, and the daemon says so at startup.
+    #[serde(default)]
+    pub wallet: Option<Wallet>,
     #[serde(default, rename = "feed")]
     pub feeds: Vec<Feed>,
 }

@@ -33,6 +33,7 @@ pub mod gateway;
 pub mod reject;
 pub mod retry;
 pub mod triggers;
+pub mod wallet;
 
 use std::future::Future;
 
@@ -41,6 +42,7 @@ pub use gateway::{Answered, FetchError, PackageError, Reconstructed, RoundFailed
 pub use reject::Reason;
 pub use retry::{Backoff, Jitter, Streak};
 pub use triggers::{Decision, Published, Triggers, Q64};
+pub use wallet::Level;
 
 /// How a run ended, and what it did.
 ///
