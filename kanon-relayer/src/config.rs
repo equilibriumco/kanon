@@ -55,6 +55,35 @@ pub enum ConfigError {
     #[error("retry base_ms is zero, which would retry a failed round without pausing")]
     ZeroRetryBase,
 
+    #[error("the wallet account is empty, so there is no balance to watch")]
+    WalletAccountEmpty,
+
+    #[error(
+        "the wallet account {0:?} is not 32 bytes of hex; an account id is 32 bytes, and \
+         `TESTNET.md` publishes them as 64 hex characters"
+    )]
+    WalletAccountMalformed(String),
+
+    #[error(
+        "the sequencer {0:?} is not https, and not http on loopback; the daemon reads the \
+         wallet balance from it, so a plaintext endpoint publishes which account an operator \
+         watches"
+    )]
+    InsecureSequencer(String),
+
+    #[error(
+        "wallet critical_below is {critical_below} and warn_below is {warn_below}; a critical \
+         threshold at or above the warning one means the warning can never fire on its own, \
+         and the two levels exist to be reached in order"
+    )]
+    WalletThresholdsInverted {
+        warn_below: u64,
+        critical_below: u64,
+    },
+
+    #[error("wallet warn_below is zero, so no balance could ever be below it")]
+    WalletWarnBelowZero,
+
     #[error(
         "retry max_ms is {max_ms} and base_ms is {base_ms}; a ceiling below the first wait \
          is not a ceiling"
@@ -172,6 +201,34 @@ const DERIVED_RETRY_BASE_CEILING_MS: u64 = 1_000;
 /// The ceiling on a derived back-off ceiling.
 const DERIVED_RETRY_MAX_CEILING_MS: u64 = 60_000;
 
+/// Thresholds for the balance the daemon submits from.
+///
+/// Optional in full, and off when absent. There is no default, because there is
+/// no unit to pick one in: no fee schedule exists at the pinned LEZ to size a
+/// threshold against, so any number here would be invented to look responsible
+/// and would page an operator about a balance nothing consumes. See
+/// [`crate::wallet`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wallet {
+    /// The account whose balance is watched, hex, as `TESTNET.md` publishes it.
+    ///
+    /// Hex rather than the base58 the wire wants, because `TESTNET.md`'s address
+    /// table is hex and [`Chain::program_id`] is already hex two sections above
+    /// it -- one spelling per file beats one per field. [`account_bytes`] is the
+    /// single place the two meet, and validation refuses anything it cannot read
+    /// rather than leaving it to be discovered by a sequencer refusing every
+    /// tick.
+    pub account: String,
+    /// Below this, an operator should top up when convenient.
+    ///
+    /// `u64` rather than the `u128` a LEZ balance is: TOML has no `u128`, and a
+    /// threshold beyond `u64::MAX` is not a number an operator means.
+    pub warn_below: u64,
+    /// Below this, an operator should top up now.
+    pub critical_below: u64,
+}
+
 /// One feed to relay.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -192,6 +249,9 @@ pub struct RelayerConfig {
     /// every heartbeat rather than only at a realistic one.
     #[serde(default)]
     pub retry: Retry,
+    /// Absent means wallet monitoring is off, and the daemon says so at startup.
+    #[serde(default)]
+    pub wallet: Option<Wallet>,
     #[serde(default, rename = "feed")]
     pub feeds: Vec<Feed>,
 }
@@ -287,6 +347,33 @@ impl RelayerConfig {
                 });
             }
         }
+        if !is_transport_secure(&self.chain.sequencer_url) {
+            return Err(ConfigError::InsecureSequencer(
+                self.chain.sequencer_url.clone(),
+            ));
+        }
+        if let Some(wallet) = &self.wallet {
+            if wallet.account.is_empty() {
+                return Err(ConfigError::WalletAccountEmpty);
+            }
+            // Checked here rather than at the first read, because a daemon that
+            // accepted an unreadable address would come up, look monitored, and
+            // then log a refusal from the sequencer every tick forever. The
+            // configuration is validated before any network access precisely so
+            // that class of error costs a message instead.
+            if account_bytes(&wallet.account).is_none() {
+                return Err(ConfigError::WalletAccountMalformed(wallet.account.clone()));
+            }
+            if wallet.warn_below == 0 {
+                return Err(ConfigError::WalletWarnBelowZero);
+            }
+            if wallet.critical_below >= wallet.warn_below {
+                return Err(ConfigError::WalletThresholdsInverted {
+                    warn_below: wallet.warn_below,
+                    critical_below: wallet.critical_below,
+                });
+            }
+        }
         if let Some(base_ms) = self.retry.base_ms {
             if base_ms == 0 {
                 return Err(ConfigError::ZeroRetryBase);
@@ -328,6 +415,30 @@ impl RelayerConfig {
     }
 }
 
+/// An account id, from the hex an operator writes to the 32 bytes the chain uses.
+///
+/// `None` for anything that is not exactly 32 bytes of hex. Length is part of the
+/// check rather than an afterthought: a 31-byte value left-padded to fit would
+/// address a different account, and the sequencer would answer about that one
+/// rather than failing.
+#[must_use]
+pub fn account_bytes(hex: &str) -> Option<[u8; 32]> {
+    if hex.len() != 64 {
+        return None;
+    }
+    let digits = hex.as_bytes();
+    let mut bytes = [0_u8; 32];
+    // Nibble by nibble rather than through `u8::from_str_radix`, which accepts a
+    // leading `+`: `"+1"` would have decoded as one, so a string of those would
+    // have passed validation and addressed an account of zeros and ones.
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        let high = char::from(digits[index * 2]).to_digit(16)?;
+        let low = char::from(digits[index * 2 + 1]).to_digit(16)?;
+        *byte = u8::try_from(high * 16 + low).ok()?;
+    }
+    Some(bytes)
+}
+
 /// Whether a gateway URL is one we will fetch from.
 ///
 /// `https` anywhere, or `http` on loopback only. The loopback exemption is what
@@ -335,26 +446,76 @@ impl RelayerConfig {
 /// deliberately loopback and not "any private address", because the second is a
 /// rule nobody can check at a glance.
 fn is_transport_secure(gateway: &str) -> bool {
-    if gateway.starts_with("https://") {
-        return true;
-    }
-    let Some(rest) = gateway.strip_prefix("http://") else {
+    let (plaintext, rest) = if let Some(rest) = gateway.strip_prefix("https://") {
+        (false, rest)
+    } else if let Some(rest) = gateway.strip_prefix("http://") {
+        (true, rest)
+    } else {
         return false;
     };
-    // The host ends at the first `:`, `/`, `?` or `#`; anything else after the
-    // loopback name makes it a different host entirely. Prefix-matching alone
-    // accepted `http://127.0.0.1.evil.tld` and `http://localhost.attacker.com`,
-    // which are not loopback and would have been fetched in plaintext.
-    // @diogofriggo on #77.
-    // An IPv6 literal is bracketed and full of colons, so it is taken whole before
-    // the port separator is looked for at all.
-    let host = if let Some(after) = rest.strip_prefix('[') {
+
+    // The authority is everything before the path, query or fragment. Taken
+    // whole and first, because every rule below is about the authority and
+    // reading past it is what made the old check wrong.
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+
+    // Userinfo is refused outright, under either scheme. In
+    // `http://localhost:80@evil.example` the authority is
+    // `localhost:80@evil.example`: everything before the `@` is *credentials*,
+    // and the host `reqwest` connects to is `evil.example`. Reading the host as
+    // the text before the first `:` called that loopback, so the watched account
+    // would have been posted in plaintext to somebody else's server -- Copilot on
+    // #81, and the same hole let `http://[::1]@evil.example` through the bracket
+    // branch below.
+    //
+    // Refused rather than parsed past, and that is the deliberate part. Stripping
+    // userinfo means choosing a boundary, and the two specifications disagree:
+    // RFC 3986 ends it at the first `@`, WHATWG at the last. A check whose answer
+    // depends on which one `reqwest` happens to follow is not a check.
+    //
+    // The cost is stated rather than incidental, @diogofriggo on #81: this also
+    // refuses `https://user:pass@gateway.example`, so an operator whose gateway
+    // wants HTTP basic auth cannot express it here. That is a deliberate
+    // trade. The `RedStone` DDL gateways this is pointed at are public and take
+    // no credentials at all, and a credential in a configuration file is one that
+    // reaches logs and process listings -- so if an authenticated gateway is ever
+    // needed, the answer is a header from a secret, not a URL.
+    if authority.contains('@') {
+        return false;
+    }
+
+    // An IPv6 literal is bracketed and full of colons, so it is taken whole
+    // before the port separator is looked for at all. What follows the bracket
+    // must be a port or nothing: `[::1]evil.example` is a different host, and the
+    // old code returned on the text inside the brackets without ever looking.
+    let host = if let Some(after) = authority.strip_prefix('[') {
         match after.split_once(']') {
-            Some((inside, _)) => return inside == "::1",
-            None => return false,
+            Some((inside, "")) => inside,
+            Some((inside, port)) if port.starts_with(':') => inside,
+            _ => return false,
         }
     } else {
-        rest.split([':', '/', '?', '#']).next().unwrap_or("")
+        // The host ends at the first `:`; anything else after the loopback name
+        // makes it a different host entirely. Prefix-matching alone accepted
+        // `http://127.0.0.1.evil.tld` and `http://localhost.attacker.com`, which
+        // are not loopback and would have been fetched in plaintext.
+        // @diogofriggo on #77.
+        authority.split(':').next().unwrap_or("")
     };
-    host == "127.0.0.1" || host == "localhost"
+
+    // A scheme is not an address. `https://`, `https://?x` and `https://:8080`
+    // all satisfied the https branch, which looked no further than the prefix --
+    // so they passed validation and failed at the first `.post()` instead, which
+    // is exactly the contract validation exists to keep: a bad endpoint should
+    // cost a message at load, not a warning every tick for as long as the daemon
+    // runs. Copilot on #81.
+    if host.is_empty() {
+        return false;
+    }
+
+    if !plaintext {
+        return true;
+    }
+
+    host == "127.0.0.1" || host == "localhost" || host == "::1"
 }
