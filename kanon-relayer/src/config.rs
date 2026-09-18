@@ -46,6 +46,16 @@ pub enum ConfigError {
     )]
     FeedIdTooLong(String, usize),
 
+    #[error("poll_ms is zero, which would fetch continuously rather than on an interval")]
+    ZeroPoll,
+
+    #[error(
+        "poll_ms is {poll_ms} and heartbeat_ms is {heartbeat_ms}; looking less often than the \
+         heartbeat means a submission is always overdue by the time it is noticed, and \
+         deviation_bps can never fire"
+    )]
+    PollOutlastsHeartbeat { poll_ms: u64, heartbeat_ms: u64 },
+
     #[error("heartbeat_ms is zero, which would submit continuously rather than on a heartbeat")]
     ZeroHeartbeat,
 
@@ -120,29 +130,30 @@ pub enum ConfigError {
 
     #[error(
         "a failed round spends up to {timeout_ms} ms timing out and then waits up to {max_ms} \
-         ms, which is {heartbeat_ms} ms or more together -- the next round would be due before \
-         this one finished failing. Lower timeout_ms or [retry].max_ms, or raise heartbeat_ms"
+         ms, which is {poll_ms} ms or more together -- the next round would be due before \
+         this one finished failing. Lower timeout_ms or [retry].max_ms, or raise \
+         [triggers].poll_ms"
     )]
-    RoundOutlastsHeartbeat {
+    RoundOutlastsPoll {
         timeout_ms: u64,
         max_ms: u64,
-        heartbeat_ms: u64,
+        poll_ms: u64,
     },
 
     #[error(
-        "retry max_ms is {max_ms} and heartbeat_ms is {heartbeat_ms}; a back-off at least as \
+        "retry max_ms is {max_ms} and the poll interval is {poll_ms} ms; a back-off at least as \
          long as the heartbeat does not delay a round, it skips one, and the published price \
          ages out while the daemon waits on a gateway that is answering again. Set \
          [retry].max_ms below the heartbeat -- the default of 60000 assumes a heartbeat \
          measured in minutes"
     )]
-    RetryCeilingOutlastsHeartbeat { max_ms: u64, heartbeat_ms: u64 },
+    RetryCeilingOutlastsPoll { max_ms: u64, poll_ms: u64 },
 
     #[error(
-        "timeout_ms is {timeout_ms} and heartbeat_ms is {heartbeat_ms}; a fetch allowed to \
+        "timeout_ms is {timeout_ms} and the poll interval is {poll_ms} ms; a fetch allowed to \
          outlast the round it is for would still be running when the next one is due"
     )]
-    TimeoutOutlastsHeartbeat { timeout_ms: u64, heartbeat_ms: u64 },
+    TimeoutOutlastsPoll { timeout_ms: u64, poll_ms: u64 },
 
     #[error(
         "deviation_bps is {0}, and basis points are out of 10000; a threshold at or above \
@@ -214,10 +225,31 @@ pub struct Chain {
 #[serde(deny_unknown_fields)]
 pub struct Triggers {
     /// Submit at least this often, whatever the price does (M4-04).
+    ///
+    /// A **publish** threshold, not a poll interval. The two were one value until
+    /// the submission landed, and that made `deviation_bps` dead configuration:
+    /// the loop looked at prices once a heartbeat, so by the time it looked,
+    /// `elapsed >= heartbeat` was always true and [`Decision::Heartbeat`] was
+    /// returned before the price move was ever examined. See [`Self::poll_ms`].
     pub heartbeat_ms: u64,
     /// Submit early when the price moves this far from what is published, in basis
     /// points (M4-04).
     pub deviation_bps: u32,
+    /// How often to look, or `None` to derive it.
+    ///
+    /// This is what paces the loop, and it is the longest a move can go unnoticed.
+    /// Every other timing is derived from it rather than from the heartbeat,
+    /// because the round budget has to fit the interval between rounds: a fetch
+    /// and a back-off that together outlast the next poll would make the poll a
+    /// fiction.
+    ///
+    /// Omitted, it is a quarter of the heartbeat -- the ratio the back-off ceiling
+    /// already uses, so there is one fraction in this file rather than two. That
+    /// costs four times the bandwidth of polling on the heartbeat, which is the
+    /// price of `deviation_bps` doing anything at all; set it equal to
+    /// `heartbeat_ms` to opt out and publish on the heartbeat alone.
+    #[serde(default)]
+    pub poll_ms: Option<u64>,
 }
 
 /// What happens after a round fails.
@@ -391,10 +423,23 @@ impl RelayerConfig {
     /// heartbeat, with no configuration required and none to get wrong.
     #[must_use]
     pub fn fetch_timeout(&self) -> std::time::Duration {
-        let ms = self.data_service.timeout_ms.unwrap_or_else(|| {
-            (self.triggers.heartbeat_ms / 2).clamp(1, DERIVED_TIMEOUT_CEILING_MS)
-        });
+        let ms = self
+            .data_service
+            .timeout_ms
+            .unwrap_or_else(|| (self.poll_ms() / 2).clamp(1, DERIVED_TIMEOUT_CEILING_MS));
         std::time::Duration::from_millis(ms)
+    }
+
+    /// How often the loop looks, in milliseconds.
+    ///
+    /// The operator's value when they gave one, and otherwise a quarter of the
+    /// heartbeat. This paces the loop; `heartbeat_ms` decides when a price is due
+    /// whatever it did.
+    #[must_use]
+    pub fn poll_ms(&self) -> u64 {
+        self.triggers
+            .poll_ms
+            .unwrap_or_else(|| (self.triggers.heartbeat_ms / 4).max(1))
     }
 
     /// The back-off settings, with anything omitted derived from the heartbeat.
@@ -405,14 +450,15 @@ impl RelayerConfig {
     /// pair of fixed defaults could not do.
     #[must_use]
     pub fn backoff_ms(&self) -> (u64, u64) {
-        let max_ms = self.retry.max_ms.unwrap_or_else(|| {
-            (self.triggers.heartbeat_ms / 4).clamp(1, DERIVED_RETRY_MAX_CEILING_MS)
-        });
+        let max_ms = self
+            .retry
+            .max_ms
+            .unwrap_or_else(|| (self.poll_ms() / 4).clamp(1, DERIVED_RETRY_MAX_CEILING_MS));
         // Only a derived base is clamped to the ceiling. An operator who writes a
         // base above their own ceiling has written something contradictory, and
         // validation says so rather than silently making it consistent.
         let base_ms = self.retry.base_ms.unwrap_or_else(|| {
-            (self.triggers.heartbeat_ms / 40)
+            (self.poll_ms() / 40)
                 .clamp(1, DERIVED_RETRY_BASE_CEILING_MS)
                 .min(max_ms)
         });
@@ -461,16 +507,29 @@ impl RelayerConfig {
         if self.triggers.heartbeat_ms == 0 {
             return Err(ConfigError::ZeroHeartbeat);
         }
+        if self.poll_ms() == 0 {
+            return Err(ConfigError::ZeroPoll);
+        }
+        // Looking less often than the heartbeat makes every submission overdue by
+        // the time it is noticed, and makes `deviation_bps` unreachable: `decide`
+        // tests the heartbeat first, so a price move is never examined. Equal is
+        // allowed and is the opt-out -- publish on the heartbeat alone.
+        if self.poll_ms() > self.triggers.heartbeat_ms {
+            return Err(ConfigError::PollOutlastsHeartbeat {
+                poll_ms: self.poll_ms(),
+                heartbeat_ms: self.triggers.heartbeat_ms,
+            });
+        }
         // Only a value the operator wrote is checked. A derived one is a function
         // of the heartbeat and cannot break the rule.
         if let Some(timeout_ms) = self.data_service.timeout_ms {
             if timeout_ms == 0 {
                 return Err(ConfigError::ZeroTimeout);
             }
-            if timeout_ms >= self.triggers.heartbeat_ms {
-                return Err(ConfigError::TimeoutOutlastsHeartbeat {
+            if timeout_ms >= self.poll_ms() {
+                return Err(ConfigError::TimeoutOutlastsPoll {
                     timeout_ms,
-                    heartbeat_ms: self.triggers.heartbeat_ms,
+                    poll_ms: self.poll_ms(),
                 });
             }
         }
@@ -532,26 +591,27 @@ impl RelayerConfig {
         if max_ms < base_ms {
             return Err(ConfigError::RetryCeilingBelowBase { base_ms, max_ms });
         }
-        if self.retry.max_ms.is_some() && max_ms >= self.triggers.heartbeat_ms {
-            return Err(ConfigError::RetryCeilingOutlastsHeartbeat {
+        if self.retry.max_ms.is_some() && max_ms >= self.poll_ms() {
+            return Err(ConfigError::RetryCeilingOutlastsPoll {
                 max_ms,
-                heartbeat_ms: self.triggers.heartbeat_ms,
+                poll_ms: self.poll_ms(),
             });
         }
 
-        // The sum is what actually competes with the heartbeat. Each rule above
-        // refuses a value that alone could outlast a round, on the argument that
-        // work still running when the next round is due is a skipped round -- but
-        // a failed round spends the timeout failing and *then* waits the back-off,
-        // so two values each just inside the heartbeat add to nearly twice it.
-        // @diogofriggo on #79.
+        // The sum is what actually competes with the *poll* interval, which is
+        // what paces the loop. Each rule above refuses a value that alone could
+        // outlast a round, on the argument that work still running when the next
+        // round is due is a skipped round -- but a failed round spends the timeout
+        // failing and *then* waits the back-off, so two values each just inside
+        // the interval add to nearly twice it. @diogofriggo on #79, measured
+        // against the heartbeat until the poll interval became its own value.
         let timeout_ms = u64::try_from(self.fetch_timeout().as_millis()).unwrap_or(u64::MAX);
         let spent = timeout_ms.saturating_add(max_ms);
-        if spent >= self.triggers.heartbeat_ms {
-            return Err(ConfigError::RoundOutlastsHeartbeat {
+        if spent >= self.poll_ms() {
+            return Err(ConfigError::RoundOutlastsPoll {
                 timeout_ms,
                 max_ms,
-                heartbeat_ms: self.triggers.heartbeat_ms,
+                poll_ms: self.poll_ms(),
             });
         }
         if self.triggers.deviation_bps == 0 || self.triggers.deviation_bps >= 10_000 {

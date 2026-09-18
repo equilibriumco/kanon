@@ -19,6 +19,25 @@ deviation thresholds, and submit what is due. The operational behaviour around
 that is the rest of this page — validated configuration, structured logs, retry
 with back-off, wallet monitoring, and a shutdown that does not lose work.
 
+## Looking versus publishing
+
+`heartbeat_ms` is how often a price **must** be published. `poll_ms` is how often
+the daemon **looks**, and it is what paces the loop. Two numbers on purpose:
+`deviation_bps` can only fire if the daemon looks between publications, because
+`decide` tests the heartbeat first and a heartbeat that has already elapsed wins.
+While the two were one value, the deviation threshold was configuration the code
+could not act on.
+
+Omit `poll_ms` and it is a quarter of the heartbeat. That costs four times the
+bandwidth — each poll is the 1.8 MB every gateway serves, whatever you asked for
+— and it is the price of the deviation threshold doing anything at all. Set it
+equal to `heartbeat_ms` to opt out and publish on the heartbeat alone.
+
+Every other timing derives from the poll rather than the heartbeat, because a
+round has to finish before the next one is due: the fetch timeout is half of it,
+the back-off ceiling a quarter, and a configuration whose timeout plus back-off
+could outlast it is refused at load.
+
 ## Start it
 
 ```sh

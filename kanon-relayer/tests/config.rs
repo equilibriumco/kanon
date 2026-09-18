@@ -148,13 +148,16 @@ fn an_omitted_timeout_is_derived_from_the_heartbeat_and_always_fits_inside_it() 
     assert_eq!(
         long.fetch_timeout(),
         std::time::Duration::from_secs(30),
-        "a fifteen-minute heartbeat takes the ceiling"
+        "half the derived poll interval -- 112.5 s -- is past the ceiling, so the \
+         ceiling applies"
     );
 
-    // Below about ten milliseconds a round cannot fit at all, which the sum rule
+    // Below about forty milliseconds a round cannot fit at all, which the sum rule
     // says plainly; nothing sane configures one, and the derivation is not asked to
-    // rescue it.
-    for heartbeat_ms in [10_u64, 100, 20_000, 60_000, 900_000] {
+    // rescue it. The floor was ten until the poll interval became its own value:
+    // looking four times as often needs four times the headroom, which is the
+    // price of `deviation_bps` doing anything.
+    for heartbeat_ms in [40_u64, 100, 20_000, 60_000, 900_000] {
         let text = valid().replace(
             "heartbeat_ms = 900000",
             &format!("heartbeat_ms = {heartbeat_ms}"),
@@ -163,8 +166,9 @@ fn an_omitted_timeout_is_derived_from_the_heartbeat_and_always_fits_inside_it() 
             .unwrap_or_else(|error| panic!("a {heartbeat_ms} ms heartbeat should parse: {error}"));
         let timeout = u64::try_from(config.fetch_timeout().as_millis()).expect("fits");
         assert!(
-            timeout < heartbeat_ms,
-            "a derived timeout of {timeout} ms does not fit inside a {heartbeat_ms} ms heartbeat"
+            timeout < config.poll_ms(),
+            "a derived timeout of {timeout} ms does not fit inside a {} ms poll interval",
+            config.poll_ms()
         );
         assert!(timeout > 0, "a zero timeout would let nothing answer");
     }
@@ -196,9 +200,9 @@ fn a_timeout_that_could_outlast_the_round_it_is_for_is_refused() {
         let text = valid().replace("[chain]", &format!("timeout_ms = {timeout_ms}\n\n[chain]"));
         assert_eq!(
             RelayerConfig::parse(&text),
-            Err(ConfigError::TimeoutOutlastsHeartbeat {
+            Err(ConfigError::TimeoutOutlastsPoll {
                 timeout_ms,
-                heartbeat_ms: 900_000,
+                poll_ms: 225_000,
             }),
             "timeout_ms = {timeout_ms} should be refused against a 900000 ms heartbeat"
         );
@@ -351,11 +355,12 @@ fn omitted_retry_settings_are_derived_and_fit_inside_every_heartbeat() {
     let long = RelayerConfig::parse(&valid()).expect("the baseline omits [retry]");
     assert_eq!(
         long.backoff_ms(),
-        (1_000, 60_000),
-        "a long heartbeat takes both ceilings"
+        (1_000, 56_250),
+        "a quarter of the derived poll interval, which is itself a quarter of the \
+         heartbeat -- the ceilings bind only above that"
     );
 
-    for heartbeat_ms in [10_u64, 100, 5_000, 60_000, 200_000, 900_000] {
+    for heartbeat_ms in [40_u64, 100, 5_000, 60_000, 200_000, 900_000] {
         let text = valid().replace(
             "heartbeat_ms = 900000",
             &format!("heartbeat_ms = {heartbeat_ms}"),
@@ -378,16 +383,16 @@ fn omitted_retry_settings_are_derived_and_fit_inside_every_heartbeat() {
 
 #[test]
 fn a_round_that_could_outlast_its_heartbeat_is_refused_even_when_each_half_fits() {
-    // The sum is what competes with the heartbeat: a failed round spends the
+    // The sum is what competes with the poll interval: a failed round spends the
     // timeout failing and then waits the back-off. @diogofriggo on #79.
-    let text = valid().replace("[chain]", "timeout_ms = 500000\n\n[chain]")
-        + "\n[retry]\nbase_ms = 1000\nmax_ms = 500000\n";
+    let text = valid().replace("[chain]", "timeout_ms = 120000\n\n[chain]")
+        + "\n[retry]\nbase_ms = 1000\nmax_ms = 120000\n";
     assert!(
         matches!(
             RelayerConfig::parse(&text),
-            Err(ConfigError::RoundOutlastsHeartbeat { .. })
+            Err(ConfigError::RoundOutlastsPoll { .. })
         ),
-        "each half is under the 900000 ms heartbeat but together they are over it"
+        "each half is under the 225000 ms poll interval but together they are over it"
     );
 }
 
@@ -411,18 +416,20 @@ fn a_ceiling_below_the_first_wait_is_refused() {
 
 #[test]
 fn a_back_off_that_could_swallow_a_round_is_refused() {
-    // A ceiling at or past the heartbeat does not delay a round, it skips one:
-    // the published price ages out while the daemon waits on a gateway that is
-    // answering again.
-    for max_ms in [900_000_u64, 900_001] {
+    // A ceiling at or past the *poll interval* does not delay a round, it skips
+    // one: the daemon waits out a gateway that is answering again, and a price
+    // move goes unnoticed for as long as it waits. Measured against the poll
+    // rather than the heartbeat since the two became separate values -- the poll
+    // is what paces rounds.
+    for max_ms in [225_000_u64, 225_001] {
         let text = valid() + &format!("\n[retry]\nbase_ms = 1000\nmax_ms = {max_ms}\n");
         assert_eq!(
             RelayerConfig::parse(&text),
-            Err(ConfigError::RetryCeilingOutlastsHeartbeat {
+            Err(ConfigError::RetryCeilingOutlastsPoll {
                 max_ms,
-                heartbeat_ms: 900_000
+                poll_ms: 225_000
             }),
-            "max_ms = {max_ms} should be refused against a 900000 ms heartbeat"
+            "max_ms = {max_ms} should be refused against a 225000 ms poll interval"
         );
     }
 }

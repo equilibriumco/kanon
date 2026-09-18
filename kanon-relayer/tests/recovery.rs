@@ -75,6 +75,10 @@ program_id = "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7"
 [triggers]
 heartbeat_ms = {heartbeat_ms}
 deviation_bps = 50
+# Equal to the heartbeat: these tests are about the back-off and recovery, so one
+# interval rather than two keeps their arithmetic readable. The poll is what
+# paces rounds -- `the_loop_polls_faster_than_it_publishes` is that property.
+poll_ms = {heartbeat_ms}
 
 [[feed]]
 id = "BTC"

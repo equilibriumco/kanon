@@ -847,7 +847,13 @@ impl Relayer {
         // With a deadline the back-off *is* the pacing: a failed round sets the
         // next attempt to now plus the delay, a good one sets it to now plus the
         // heartbeat.
-        let heartbeat = std::time::Duration::from_millis(self.config.triggers.heartbeat_ms);
+        // The *poll* interval paces the loop, not the heartbeat. They were one
+        // value until submission landed, and that made `deviation_bps` dead
+        // configuration: the loop looked once a heartbeat, so `elapsed >=
+        // heartbeat` was always true by the time it looked and `decide` returned
+        // `Heartbeat` before it ever examined the price move. Looking more often
+        // than publishing is the whole point of a deviation threshold.
+        let heartbeat = std::time::Duration::from_millis(self.config.poll_ms());
         // Immediately, not after a heartbeat. A daemon that waited one would be
         // silent for a quarter of an hour after a crash on F7's heartbeat, which
         // is exactly the window the restart was supposed to close -- Copilot on
