@@ -807,19 +807,39 @@ async fn the_push_path_verifies_and_publishes_across_a_real_sequencer() {
         &btc.padded_id(),
         signed_payload(btc, relayer_round, BTC_SECOND_VALUE),
     );
-    let nonces = client
-        .get_accounts_nonces(vec![admin_id])
-        .await
-        .expect("the sequencer answers getAccountsNonces");
+    // The relayer's own transport, not the typed client this suite uses
+    // elsewhere. Its `getAccountsNonces` and `sendTransaction` are hand-rolled
+    // JSON-RPC for the same reason the envelope is, and sending through the typed
+    // client here would leave both unexercised against a real chain -- which is
+    // most of what could be wrong.
+    let http = reqwest::Client::builder()
+        .build()
+        .expect("an HTTP client with default settings");
+    let url = chain::sequencer_url();
+    let timeout = std::time::Duration::from_secs(30);
+
+    let nonces = kanon_relayer::chain::account_nonces(
+        &http,
+        &url,
+        std::slice::from_ref(admin_id.value()),
+        timeout,
+    )
+    .await
+    .expect("the relayer reads the signer's nonce")
+    .into_iter()
+    .map(lee_core::account::Nonce)
+    .collect();
 
     let wire = kanon_relayer::submit::signed(program, &call, nonces, &TEST_ADMIN_KEY)
         .expect("the relayer signs and encodes its own submission");
-    let transaction: common::transaction::LeeTransaction =
-        serde_json::from_value(serde_json::Value::String(wire))
+
+    // Read back through `common`'s deserialiser first, so a failure downstream is
+    // about execution rather than about bytes `common` could not parse.
+    let _: common::transaction::LeeTransaction =
+        serde_json::from_value(serde_json::Value::String(wire.clone()))
             .expect("the relayer's base64 is a transaction `common` can read back");
 
-    client
-        .send_transaction(transaction)
+    kanon_relayer::chain::send_transaction(&http, &url, &wire, timeout)
         .await
         .expect("the sequencer accepts the relayer's transaction");
 
