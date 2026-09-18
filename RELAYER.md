@@ -59,15 +59,24 @@ Silence between rounds is correct: the loop sleeps until the next heartbeat.
 
 ## Exit codes
 
-| code | meaning |
-| --- | --- |
-| 0 | An operator asked it to stop, and it stopped cleanly. |
-| 1 | It stopped without being asked, or could not register its signal handlers. Restart it. |
-| 2 | The configuration was refused, or could not be read. Restarting will not help. |
+| code | meaning | restart? |
+| --- | --- | --- |
+| 0 | An operator asked it to stop, and it stopped cleanly. | no |
+| 1 | It stopped without being asked, or could not register its signal handlers. | **yes** |
+| 2 | The configuration file was refused, or could not be read. | no |
+| 3 | Every gateway refused, for three consecutive rounds, for a reason no retry can change. | no |
 
-A supervisor should restart on 1 and not on 2. The daemon distinguishes the two
-deliberately: **a configuration error is not something a restart fixes**, and
-reporting it as one produces a crash loop that hides the message.
+**A supervisor should restart on 1 and on nothing else.** The daemon
+distinguishes these deliberately: a configuration error is not something a
+restart fixes, and reporting it as one produces a crash loop that hides the
+message.
+
+2 and 3 are both configuration errors and are kept apart because an operator can
+act on the difference at three in the morning: 2 is a file that will not load, 3
+is a file that loaded and named endpoints that will not serve. An earlier version
+of this document described 3's condition correctly and the daemon exited **1** for
+it, so a supervisor would restart into the same refusal three rounds later,
+forever — @diogofriggo caught that on #83.
 
 ## When it stops by itself
 
@@ -87,6 +96,12 @@ scaler cannot read, is a property of what the service published this minute — 
 live service already serves `1e-7` for some feeds, which is refused — and the
 next round is new data.
 
+**Nor does a mixture.** A gateway that was reached and served bytes this round is
+evidence the endpoints are reachable, whatever was wrong with the bytes. So one
+gateway serving an unreadable body beside another returning 403 — a WAF's
+interstitial on one host and its refusal on the other, which is one event — is
+weather, not a wrong URL. It was not, until @diogofriggo reproduced it on #82.
+
 ## Every reason a line can carry
 
 `reason` is a stable field. Prose in `detail` may be reworded freely; these
@@ -103,7 +118,7 @@ fails the build.
 | `gateway_served_no_usable_feed` | A gateway parsed but carried nothing for any configured feed. | As above. |
 | `no_gateway_served_a_usable_body` | Every gateway failed or served something unreadable. | Check `verdict` on the same line before acting. |
 | `round_deadline_exhausted` | The round spent its whole timeout before any gateway served something usable. | Raise `timeout_ms`, or find out why the gateways are slow. |
-| `round_permanently_failing` | Three consecutive rounds of endpoint refusals. The daemon is stopping. | Check the gateway URLs. This is the one that means "your configuration is wrong". |
+| `round_permanently_failing` | Three consecutive rounds of endpoint refusals. The daemon is stopping, with exit code 3. | Check the gateway URLs. This is the one that means "your configuration is wrong". |
 
 ### Why a round failed
 

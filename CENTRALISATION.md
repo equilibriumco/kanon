@@ -8,12 +8,12 @@ The claims are listed first, each with where to check it. The reasoning follows.
 | | claim | where |
 | --- | --- | --- |
 | 1 | **One key writes.** Every instruction but `submit_price` is gated on one authority, held in one account the program owns; in push mode a published price is whatever the operator's relayer submitted. | [\[M2-06:01\]][m206], `aggregator-program/src/admin.rs` |
-| 2 | **One data provider.** Every package comes from `redstone-primary-prod`, and its five signers are RedStone's. Kanon verifies them against a per-feed `FeedConfig`; it does not choose them. | `FEEDS.md`, `verifier-core/src/feed.rs` |
-| 3 | **The gateways are a redundancy list, not a quorum.** The first to answer wins, and its packages are used alone. | `kanon-relayer/src/lib.rs`, `RELAYER.md` |
+| 2 | **One data provider, and a roster we chose.** Every package comes from `redstone-primary-prod`. The five signers registered for each feed are the ones *observed* signing during a five-minute window — picked by us, held on chain, and changeable only by claim 1's authority. Not synchronised with RedStone. | `FEEDS.md`, [ADR 30][adr30], `verifier-core/src/feed.rs` |
+| 3 | **The gateways are a redundancy list, not a quorum.** The first to answer *usably* wins, and its packages are used alone. | `kanon-relayer/src/lib.rs`, `RELAYER.md` |
 | 4 | **The example's two gateways are one provider.** Same operator, same WAF, same DNS zone. | `kanon-relayer/relayer.example.toml` |
 | 5 | **Signatures bound what a gateway can do, not whether it does it.** A gateway can withhold, delay or replay; it cannot forge a price. | [ADR 19][adr19], `verifier-core` |
 | 6 | **Staleness is the backstop, and it is the consumer's to set.** `max_age_ms` is per feed and checked against the chain's own clock. | [ADR 13][adr13], [ADR 18][adr18] |
-| 7 | **Pull mode removes the operator, not the provider.** The consumer supplies the signer set and verifies a payload itself; the payload is still RedStone's. | [ADR 2][adr2], `pull-lib` |
+| 7 | **Pull mode removes the operator, not the provider.** The consumer supplies its own signer set and verifies a payload itself; the payload is still RedStone's, and choosing the set is still somebody's judgement rather than a roster read. | [ADR 2][adr2], `pull-lib` |
 
 ## One key writes
 
@@ -30,14 +30,34 @@ it writes, so the operator's power is over *whether* and *when*, not *what*.
 ## One data provider, and what the gateways add
 
 All five feeds come from one RedStone data service, verified against one roster of
-five signers at a threshold of three. That roster is RedStone's to change; Kanon
-checks membership and count.
+five signers at a threshold of three.
+
+**That roster is ours, not RedStone's, and an earlier version of this document
+said the opposite.** `FEEDS.md` is explicit about where it came from: a
+five-minute sample shows which signers *did* sign, which is not which signers
+*may*, and nothing reads a roster endpoint. So the set on chain is the set
+observed to be live in one window of one afternoon, and it moves only when an
+operator calls `update_signer_set` — the same single authority as claim 1.
+@diogofriggo caught the misattribution on #83, and it mattered: this is the
+document whose job is to list the concentrations, and that sentence handed one of
+them to somebody else.
+
+The failure mode it hides is a liveness one, and nobody is watching for it. If
+RedStone rotates a signer, packages from the new one verify against nothing and
+the feed keeps checking the old set until a human notices and submits an update.
+That is not a verification failure — the adaptor is behaving exactly as
+registered — so it surfaces as a feed that quietly publishes less often, or
+stops, with correct-looking logs. The answer to it is an operator, not a
+verifier.
 
 The gateway list is redundancy against a gateway being down, not a second
 opinion about the price. A round asks every configured gateway at once and takes
-the **first success**; the winner's packages are the round's packages. Asking
+the first that answers **usably**: a gateway serving 200 with nothing
+reconstructible for any configured feed disqualifies itself, and the round retries
+the others. The winner's packages are then the round's packages, alone. Asking
 three gateways does not make a price more trustworthy — the signatures already
-decide that — it makes a *missed round* less likely.
+decide that — it makes a *missed round* less likely, and dropping a gateway that
+answered uselessly is the one thing the list buys beyond uptime.
 
 **This is worth being blunt about: the shipped example's two gateways are the
 same provider.** `oracle-gateway-1.a.redstone.finance` and
@@ -76,9 +96,12 @@ Pull removes the operator from the trust path: the consumer holds the signer set
 receives a payload out of band, and verifies it inside its own program. There is
 no account anybody else wrote, and no liveness dependency on Equilibrium.
 
-It does not remove RedStone. The payload is still theirs and the signers are
-still theirs. A consumer choosing pull is choosing to trust one data provider
-without also trusting one relayer operator.
+It does not remove RedStone, and it does not remove the problem claim 2 names
+— it moves it. The payload is still RedStone's, and the consumer still has to
+decide which signers to accept, from the same kind of evidence: what it saw
+signing, not what it was told may sign. A consumer choosing pull is choosing to
+trust one data provider and its own roster, instead of one data provider, one
+roster, and one relayer operator.
 
 ## What would actually decentralise this
 
@@ -100,5 +123,6 @@ into a design that is a verified feed with one operator.
 [adr2]: adr/0002-one-verification-core-shared-by-both-modes.md
 [adr13]: adr/0013-staleness-is-measured-against-the-lez-clock-program.md
 [m206]: adr/unnumbered-M2-06-where-the-admin-authority-comes-from.md
+[adr30]: adr/0030-the-signer-set-stays-per-feed.md
 [adr18]: adr/0018-timestamp-validity-is-two-sided-and-costs-one-signer.md
 [adr19]: adr/0019-conformance-against-captured-redstone-payloads.md

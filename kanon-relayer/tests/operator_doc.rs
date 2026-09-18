@@ -24,11 +24,25 @@ fn codes_in_the_source() -> BTreeSet<String> {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut found = BTreeSet::new();
 
-    for entry in std::fs::read_dir(&src).expect("the crate has a src directory") {
-        let path = entry.expect("a readable directory entry").path();
-        if path.extension().is_none_or(|ext| ext != "rs") {
-            continue;
+    // Walked rather than listed. `read_dir` found `src/*.rs` only, which is every
+    // module today and would stop being every module the first time one became
+    // `src/<name>/mod.rs` -- silently, because the floor below catches the scan
+    // breaking wholesale and not one file's worth going missing.
+    // @diogofriggo on #83.
+    let mut queue = vec![src];
+    let mut sources = Vec::new();
+    while let Some(dir) = queue.pop() {
+        for entry in std::fs::read_dir(&dir).expect("a readable directory") {
+            let path = entry.expect("a readable directory entry").path();
+            if path.is_dir() {
+                queue.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                sources.push(path);
+            }
         }
+    }
+
+    for path in sources {
         let text = std::fs::read_to_string(&path).expect("a readable source file");
         for line in text.lines() {
             for marker in ["reason = \"", "=> \""] {
