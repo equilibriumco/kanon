@@ -124,11 +124,22 @@ impl Verdict {
 impl RoundOutcome {
     /// Whether this round is one to back off from.
     ///
-    /// A fetch that failed, **or** a round that assessed nothing. The second is
-    /// the one worth stating: a gateway answering `{}` is a successful HTTP
-    /// request that produced no price, and counting it as a good round clears an
-    /// outage streak on data that never arrived -- missing data masquerading as
-    /// recovery. Copilot on #82.
+    /// A fetch that failed, **or** a round that assessed nothing. The second was
+    /// the one worth stating when it was added: a gateway answering `{}` is a
+    /// successful HTTP request that produced no price, and counting it as a good
+    /// round clears an outage streak on data that never arrived -- missing data
+    /// masquerading as recovery. Copilot on #82.
+    ///
+    /// It is **unreachable now**, and the honest note is worth more than the
+    /// guard. The loop breaks only when a configured feed is present in
+    /// `reconstructed.kept`, and the assessment loop counts exactly those feeds,
+    /// so a round returning without `fetch_failed` has `assessed >= 1`. The
+    /// `{}`-answering gateway is caught upstream instead: it disqualifies itself
+    /// with `gateway_served_no_usable_feed` and the round leaves through the
+    /// empty-gateway-list exit with `fetch_failed` set. The condition stays as a
+    /// second line of defence against a future caller that assesses feeds some
+    /// other way, but nothing today reaches it -- @diogofriggo on #82 noticed the
+    /// comment describing a guard that was doing nothing.
     #[must_use]
     pub const fn failed(self) -> bool {
         self.fetch_failed || self.assessed == 0
@@ -156,6 +167,17 @@ pub struct RunOutcome {
     /// Not persisted anywhere, and deliberately: see [`Relayer::run`] on why a
     /// restart is allowed to forget it.
     pub failures: u32,
+
+    /// Whether the run ended because the endpoints refused.
+    ///
+    /// Carried so `main` can report it as its own exit code rather than as the
+    /// generic failure. The two are not alike to a supervisor: a daemon that fell
+    /// out of its loop should be restarted, and a daemon that concluded its
+    /// gateway URLs are wrong should not -- restarting walks it into the same
+    /// refusal, three rounds later, forever. @diogofriggo on #83, where the
+    /// operator documentation described this condition as a configuration error
+    /// while the process reported the restart-me code.
+    pub endpoints_refused: bool,
 }
 
 /// Consecutive endpoint-refusing rounds before the daemon stops itself.
@@ -314,10 +336,30 @@ impl Relayer {
                     // themselves -- a wrong URL, a revoked credential, a path
                     // that is gone. Even here it takes several consecutive rounds
                     // to stop the daemon; see `REFUSALS_BEFORE_STOPPING`.
-                    let verdict = if round
-                        .failures
-                        .iter()
-                        .any(|error| reject::Reason::from(error).is_transient())
+                    //
+                    // What the round already learned is consulted first, and that
+                    // is the correction @diogofriggo brought on #82 with a repro.
+                    // The `unparseable` flag was written so the benefit of the
+                    // doubt would compose, and it reached only the other exit:
+                    // this arm decided from `round.failures` alone, so one
+                    // gateway serving an unreadable body and another returning
+                    // 403 -- a WAF's interstitial on one host and its refusal on
+                    // the other, which is *one* event -- read as a wrong URL and
+                    // ended the run.
+                    //
+                    // Stated generally, because the flag was the narrow case of
+                    // it: a gateway that was reached and served bytes this round
+                    // is evidence that the endpoints are reachable, whatever was
+                    // wrong with the bytes, and a later pass failing at the fetch
+                    // level does not retract that evidence. `refusals` is
+                    // non-empty only after a body parsed, so it carries the same
+                    // proof.
+                    let verdict = if unparseable
+                        || !refusals.is_empty()
+                        || round
+                            .failures
+                            .iter()
+                            .any(|error| reject::Reason::from(error).is_transient())
                     {
                         Verdict::Weather
                     } else {
@@ -508,6 +550,7 @@ impl Relayer {
                     ticks: 0,
                     stopped_on_request: false,
                     failures: 0,
+                    endpoints_refused: false,
                 };
             }
         };
@@ -554,6 +597,7 @@ impl Relayer {
                         ticks,
                         stopped_on_request: true,
                         failures: streak.failures(),
+                        endpoints_refused: false,
                     };
                 }
                 () = tokio::time::sleep_until(next_attempt) => {
@@ -572,6 +616,7 @@ impl Relayer {
                                 ticks,
                                 stopped_on_request: true,
                                 failures: streak.failures(),
+                                endpoints_refused: false,
                             };
                         }
                         outcome = async {
@@ -598,10 +643,15 @@ impl Relayer {
                     next_attempt = if outcome.failed() {
                         let failures = streak.record_failure();
 
-                        refused_in_a_row = if outcome.verdict == Verdict::EndpointRefused {
-                            refused_in_a_row.saturating_add(1)
-                        } else {
+                        // Asked of the verdict rather than compared against one
+                        // variant. The comparison and `Verdict::is_transient`
+                        // both encoded which verdicts are worth stopping for, and
+                        // nothing kept the two in agreement -- @diogofriggo on
+                        // #82. There is one now, and it is the method.
+                        refused_in_a_row = if outcome.verdict.is_transient() {
                             0
+                        } else {
+                            refused_in_a_row.saturating_add(1)
                         };
 
                         // Decided before anything is logged, because the log is an
@@ -621,6 +671,7 @@ impl Relayer {
                                 ticks,
                                 stopped_on_request: false,
                                 failures,
+                                endpoints_refused: true,
                             };
                         }
 

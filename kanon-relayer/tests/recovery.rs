@@ -505,6 +505,62 @@ async fn the_round_that_stops_the_daemon_does_not_promise_a_retry_first() {
 }
 
 #[tokio::test]
+async fn a_body_that_would_not_parse_beside_a_refusing_endpoint_is_not_a_wrong_url() {
+    // @diogofriggo on #82, with a repro. The `unparseable` flag exists so the
+    // benefit of the doubt *composes*, and it only reached one of the round's two
+    // exits: the `remaining.is_empty()` path consults it, the fetch-failure path
+    // decides from `round.failures` alone and throws away everything the round
+    // already learned.
+    //
+    // Two gateways and one pass of the fallback loop reach it. A answers 200 with
+    // a body that will not parse, so it is dropped; the loop goes round again
+    // with only B, which 403s; `fetch_first_success` returns `Err` and the round
+    // reads as a wrong URL. That is the bot-challenge shape rather than a
+    // contrived one -- a WAF in front of one provider serves an HTML interstitial
+    // on one host and a 403 on the other, which is one event.
+    //
+    // Deterministic because `fetch_first_success` takes the first *success*: B's
+    // 403 is not one, so A always wins the first pass.
+    let truncated = fake_gateway::fixed(200, "{\"BTC\": [{\"timesta", Duration::ZERO).await;
+    let refusing = fake_gateway::fixed(403, "bot challenge", Duration::ZERO).await;
+    let relayer = Relayer::new(config(&[truncated.url.clone(), refusing.url.clone()]));
+
+    let outcome = relayer
+        .run(async { tokio::time::sleep(Duration::from_millis(1_200)).await })
+        .await;
+
+    assert!(
+        outcome.stopped_on_request,
+        "the daemon ended its own run over one unparseable body and one 403, \
+         which together are one provider-wide event"
+    );
+}
+
+#[tokio::test]
+async fn unusable_packages_beside_a_refusing_endpoint_are_not_a_wrong_url_either() {
+    // The `refusals` half of the same finding, which @diogofriggo asked for by
+    // name. A gateway serving only packages that fail to reconstruct proves the
+    // endpoint was reached just as an unparseable body does, so a second gateway
+    // refusing at the fetch level must not make the round a configuration error.
+    //
+    // Not hypothetical: the live service already serves `1e-7` for MOG and
+    // SWELL/ETH, which `scale_decimal` refuses.
+    let unusable = fake_gateway::fixed(200, UNVERIFIABLE, Duration::ZERO).await;
+    let refusing = fake_gateway::fixed(403, "bot challenge", Duration::ZERO).await;
+    let relayer = Relayer::new(config(&[unusable.url.clone(), refusing.url.clone()]));
+
+    let outcome = relayer
+        .run(async { tokio::time::sleep(Duration::from_millis(1_200)).await })
+        .await;
+
+    assert!(
+        outcome.stopped_on_request,
+        "the daemon ended its own run over unusable packages and a 403, which \
+         together say the endpoints were reached"
+    );
+}
+
+#[tokio::test]
 async fn one_provider_wide_refusal_does_not_end_the_run() {
     // The shipped example points at two gateways behind one provider -- same WAF,
     // same DNS zone -- so a bot-challenge 403 or a 404 during a path change
@@ -524,6 +580,11 @@ async fn one_provider_wide_refusal_does_not_end_the_run() {
         outcome.stopped_on_request,
         "two refusing rounds ended the run, so one provider-wide blip takes the \
          daemon down"
+    );
+    assert!(
+        !outcome.endpoints_refused,
+        "nothing refused permanently for long enough, so the exit code must not \
+         say the endpoints did"
     );
     assert_eq!(
         outcome.failures, 0,
@@ -548,6 +609,11 @@ async fn a_failure_no_retry_can_clear_stops_the_daemon() {
     assert!(
         !outcome.stopped_on_request,
         "a permanently failing round should end the run rather than wait for a stop"
+    );
+    assert!(
+        outcome.endpoints_refused,
+        "the run must say *why* it ended, so `main` can report a refusal as its \
+         own exit code rather than as the restart-me one"
     );
     assert!(
         refusing.served() < 8,

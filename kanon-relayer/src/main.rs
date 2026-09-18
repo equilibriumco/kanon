@@ -96,8 +96,24 @@ fn main() -> ExitCode {
     // supervisor reads the exit code and nothing else, and a clean exit is an
     // instruction not to restart -- which is the opposite of what a loop that
     // ended without being asked needs. Copilot on #82.
+    //
+    // Three codes rather than two, and the third is the correction @diogofriggo
+    // brought on #83. The one condition the daemon ends its own run for is that
+    // every gateway refused for a reason no retry can change, which `RELAYER.md`
+    // correctly calls a configuration error -- and it was reported as
+    // `FAILURE`, the code the same document tells a supervisor to restart on.
+    // The supervisor would walk it into the same 403, three rounds later,
+    // forever: the crash loop `REFUSALS_BEFORE_STOPPING` exists to avoid,
+    // arrived at more slowly.
+    //
+    // A failing config *file* and a failing config *endpoint* are distinguishable
+    // at three in the morning and worth distinguishing, so the endpoint case gets
+    // its own code rather than borrowing 2. What stays true of both is that
+    // restarting will not help.
     if outcome.stopped_on_request && requested {
         ExitCode::SUCCESS
+    } else if outcome.endpoints_refused {
+        ExitCode::from(3)
     } else {
         ExitCode::FAILURE
     }
