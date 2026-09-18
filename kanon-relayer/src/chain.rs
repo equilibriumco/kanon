@@ -79,20 +79,23 @@ impl BalanceError {
             // completed would otherwise read as a sequencer that answered and
             // then went quiet -- and the whole point of a finite timeout here is
             // that the second case exists. Copilot on #81.
-            Self::Transport { source, .. } => {
-                if source.is_connect() {
-                    "sequencer_unreachable"
-                } else if source.is_timeout() {
-                    "sequencer_timeout"
-                } else {
-                    // Its own code rather than a second `unreachable` arm. A TLS
-                    // handshake that failed and a body that would not decode are
-                    // neither of the two above, and reporting them as
-                    // "unreachable" is the same overclaiming this split was made
-                    // to stop one level up -- @diogofriggo on #81.
-                    "sequencer_transport_failed"
-                }
-            }
+            // Connect is tested first and wins, because the timeout spans the
+            // connect phase: a connection that never completed would otherwise
+            // read as a sequencer that answered and then went quiet.
+            //
+            // The third arm is its own code rather than a second `unreachable`. A
+            // TLS handshake that failed and a body that would not decode are
+            // neither of the two above, and calling them "unreachable" is the
+            // overclaiming this split was made to stop -- @diogofriggo on #81.
+            //
+            // A `match` rather than an `if` chain so that every code in this
+            // crate is reachable by one pattern, `=> "..."`, which is what
+            // `tests/operator_doc.rs` scans for to keep `RELAYER.md` honest.
+            Self::Transport { source, .. } => match (source.is_connect(), source.is_timeout()) {
+                (true, _) => "sequencer_unreachable",
+                (false, true) => "sequencer_timeout",
+                (false, false) => "sequencer_transport_failed",
+            },
             Self::Status { .. } => "sequencer_status",
             Self::Malformed { .. } => "sequencer_answer_malformed",
             Self::Refused { .. } => "sequencer_refused_the_call",
