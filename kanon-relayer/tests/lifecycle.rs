@@ -10,6 +10,8 @@
 
 #[path = "support/fake_gateway.rs"]
 mod fake_gateway;
+#[path = "support/fake_sequencer.rs"]
+mod fake_sequencer;
 
 use kanon_relayer::{Relayer, RelayerConfig};
 
@@ -17,7 +19,7 @@ use kanon_relayer::{Relayer, RelayerConfig};
 /// paces the loop.
 const SERVED: &str = include_str!("fixtures/gateway-latest.json");
 
-fn relayer(heartbeat_ms: u64, gateways: &[String]) -> Relayer {
+fn relayer(heartbeat_ms: u64, gateways: &[String], sequencer: &str) -> Relayer {
     let list = gateways
         .iter()
         .map(|url| format!("{url:?}"))
@@ -34,7 +36,7 @@ gateways = [{list}]
 timeout_ms = 100
 
 [chain]
-sequencer_url = "https://testnet.lez.logos.co"
+sequencer_url = "{sequencer}"
 program_id = "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7"
 
 [triggers]
@@ -56,7 +58,12 @@ id = "BTC"
 }
 
 /// A relayer whose timeout leaves room for a deliberately slow gateway.
-fn slow_relayer(heartbeat_ms: u64, timeout_ms: u64, gateways: &[String]) -> Relayer {
+fn slow_relayer(
+    heartbeat_ms: u64,
+    timeout_ms: u64,
+    gateways: &[String],
+    sequencer: &str,
+) -> Relayer {
     let list = gateways
         .iter()
         .map(|url| format!("{url:?}"))
@@ -70,7 +77,7 @@ gateways = [{list}]
 timeout_ms = {timeout_ms}
 
 [chain]
-sequencer_url = "https://testnet.lez.logos.co"
+sequencer_url = "{sequencer}"
 program_id = "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7"
 
 [triggers]
@@ -102,7 +109,8 @@ async fn the_heartbeat_does_not_grow_by_the_time_a_round_takes() {
     // 1050 ms, and only three fit. A fast gateway cannot tell the two apart,
     // which is why the existing cadence test could not have caught this.
     let gateway = fake_gateway::fixed(200, SERVED, std::time::Duration::from_millis(150)).await;
-    let relayer = slow_relayer(300, 250, std::slice::from_ref(&gateway.url));
+    let chain = fake_sequencer::at(1_800_000_000_000).await;
+    let relayer = slow_relayer(300, 250, std::slice::from_ref(&gateway.url), &chain.url);
 
     let outcome = relayer
         .run(async {
@@ -130,9 +138,11 @@ async fn the_heartbeat_does_not_grow_by_the_time_a_round_takes() {
 async fn a_stop_during_the_wait_is_honoured_without_waiting_out_the_heartbeat() {
     // A whole day of heartbeat: if the loop only noticed the stop between ticks,
     // this test would hang rather than fail, which is why the heartbeat is absurd.
+    let chain = fake_sequencer::at(1_800_000_000_000).await;
     let relayer = relayer(
         86_400_000,
         &["https://oracle-gateway-1.a.redstone.finance".to_owned()],
+        &chain.url,
     );
 
     let outcome = relayer.run(std::future::ready(())).await;
@@ -159,7 +169,8 @@ async fn a_round_that_succeeds_is_followed_by_the_heartbeat_and_not_sooner() {
     // a failed round sets the next attempt from the back-off, so this test needs a
     // gateway that works or it would be measuring the retry delay instead.
     let gateway = fake_gateway::fixed(200, SERVED, std::time::Duration::ZERO).await;
-    let relayer = relayer(300, std::slice::from_ref(&gateway.url));
+    let chain = fake_sequencer::at(1_800_000_000_000).await;
+    let relayer = relayer(300, std::slice::from_ref(&gateway.url), &chain.url);
 
     let outcome = relayer
         .run(async {

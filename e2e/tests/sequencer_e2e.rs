@@ -530,6 +530,58 @@ async fn the_sequencer_is_there_and_producing_blocks() {
     );
 }
 
+/// The relayer's hand-rolled transaction envelope, against the one `common` builds.
+///
+/// `kanon-relayer` cannot depend on `common`: it pulls the whole Bedrock node and
+/// the seven git sources `deny.toml` marks `# harness-only`, which
+/// `traceability/tests/source_boundary.rs` keeps out of every lockfile for
+/// something delivered. So the relayer builds the envelope itself -- borsh behind
+/// base64, which is what `common::borsh_base64` does -- and that leaves exactly
+/// one thing unproven: whether the bytes agree.
+///
+/// This is where they can be compared, because this is the only workspace that
+/// has both. A pure unit test in the relayer could only compare its encoder
+/// against itself.
+///
+/// No sequencer is needed, so this is not ignored and runs on every push.
+#[test]
+fn the_relayers_envelope_is_the_one_common_builds() {
+    let (key, _) = test_admin();
+    let program: lee::ProgramId = [7; 8];
+    let accounts = vec![lee::AccountId::new([9; 32])];
+    let nonces = vec![lee_core::account::Nonce(3)];
+
+    // A `Call` the relayer would make, with a payload that is not empty so the
+    // instruction's own encoding is part of what is compared.
+    let call = kanon_sdk::call::submit_price(&program, &[1; 32], vec![0xAB; 96]);
+
+    let message = lee::public_transaction::Message::try_new(
+        program,
+        call.accounts.clone(),
+        nonces.clone(),
+        &call.instruction,
+    )
+    .expect("the instruction encodes");
+    let witness = lee::public_transaction::WitnessSet::for_message(&message, &[&key]);
+    let transaction = lee::PublicTransaction::new(message, witness);
+
+    // What `common` puts on the wire: its `Serialize` is `borsh_base64`, so a
+    // JSON string is the encoding, quotes and all.
+    let theirs = serde_json::to_string(&common::transaction::LeeTransaction::Public(
+        transaction.clone(),
+    ))
+    .expect("common serialises its own envelope");
+    let theirs = theirs.trim_matches('"');
+
+    let ours = kanon_relayer::submit::encode(&transaction).expect("the relayer encodes");
+
+    assert_eq!(
+        ours, theirs,
+        "the relayer's envelope and `common`'s have diverged, which a sequencer \
+         would report as a transaction it could not decode"
+    );
+}
+
 /// The one call `kanon-relayer` hand-rolls, exercised against a real sequencer.
 ///
 /// M4-07 reads the wallet balance with `getAccountBalance` over JSON-RPC it

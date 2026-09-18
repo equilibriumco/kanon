@@ -113,6 +113,26 @@ deviation_bps = 50
 # base_ms = 1000
 # max_ms = 60000
 
+# The key submissions are signed with. Optional, and the daemon does not submit
+# when it is absent -- it fetches, reconstructs, reads the chain and decides, and
+# logs `no_signer_configured` for each feed that was due.
+#
+# Off by default on purpose: a relayer that starts submitting because a dependency
+# was upgraded is worse than one that says it is not configured to.
+#
+# The file holds the secp256k1 private key as 64 hex characters and nothing else.
+# A path rather than the key inline, for the reason credentials are refused in a
+# URL above: a key written into this file reaches logs, process listings and
+# backups. The daemon refuses a key file any other user can read -- `chmod 600`,
+# and rotate first if it ever was not.
+#
+# The signing account is permissionless: `submit_price` attests to nothing, so
+# this need not be the admin. Authenticity comes from the signatures inside the
+# payload.
+#
+# [signer]
+# key_file = "/etc/kanon/relayer.key"
+
 # Watching the balance the daemon submits from. Optional, and off when absent.
 #
 # There is no default, because there is no unit to pick one in: nothing spends the

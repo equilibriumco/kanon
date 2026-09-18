@@ -109,7 +109,14 @@ impl BalanceError {
 /// -- rather than a field picked out of `getAccount`. Both work; this one is a
 /// number rather than a whole account, so nothing here has to agree with LEZ's
 /// account encoding to read it.
-const METHOD: &str = "getAccountBalance";
+/// The method that answers with an account's balance.
+const BALANCE: &str = "getAccountBalance";
+/// The method that answers with an account, data included.
+const ACCOUNT: &str = "getAccount";
+/// The method that answers with a signer's next nonce.
+const NONCES: &str = "getAccountsNonces";
+/// The method that accepts a transaction into the mempool.
+const SEND: &str = "sendTransaction";
 
 /// The id every request carries, and the one every answer must carry back.
 ///
@@ -134,7 +141,7 @@ struct Answer {
     #[serde(default)]
     id: Option<u64>,
     #[serde(default)]
-    result: Option<u128>,
+    result: Option<serde_json::Value>,
     #[serde(default)]
     error: Option<Refusal>,
 }
@@ -170,11 +177,156 @@ pub async fn account_balance(
     account: &[u8; 32],
     timeout: Duration,
 ) -> Result<u128, BalanceError> {
+    let result = call(
+        client,
+        sequencer_url,
+        BALANCE,
+        serde_json::json!([wire_account(account)]),
+        timeout,
+    )
+    .await?;
+
+    balance_from(sequencer_url, &result)
+}
+
+/// A balance out of a JSON-RPC result.
+///
+/// Its own function so the widening is testable without a sequencer, and because
+/// `arbitrary_precision` makes this less obvious than it looks: it is on for the
+/// gateway's sake, so a `Value` number holds its digits as text rather than as an
+/// integer, and the conversion has to go through `serde_json` rather than through
+/// `as_u64`, which answers `None` under it.
+fn balance_from(url: &str, result: &serde_json::Value) -> Result<u128, BalanceError> {
+    serde_json::from_value(result.clone()).map_err(|error| BalanceError::Malformed {
+        url: url.to_owned(),
+        detail: format!("the result is not a balance a u128 holds: {error}"),
+    })
+}
+
+/// The next nonce for each account, in the order asked.
+///
+/// `u128` because that is what `lee_core::account::Nonce` wraps, not because a
+/// nonce needs the width./// The next nonce for each account, in the order asked.
+///
+/// One per **signer**, not one per account in the transaction: a nonce for every
+/// account gets `InvalidInput("Mismatch between number of nonces and
+/// signatures/public keys")` out of the block builder, which -- being the block
+/// builder -- is invisible at the send. `e2e/tests/support/chain.rs` records
+/// that, and it is the kind of thing that costs an afternoon to rediscover.
+///
+/// # Errors
+///
+/// [`BalanceError`], named for the first call that needed it.
+pub async fn account_nonces(
+    client: &reqwest::Client,
+    sequencer_url: &str,
+    accounts: &[[u8; 32]],
+    timeout: Duration,
+) -> Result<Vec<u128>, BalanceError> {
+    let wire: Vec<String> = accounts.iter().map(wire_account).collect();
+    let result = call(
+        client,
+        sequencer_url,
+        NONCES,
+        serde_json::json!([wire]),
+        timeout,
+    )
+    .await?;
+
+    serde_json::from_value(result).map_err(|error| BalanceError::Malformed {
+        url: sequencer_url.to_owned(),
+        detail: format!("the result is not a list of nonces: {error}"),
+    })
+}
+
+/// One account's stored bytes, or `None` when nothing has written it yet.
+///
+/// A price account that does not exist is the first-publication case rather than
+/// an error, which is why this answers `Option` instead of failing: LEZ returns a
+/// default account for an address nothing has written, and a default account has
+/// no data.
+///
+/// # Errors
+///
+/// [`BalanceError`] when the sequencer could not be reached or did not answer the
+/// documented shape.
+pub async fn account_data(
+    client: &reqwest::Client,
+    sequencer_url: &str,
+    account: &[u8; 32],
+    timeout: Duration,
+) -> Result<Option<Vec<u8>>, BalanceError> {
+    let result = call(
+        client,
+        sequencer_url,
+        ACCOUNT,
+        serde_json::json!([wire_account(account)]),
+        timeout,
+    )
+    .await?;
+
+    let data: Vec<u8> = serde_json::from_value(
+        result
+            .get("data")
+            .cloned()
+            .unwrap_or(serde_json::Value::Array(Vec::new())),
+    )
+    .map_err(|error| BalanceError::Malformed {
+        url: sequencer_url.to_owned(),
+        detail: format!("the account's data is not bytes: {error}"),
+    })?;
+
+    Ok((!data.is_empty()).then_some(data))
+}
+
+/// Puts a signed transaction into the mempool.
+///
+/// **`Ok` means accepted, not executed.** A transaction that fails still returns
+/// a hash, leaves every account untouched, and reports its reason only in the
+/// sequencer's own log. Nothing may be concluded from this return but that the
+/// bytes were well-formed enough to queue; what a submission did is a read of
+/// state afterwards. That rule is `e2e/tests/support/chain.rs`'s and it is the
+/// single most expensive thing to forget here.
+///
+/// # Errors
+///
+/// [`BalanceError`] when the sequencer could not be reached, or refused the
+/// transaction outright.
+pub async fn send_transaction(
+    client: &reqwest::Client,
+    sequencer_url: &str,
+    transaction: &str,
+    timeout: Duration,
+) -> Result<String, BalanceError> {
+    let result = call(
+        client,
+        sequencer_url,
+        SEND,
+        serde_json::json!([transaction]),
+        timeout,
+    )
+    .await?;
+
+    Ok(result.as_str().unwrap_or_default().to_owned())
+}
+
+/// One JSON-RPC round trip, returning the `result` value.
+///
+/// Every call this module makes goes through here so the envelope is validated
+/// once: the version, the id, and exactly one of `result` and `error`. See
+/// [`parse_answer`] for why that matters more than it looks.
+async fn call(
+    client: &reqwest::Client,
+    sequencer_url: &str,
+    method: &str,
+    params: serde_json::Value,
+    timeout: Duration,
+) -> Result<serde_json::Value, BalanceError> {
     let request = serde_json::json!({
         "jsonrpc": "2.0",
         "id": REQUEST_ID,
-        "method": METHOD,
-        "params": [wire_account(account)],
+        "method": method,
+        "params": params,
     });
 
     // Serialised and typed by hand rather than through `RequestBuilder::json`.
@@ -271,7 +423,7 @@ fn wire_account(account: &[u8; 32]) -> String {
 /// refused rather than resolved in either direction -- it is not an answer this
 /// call can have produced, and guessing which half to believe is how a confused
 /// proxy gets believed.
-fn parse_answer(url: &str, body: &str) -> Result<u128, BalanceError> {
+fn parse_answer(url: &str, body: &str) -> Result<serde_json::Value, BalanceError> {
     let malformed = |detail: String| BalanceError::Malformed {
         url: url.to_owned(),
         detail,
@@ -296,7 +448,7 @@ fn parse_answer(url: &str, body: &str) -> Result<u128, BalanceError> {
     }
 
     match (answer.result, answer.error) {
-        (Some(balance), None) => Ok(balance),
+        (Some(result), None) => Ok(result),
         (None, Some(refusal)) => Err(BalanceError::Refused {
             url: url.to_owned(),
             code: refusal.code,
@@ -313,7 +465,7 @@ fn parse_answer(url: &str, body: &str) -> Result<u128, BalanceError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_answer, wire_account};
+    use super::{balance_from, parse_answer, wire_account};
 
     const URL: &str = "https://testnet.lez.logos.co";
 
@@ -354,12 +506,14 @@ mod tests {
         let past_u64 = u128::from(u64::MAX) + 1;
         let body = format!(r#"{{"jsonrpc":"2.0","id":1,"result":{past_u64}}}"#);
         assert_eq!(
-            parse_answer(URL, &body).expect("a JSON number is a balance"),
+            balance_from(URL, &parse_answer(URL, &body).expect("an envelope"))
+                .expect("a JSON number is a balance"),
             past_u64
         );
         let max = format!(r#"{{"jsonrpc":"2.0","id":1,"result":{}}}"#, u128::MAX);
         assert_eq!(
-            parse_answer(URL, &max).expect("the widest balance is a balance"),
+            balance_from(URL, &parse_answer(URL, &max).expect("an envelope"))
+                .expect("the widest balance is a balance"),
             u128::MAX
         );
     }
@@ -370,7 +524,11 @@ mod tests {
         // character for character, so this pins the wire format rather than a
         // guess at it.
         let body = r#"{"jsonrpc":"2.0","id":1,"result":0}"#;
-        assert_eq!(parse_answer(URL, body).expect("zero is a balance"), 0);
+        assert_eq!(
+            balance_from(URL, &parse_answer(URL, body).expect("an envelope"))
+                .expect("zero is a balance"),
+            0
+        );
     }
 
     #[test]

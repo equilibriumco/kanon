@@ -61,6 +61,28 @@ pub enum ConfigError {
     )]
     DecimalsOutOfRange(u8),
 
+    #[error("the signer key file path is empty, so there is no key to sign with")]
+    SignerKeyFileEmpty,
+
+    #[error(
+        "the signer key file {path:?} could not be read: {detail}. The daemon reads it once \
+         at startup, so this fails now rather than at the first submission"
+    )]
+    SignerKeyUnreadable { path: String, detail: String },
+
+    #[error(
+        "the signer key file {0:?} is readable by somebody other than its owner. A key that \
+         has been readable is a key that has to be treated as disclosed: rotate it, then \
+         `chmod 600`"
+    )]
+    SignerKeyExposed(String),
+
+    #[error(
+        "the signer key file {0:?} does not hold 64 hex characters, which is what a \
+         secp256k1 private key is"
+    )]
+    SignerKeyMalformed(String),
+
     #[error("the wallet account is empty, so there is no balance to watch")]
     WalletAccountEmpty,
 
@@ -250,6 +272,29 @@ pub struct Wallet {
     pub critical_below: u64,
 }
 
+/// Where the key that signs submissions comes from.
+///
+/// A path rather than the key itself, and that is the whole of the design. A
+/// private key written into a configuration file reaches logs, process listings,
+/// backups and anybody who can read the file the daemon was pointed at -- the
+/// same argument this file already makes for refusing credentials in a URL. A
+/// path is greppable, rotatable without editing the configuration, and can carry
+/// permissions of its own.
+///
+/// Optional, and absent means the daemon does not submit. That is the default
+/// and it is deliberate: a relayer that starts submitting because a dependency
+/// was upgraded is worse than one that says it is not configured to.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Signer {
+    /// The file holding the secp256k1 private key, as 64 hex characters.
+    ///
+    /// Read once at startup. The daemon refuses a file any other user can read,
+    /// because a key that has been world-readable is a key that has to be
+    /// treated as disclosed.
+    pub key_file: String,
+}
+
 /// One feed to relay.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -276,6 +321,9 @@ pub struct RelayerConfig {
     /// every heartbeat rather than only at a realistic one.
     #[serde(default)]
     pub retry: Retry,
+    /// Absent means the daemon reads and decides but never submits.
+    #[serde(default)]
+    pub signer: Option<Signer>,
     /// Absent means wallet monitoring is off, and the daemon says so at startup.
     #[serde(default)]
     pub wallet: Option<Wallet>,
@@ -292,6 +340,48 @@ impl RelayerConfig {
             .find(|feed| feed.id == feed_id)
             .and_then(|feed| feed.decimals)
             .unwrap_or(self.data_service.decimals)
+    }
+
+    /// The signing key, read from the file the operator named.
+    ///
+    /// Read on demand rather than held: a key kept in a long-lived struct is a
+    /// key in every core dump and every `Debug` print of a configuration, and
+    /// this is called once at startup and once per submission.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] naming the file and what was wrong with it: unreadable,
+    /// readable by anyone but its owner, or not 64 hex characters.
+    pub fn signing_key(&self) -> Result<Option<[u8; 32]>, ConfigError> {
+        let Some(signer) = &self.signer else {
+            return Ok(None);
+        };
+        let path = &signer.key_file;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let meta =
+                std::fs::metadata(path).map_err(|error| ConfigError::SignerKeyUnreadable {
+                    path: path.clone(),
+                    detail: error.to_string(),
+                })?;
+            // Group and other bits, both read and write. A key file is the
+            // operator's alone; anything wider and the key must be assumed to
+            // have left the machine.
+            if meta.permissions().mode() & 0o077 != 0 {
+                return Err(ConfigError::SignerKeyExposed(path.clone()));
+            }
+        }
+
+        let text =
+            std::fs::read_to_string(path).map_err(|error| ConfigError::SignerKeyUnreadable {
+                path: path.clone(),
+                detail: error.to_string(),
+            })?;
+        account_bytes(text.trim())
+            .map(Some)
+            .ok_or_else(|| ConfigError::SignerKeyMalformed(path.clone()))
     }
 
     /// How long one gateway gets to answer.
@@ -395,6 +485,16 @@ impl RelayerConfig {
             if decimals > verifier_core::value::MAX_DECIMALS {
                 return Err(ConfigError::DecimalsOutOfRange(decimals));
             }
+        }
+        if let Some(signer) = &self.signer {
+            if signer.key_file.is_empty() {
+                return Err(ConfigError::SignerKeyFileEmpty);
+            }
+            // Read and checked here rather than at the first submission, for the
+            // reason every other rule in this function is: a daemon that comes up
+            // and then cannot sign is a daemon that looks healthy while
+            // publishing nothing.
+            self.signing_key()?;
         }
         if !is_transport_secure(&self.chain.sequencer_url) {
             return Err(ConfigError::InsecureSequencer(

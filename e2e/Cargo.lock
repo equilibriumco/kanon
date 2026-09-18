@@ -3369,12 +3369,14 @@ dependencies = [
  "hex",
  "kanon-clock",
  "kanon-methods",
+ "kanon-relayer",
  "kanon-sdk",
  "lee",
  "lee_core",
  "reference-consumer-pull",
  "sequencer_service_rpc",
  "serde",
+ "serde_json",
  "spel-framework",
  "tokio",
  "verifier-core",
@@ -3394,6 +3396,29 @@ version = "0.1.0"
 dependencies = [
  "risc0-build",
  "toml",
+]
+
+[[package]]
+name = "kanon-relayer"
+version = "0.1.0"
+dependencies = [
+ "aggregator-program",
+ "base64 0.22.1",
+ "borsh",
+ "bs58",
+ "kanon-clock",
+ "kanon-sdk",
+ "lee",
+ "lee_core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber 0.3.23",
+ "verifier-core",
 ]
 
 [[package]]
@@ -7917,12 +7942,15 @@ dependencies = [
  "nu-ansi-term",
  "once_cell",
  "regex-automata",
+ "serde",
+ "serde_json",
  "sharded-slab",
  "smallvec",
  "thread_local",
  "tracing",
  "tracing-core",
  "tracing-log",
+ "tracing-serde",
 ]
 
 [[package]]

@@ -38,6 +38,7 @@ pub mod config;
 pub mod gateway;
 pub mod reject;
 pub mod retry;
+pub mod submit;
 pub mod triggers;
 pub mod wallet;
 
@@ -178,6 +179,42 @@ pub struct RunOutcome {
     /// operator documentation described this condition as a configuration error
     /// while the process reported the restart-me code.
     pub endpoints_refused: bool,
+}
+
+/// A feed id as the chain names it: right-padded into 32 bytes.
+fn padded_feed_id(id: &str) -> [u8; 32] {
+    let mut out = [0_u8; 32];
+    let bytes = id.as_bytes();
+    let width = bytes.len().min(out.len());
+    out[..width].copy_from_slice(&bytes[..width]);
+    out
+}
+
+/// The price a round would submit, as the account stores it.
+///
+/// The median across the packages, which is what `verifier-core` computes on the
+/// chain side and so what the published value will be. Taken here from the values
+/// this round already recovered rather than by verifying the payload again: the
+/// program does the authoritative verification, and what a trigger needs is
+/// whether the number moved.
+///
+/// Only the points for this feed count. A package may carry several, and a
+/// package filed under BTC may mention ETH.
+fn candidate_price(
+    packages: &[gateway::SignedPackage],
+    feed_id: &str,
+    decimals: u8,
+) -> Option<triggers::Q64> {
+    let mut values: Vec<verifier_core::Value> = packages
+        .iter()
+        .flat_map(|package| package.points.iter())
+        .filter(|(point, _)| point == feed_id)
+        .filter_map(|(_, value)| verifier_core::Value::from_be_slice(value))
+        .collect();
+
+    verifier_core::value::median(&mut values)?
+        .to_q64_64(decimals)
+        .map(triggers::Q64::from_q64_64)
 }
 
 /// Consecutive endpoint-refusing rounds before the daemon stops itself.
@@ -432,6 +469,30 @@ impl Relayer {
         reject::log_rejections(&winner, &reconstructed.rejected);
 
         let mut outcome = RoundOutcome::default();
+
+        // Everything the per-feed decision needs, read once for the round rather
+        // than once per feed: the program the accounts derive from, and the
+        // chain's own time. A round that cannot establish either assesses its
+        // feeds and decides none of them, which is honest -- and `assessed`
+        // still counts, so this is not mistaken for a round that fetched nothing.
+        let Some(program) = submit::program_id(&self.config.chain.program_id) else {
+            tracing::error!(
+                reason = "program_id_malformed",
+                "the configured program id is not 32 bytes of hex, so no account derives"
+            );
+            return outcome;
+        };
+        let Some(now_ms) = self.chain_now_ms(client).await else {
+            // A failed round rather than a successful one that decided nothing,
+            // and `assessed` deliberately stays zero. The packages reconstructed,
+            // but nothing was *assessed*: without the chain's time there is no
+            // heartbeat to compare against, so no feed got a decision. Counting
+            // it as a good round would clear an outage streak on a round that
+            // produced no price -- the same masquerade `RoundOutcome::failed`
+            // exists to refuse.
+            return outcome;
+        };
+        let triggers = triggers::Triggers::new(&self.config);
         for feed in &self.config.feeds {
             let Some(packages) = reconstructed.kept.get(&feed.id) else {
                 tracing::warn!(
@@ -443,22 +504,39 @@ impl Relayer {
             };
             outcome.assessed = outcome.assessed.saturating_add(1);
 
-            // No decision is taken here, and pretending otherwise was worse than
-            // taking none. The previous version called `decide` with a zero
-            // candidate, no published price and a zero clock, so every feed came
-            // back `FirstPublication` whatever the packages said -- a decision
-            // shaped like one but derived from nothing. Copilot on #82.
-            //
-            // A real one needs two reads this daemon cannot make: the feed
-            // account, for the signer set and threshold a verification is against,
-            // and the price account, for what is already published. Both arrive
-            // with the submission no task defines.
-            tracing::info!(
-                feed = %feed.id,
-                packages = packages.len(),
-                decimals = self.config.decimals_for(&feed.id),
-                "reconstructed a round; deciding needs the feed and price accounts"
+            let feed_id = padded_feed_id(&feed.id);
+            let decimals = self.config.decimals_for(&feed.id);
+            let Some(candidate) = candidate_price(packages, &feed.id, decimals) else {
+                tracing::warn!(
+                    feed = %feed.id,
+                    reason = "no_candidate_price",
+                    "the packages carried no value for this feed that converts to a price"
+                );
+                continue;
+            };
+
+            // The decision the round used to fake. Copilot caught the previous
+            // version calling `decide` with a zero candidate, no published price
+            // and a zero clock, so every feed came back `FirstPublication`
+            // whatever the packages said. Both reads are real now.
+            let decision = triggers.decide(
+                self.published(client, program, &feed_id).await,
+                candidate,
+                now_ms,
             );
+
+            if !decision.submits() {
+                tracing::info!(
+                    feed = %feed.id,
+                    decision = decision.code(),
+                    "holding"
+                );
+                continue;
+            }
+            outcome.due = outcome.due.saturating_add(1);
+
+            self.submit(client, program, &feed.id, &feed_id, packages, decision)
+                .await;
         }
         outcome
     }
@@ -515,6 +593,197 @@ impl Relayer {
                 "the wallet balance could not be read, so monitoring is blind this tick"
             ),
         }
+    }
+
+    /// Builds, signs and sends one feed's submission.
+    ///
+    /// Silent-but-for-a-line when no `[signer]` is configured: the daemon reads
+    /// and decides, and says what it would have sent. That is the default,
+    /// deliberately -- a relayer that starts submitting because a dependency was
+    /// upgraded is worse than one that says it is not configured to.
+    ///
+    /// Nothing is concluded from the send. `Ok` from `sendTransaction` means the
+    /// bytes were queued, not that they executed: a failing transaction still
+    /// returns a hash and leaves every account untouched. What a submission did
+    /// is the *next* round's read of the price account, which is why this logs an
+    /// acceptance rather than a publication.
+    async fn submit(
+        &self,
+        client: &reqwest::Client,
+        program: lee::ProgramId,
+        feed: &str,
+        feed_id: &[u8; 32],
+        packages: &[gateway::SignedPackage],
+        decision: triggers::Decision,
+    ) {
+        let key = match self.config.signing_key() {
+            Ok(Some(key)) => key,
+            Ok(None) => {
+                tracing::info!(
+                    feed = %feed,
+                    decision = decision.code(),
+                    packages = packages.len(),
+                    reason = "no_signer_configured",
+                    "a submission is due and no [signer] is configured, so nothing was sent"
+                );
+                return;
+            }
+            Err(error) => {
+                tracing::error!(
+                    feed = %feed,
+                    reason = "signer_key_unusable",
+                    detail = %error,
+                    "a submission is due and the signing key cannot be read"
+                );
+                return;
+            }
+        };
+
+        let signer = match submit::signing_account(&key) {
+            Ok(account) => account,
+            Err(error) => {
+                tracing::error!(feed = %feed, reason = error.code(), detail = %error, "bad key");
+                return;
+            }
+        };
+
+        let nonces = match chain::account_nonces(
+            client,
+            &self.config.chain.sequencer_url,
+            std::slice::from_ref(&signer),
+            self.config.fetch_timeout(),
+        )
+        .await
+        {
+            Ok(nonces) => nonces,
+            Err(error) => {
+                tracing::warn!(
+                    feed = %feed,
+                    reason = error.code(),
+                    detail = %error,
+                    "the signer's nonce could not be read, so nothing was sent"
+                );
+                return;
+            }
+        };
+
+        let call = kanon_sdk::call::submit_price(&program, feed_id, gateway::payload(packages));
+        let transaction = match submit::signed(
+            program,
+            &call,
+            nonces.into_iter().map(lee_core::account::Nonce).collect(),
+            &key,
+        ) {
+            Ok(transaction) => transaction,
+            Err(error) => {
+                tracing::error!(
+                    feed = %feed,
+                    reason = error.code(),
+                    detail = %error,
+                    "the submission could not be built"
+                );
+                return;
+            }
+        };
+
+        match chain::send_transaction(
+            client,
+            &self.config.chain.sequencer_url,
+            &transaction,
+            self.config.fetch_timeout(),
+        )
+        .await
+        {
+            Ok(hash) => tracing::info!(
+                feed = %feed,
+                decision = decision.code(),
+                packages = packages.len(),
+                hash = %hash,
+                "submission accepted into the mempool; whether it executed is the next round's read"
+            ),
+            Err(error) => tracing::warn!(
+                feed = %feed,
+                decision = decision.code(),
+                reason = error.code(),
+                detail = %error,
+                "the submission was not accepted"
+            ),
+        }
+    }
+
+    /// The chain's own milliseconds, from the clock account every submission reads.
+    ///
+    /// The host's clock is not this. A price is stale against the chain's time,
+    /// and a relayer deciding a heartbeat against its own would drift from the
+    /// program that judges it -- ADR 13 is the whole argument.
+    async fn chain_now_ms(&self, client: &reqwest::Client) -> Option<u64> {
+        let data = chain::account_data(
+            client,
+            &self.config.chain.sequencer_url,
+            &kanon_clock::CLOCK_ACCOUNT_ID,
+            self.config.fetch_timeout(),
+        )
+        .await
+        .map_err(|error| {
+            tracing::warn!(
+                reason = error.code(),
+                detail = %error,
+                "the chain clock could not be read, so no feed can be decided this round"
+            );
+        })
+        .ok()??;
+
+        kanon_clock::LezClock::from_account(&kanon_clock::CLOCK_ACCOUNT_ID, &data)
+            .map(|clock| clock.timestamp_ms())
+            .map_err(|error| {
+                tracing::warn!(
+                    reason = "clock_account_undecodable",
+                    detail = ?error,
+                    "the clock account did not decode; refusing to guess the time"
+                );
+            })
+            .ok()
+    }
+
+    /// What the chain already publishes for a feed, if anything.
+    ///
+    /// `None` for an account nothing has written, which is the first-publication
+    /// case rather than a failure. A read that *fails* is also `None` and is
+    /// logged: deciding against an unknown published price would submit on every
+    /// tick.
+    async fn published(
+        &self,
+        client: &reqwest::Client,
+        program: lee::ProgramId,
+        feed_id: &[u8; 32],
+    ) -> Option<triggers::Published> {
+        use borsh::BorshDeserialize as _;
+
+        let feed = kanon_sdk::feed_account_id(&program, feed_id);
+        let price = kanon_sdk::price_account_id(&program, &feed);
+
+        let data = chain::account_data(
+            client,
+            &self.config.chain.sequencer_url,
+            price.value(),
+            self.config.fetch_timeout(),
+        )
+        .await
+        .map_err(|error| {
+            tracing::warn!(
+                reason = error.code(),
+                detail = %error,
+                "the price account could not be read"
+            );
+        })
+        .ok()??;
+
+        aggregator_program::kanon_idl::OraclePriceAccount::try_from_slice(&data)
+            .ok()
+            .map(|published| triggers::Published {
+                price: Q64::from_q64_64(published.price),
+                at_ms: published.timestamp,
+            })
     }
 
     /// Runs until `shutdown` resolves.

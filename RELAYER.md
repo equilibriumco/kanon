@@ -5,20 +5,19 @@ logs means.
 
 ## What it does, and what it does not
 
-**It fetches signed RedStone packages from the DDL gateways and reconstructs the
-exact integers their signatures cover. It does not submit them, and it does not
-decide whether to.**
+**It fetches signed RedStone packages from the DDL gateways, reconstructs the
+exact integers their signatures cover, decides per feed whether a submission is
+due, and — when `[signer]` is configured — submits.**
 
-That is not a caveat hidden at the end. Deciding needs two chain reads the daemon
-cannot make — the feed account, for the signer set and threshold, and the price
-account, for what is already published — and submitting needs a transaction that
-no task in the plan defines. A round therefore ends at a reconstructed package
-and a log line saying so. Run this today and prices do not update.
+Submission is **off by default**, and stays off until a key file is named. See
+**Submitting, and how to turn it on**. Without one the daemon does everything but
+the send, and says so per feed.
 
-What it *is* today: the whole pipeline up to that point, running headless, with
-the operational behaviour the SLA needs — validated configuration, structured
-logs, retry with back-off, wallet monitoring, and a shutdown that does not lose
-work.
+A round is: fetch the gateways in parallel and take the first usable answer, read
+the chain's clock and each feed's price account, decide against the heartbeat and
+deviation thresholds, and submit what is due. The operational behaviour around
+that is the rest of this page — validated configuration, structured logs, retry
+with back-off, wallet monitoring, and a shutdown that does not lose work.
 
 ## Start it
 
@@ -120,6 +119,38 @@ fails the build.
 | `round_deadline_exhausted` | The round spent its whole timeout before any gateway served something usable. | Raise `timeout_ms`, or find out why the gateways are slow. |
 | `round_permanently_failing` | Three consecutive rounds of endpoint refusals. The daemon is stopping, with exit code 3. | Check the gateway URLs. This is the one that means "your configuration is wrong". |
 
+### The decision, per feed
+
+`decision` says why a feed published when it did. A round reads the chain's own
+clock and the feed's price account, then compares.
+
+| code | meaning |
+| --- | --- |
+| `first_publication` | Nothing is published yet, so the first observation is worth publishing. |
+| `heartbeat` | The heartbeat elapsed. Due whatever the price did. |
+| `deviation` | The price moved past `deviation_bps` before the heartbeat came round. |
+| `hold` | Neither. The line carries both numbers, so you can see how close it came. |
+
+### Deciding, and what stops it
+
+| code | what happened | what to do |
+| --- | --- | --- |
+| `no_candidate_price` | The packages carried no value for this feed that converts to a price. | Check `decimals` for the feed. |
+| `clock_account_undecodable` | The clock account did not decode, so there is no chain time to measure a heartbeat against. | Check the sequencer is a LEZ sequencer at the pinned version. |
+| `program_id_malformed` | `[chain] program_id` is not 32 bytes of hex, so no account derives from it. | Refused at load; if you see it, a caller built a config without validating it. |
+
+### Submitting
+
+Off unless `[signer]` is configured. See **Submitting, and how to turn it on**.
+
+| code | what happened | what to do |
+| --- | --- | --- |
+| `no_signer_configured` | A submission was due and no `[signer]` is configured, so nothing was sent. | Nothing. This is the default. |
+| `signer_key_unusable` | The key file could not be read, or is readable by somebody other than its owner. | Rotate the key, then `chmod 600`. |
+| `submission_key_invalid` | The key file's 32 bytes are not a secp256k1 scalar. | Generate a real key. |
+| `submission_instruction_malformed` | The instruction would not encode. | A bug here, not a configuration error. |
+| `submission_envelope_malformed` | The transaction would not encode. | As above. |
+
 ### Why a round failed
 
 `verdict` sits beside the round's other fields and decides what happens next.
@@ -181,6 +212,39 @@ not the price path, and an unreadable balance is not an empty one.
 Three severities for four levels, and `low` warns rather than informs on purpose:
 a pipeline filtered to warnings and above — which is most of them — would
 otherwise drop the only notice between "fine" and "wake up".
+
+## Submitting, and how to turn it on
+
+**The daemon does not submit unless `[signer]` names a key file.** Without it a
+round still fetches, reconstructs, reads the chain and decides — and logs
+`no_signer_configured` for each feed that was due. That is the default on
+purpose: a relayer that starts submitting because a dependency was upgraded is
+worse than one that says it is not configured to.
+
+```toml
+[signer]
+key_file = "/etc/kanon/relayer.key"
+```
+
+The file holds the secp256k1 private key as 64 hex characters, and **nothing
+else**. It is read at startup and again per submission, never held in memory
+between them, and never written to a log.
+
+The daemon refuses a key file any other user can read. A key that has been
+world-readable is a key that has to be treated as disclosed: rotate it, then
+
+```sh
+chmod 600 /etc/kanon/relayer.key
+```
+
+A path rather than the key inline, for the reason credentials are refused in a
+URL: a key in a configuration file reaches logs, process listings and backups.
+
+**What a successful send means.** `submission accepted into the mempool` means
+the bytes were queued — not that they executed. A transaction that fails still
+returns a hash and leaves every account untouched. Whether a submission
+published is the *next* round's read of the price account, which is where
+`decision` will say `hold` instead of `heartbeat`.
 
 ## A balance nothing spends
 
