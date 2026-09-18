@@ -548,7 +548,6 @@ async fn the_sequencer_is_there_and_producing_blocks() {
 fn the_relayers_envelope_is_the_one_common_builds() {
     let (key, _) = test_admin();
     let program: lee::ProgramId = [7; 8];
-    let accounts = vec![lee::AccountId::new([9; 32])];
     let nonces = vec![lee_core::account::Nonce(3)];
 
     // A `Call` the relayer would make, with a payload that is not empty so the
