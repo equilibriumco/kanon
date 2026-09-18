@@ -785,6 +785,60 @@ async fn the_push_path_verifies_and_publishes_across_a_real_sequencer() {
         "the second round carried a different value, so a price that did not move means the \
          update was not applied"
     );
+
+    // And once more through the relayer's own path, which is the only thing that
+    // makes F8's "runs headless end to end" a fact rather than an intention.
+    //
+    // Everything above builds the transaction with `send_to_program`, the
+    // harness's own helper over LEZ's typed client. The relayer cannot use either:
+    // `common` and `sequencer_service_rpc` bring the Bedrock node and the
+    // `# harness-only` sources that `source_boundary.rs` keeps out of anything
+    // delivered. So it signs with `lee` and encodes the envelope itself.
+    //
+    // `the_relayers_envelope_is_the_one_common_builds` proves those bytes equal
+    // `common`'s. This proves the chain *executes* them: the wire value is fed
+    // back through `common`'s own deserialiser -- so what is sent is exactly the
+    // base64 the daemon would have POSTed -- and the price account is read back
+    // afterwards. `sendTransaction` returning a hash proves neither, which is the
+    // rule this file opens with.
+    let relayer_round = chain_now_past(client, next_round).await;
+    let call = kanon_sdk::call::submit_price(
+        &program,
+        &btc.padded_id(),
+        signed_payload(btc, relayer_round, BTC_SECOND_VALUE),
+    );
+    let nonces = client
+        .get_accounts_nonces(vec![admin_id])
+        .await
+        .expect("the sequencer answers getAccountsNonces");
+
+    let wire = kanon_relayer::submit::signed(program, &call, nonces, &TEST_ADMIN_KEY)
+        .expect("the relayer signs and encodes its own submission");
+    let transaction: common::transaction::LeeTransaction =
+        serde_json::from_value(serde_json::Value::String(wire))
+            .expect("the relayer's base64 is a transaction `common` can read back");
+
+    client
+        .send_transaction(transaction)
+        .await
+        .expect("the sequencer accepts the relayer's transaction");
+
+    let by_the_relayer = account_when(
+        client,
+        price_account_id(program, *btc_feed_account),
+        "the relayer's own submission is published",
+        |account| {
+            decode::<OraclePriceAccount>(&account.data)
+                .filter(|price| price.timestamp == relayer_round)
+        },
+    )
+    .await;
+
+    assert_eq!(
+        by_the_relayer.price,
+        expected_price(BTC_SECOND_VALUE),
+        "the relayer's submission executed, but wrote a price nobody sent"
+    );
 }
 
 /// F7 and M2-11 against the **public LEZ testnet**: deploy, establish the
