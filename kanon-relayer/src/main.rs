@@ -63,17 +63,68 @@ fn main() -> ExitCode {
         }
     };
 
-    let outcome = runtime.block_on(async { Relayer::new(config).run(shutdown_signal()).await });
+    // The shutdown future must resolve to `()`, so whether it was a real request
+    // is carried out of it rather than returned from it.
+    let listening = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let observed = std::sync::Arc::clone(&listening);
+    let outcome = runtime.block_on(async move {
+        Relayer::new(config)
+            .run(async move {
+                let requested = shutdown_signal().await;
+                observed.store(requested, std::sync::atomic::Ordering::SeqCst);
+            })
+            .await
+    });
+    let requested = listening.load(std::sync::atomic::Ordering::SeqCst);
 
+    // `outcome.stopped_on_request` is the loop's view: its shutdown future
+    // resolved. That is true even when the future resolved because the signal
+    // handlers could not be registered, so logging it raw claimed a clean
+    // operator shutdown beside an exit code that says failure -- the log and the
+    // exit contradicting each other in the one place an operator reads both.
+    // Copilot on #82. What is logged now is what the exit code is derived from,
+    // with `signal_registered` there to explain a `false`.
     tracing::info!(
         ticks = outcome.ticks,
-        stopped_on_request = outcome.stopped_on_request,
+        stopped_on_request = outcome.stopped_on_request && requested,
+        signal_registered = requested,
+        failures = outcome.failures,
         "relayer stopped"
     );
-    ExitCode::SUCCESS
+
+    // A daemon that fell out of its own loop must not report success. A
+    // supervisor reads the exit code and nothing else, and a clean exit is an
+    // instruction not to restart -- which is the opposite of what a loop that
+    // ended without being asked needs. Copilot on #82.
+    //
+    // Three codes rather than two, and the third is the correction @diogofriggo
+    // brought on #83. The one condition the daemon ends its own run for is that
+    // every gateway refused for a reason no retry can change, which `RELAYER.md`
+    // correctly calls a configuration error -- and it was reported as
+    // `FAILURE`, the code the same document tells a supervisor to restart on.
+    // The supervisor would walk it into the same 403, three rounds later,
+    // forever: the crash loop `REFUSALS_BEFORE_STOPPING` exists to avoid,
+    // arrived at more slowly.
+    //
+    // A failing config *file* and a failing config *endpoint* are distinguishable
+    // at three in the morning and worth distinguishing, so the endpoint case gets
+    // its own code rather than borrowing 2. What stays true of both is that
+    // restarting will not help.
+    if outcome.stopped_on_request && requested {
+        ExitCode::SUCCESS
+    } else if outcome.endpoints_refused {
+        ExitCode::from(3)
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
-/// Resolves when the process is asked to stop.
+/// Resolves when the process is asked to stop, or when it cannot listen.
+///
+/// The `bool` distinguishes the two. Both end the run, but only one is an
+/// operator's request: a daemon that could not register its handlers stopped
+/// because it is broken, and reporting that as a clean exit tells a supervisor
+/// not to restart it. Copilot on #82.
 ///
 /// Both signals, because the two arrive from different places and mean the same
 /// thing here: SIGINT from an operator's terminal, SIGTERM from a service manager
@@ -81,7 +132,7 @@ fn main() -> ExitCode {
 /// ends up being killed instead of shut down -- the same reason
 /// `scripts/lez-sequencer.sh` stops the sequencer with SIGINT rather than a
 /// default `docker stop`.
-async fn shutdown_signal() {
+async fn shutdown_signal() -> bool {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{signal, SignalKind};
@@ -89,26 +140,29 @@ async fn shutdown_signal() {
             Ok(stream) => stream,
             Err(error) => {
                 tracing::error!(%error, "cannot listen for SIGINT");
-                return;
+                return false;
             }
         };
         let mut terminate = match signal(SignalKind::terminate()) {
             Ok(stream) => stream,
             Err(error) => {
                 tracing::error!(%error, "cannot listen for SIGTERM");
-                return;
+                return false;
             }
         };
         tokio::select! {
             _ = interrupt.recv() => tracing::info!(signal = "SIGINT", "stop requested"),
             _ = terminate.recv() => tracing::info!(signal = "SIGTERM", "stop requested"),
         }
+        true
     }
 
     #[cfg(not(unix))]
     {
         if let Err(error) = tokio::signal::ctrl_c().await {
             tracing::error!(%error, "cannot listen for ctrl-c");
+            return false;
         }
+        true
     }
 }

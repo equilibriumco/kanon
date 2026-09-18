@@ -19,6 +19,16 @@
 # of the service rather than of these feeds.
 name = "redstone-primary-prod"
 
+# The scale this service publishes at, for feeds that do not say otherwise.
+# Optional; eight if omitted, which is what redstone-primary-prod uses and what
+# FEEDS.md records.
+#
+# A feed may override it. RedStone's feeds need not share an exponent (ADR 17) and
+# the verifier carries one per feed, so a single service-wide scale would
+# reconstruct the others against the wrong one -- rejecting their signatures, or
+# finding a candidate that verifies at a value nobody meant.
+# decimals = 8
+
 # Every gateway that serves the data service above. Queried in parallel with the
 # first success taken (M4-03), so this is a redundancy list and not a fallback
 # order -- adding one lowers the chance a round is missed, it does not add
@@ -140,6 +150,7 @@ deviation_bps = 50
 # submissions have no account to write.
 [[feed]]
 id = "BTC"
+# decimals = 8   # only when this feed differs from the service default
 
 [[feed]]
 id = "ETH"

@@ -178,10 +178,17 @@ const fn classify_status(status: u16) -> Reason {
 /// operator groups by, and a count of four hides that all four were the same
 /// signer. The prose goes in `detail`, where it can be reworded without breaking
 /// anything that matched on `reason`.
-pub fn log_rejections(rejections: &[(String, PackageError)]) {
+///
+/// `gateway` is a field of its own, for the reason it is one on a fetch failure:
+/// a round may try several, and a rejection that does not say which one served
+/// the package leaves an operator unable to tell a bad gateway from a healthy
+/// fallback -- the exact question the parallel fetch exists to let them answer.
+/// Copilot on #82, making the point @diogofriggo made about `detail` on #78.
+pub fn log_rejections(gateway: &str, rejections: &[(String, PackageError)]) {
     for (feed, error) in rejections {
         let reason = Reason::from(error);
         tracing::warn!(
+            gateway = %gateway,
             feed = %feed,
             reason = reason.code(),
             transient = reason.is_transient(),

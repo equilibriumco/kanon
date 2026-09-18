@@ -144,6 +144,13 @@ pub struct Reconstructed {
 
 /// Parses a gateway's `latest` response into packages with exact values.
 ///
+/// `decimals_for` resolves the scale **per feed** rather than per service. ADR 17
+/// records that `RedStone`'s feeds need not share an exponent and the verifier's
+/// own `FeedConfig` carries one each, so a single service-wide scale would
+/// reconstruct every feed at the first one's exponent -- rejecting the others'
+/// signatures, or finding a candidate that verifies at a value nobody meant.
+/// Copilot on #82.
+///
 /// The map is keyed by the feed id the gateway filed each package under. Packages
 /// that cannot be reconstructed are left out of the result and reported in the
 /// second half of the pair, because a relayer that silently returned four signers
@@ -153,7 +160,11 @@ pub struct Reconstructed {
 ///
 /// [`serde_json::Error`] when the body is not the shape the gateway documents.
 /// Individual package failures are not errors: they are returned as rejections.
-pub fn parse_latest(body: &str, decimals: u8) -> Result<Reconstructed, serde_json::Error> {
+pub fn parse_latest(
+    body: &str,
+    wanted: impl Fn(&str) -> bool,
+    decimals_for: impl Fn(&str) -> u8,
+) -> Result<Reconstructed, serde_json::Error> {
     let served: BTreeMap<String, Vec<RawPackage>> = serde_json::from_str(body)?;
     let backend = InProgramBackend;
 
@@ -161,8 +172,24 @@ pub fn parse_latest(body: &str, decimals: u8) -> Result<Reconstructed, serde_jso
     let mut rejected: Vec<(String, PackageError)> = Vec::new();
 
     for (feed_id, packages) in served {
+        // Filtered before reconstruction, not after, and this is the whole of
+        // why the predicate exists. The gateway ignores `dataFeedIds` and serves
+        // every feed it has -- 953 of them against the live service -- and each
+        // package costs up to three signature recoveries. Reconstructing all of
+        // them to keep five is a round that spends seconds of CPU on data it
+        // throws away, and that work sits inside the future the shutdown
+        // `select!` is supposed to cancel, so a stop waits it out. Copilot on
+        // #82.
+        //
+        // The filter is on the key the gateway filed the package under, which is
+        // also the only thing known before the package is opened. A kept
+        // package's points may still name other feeds, and each is scaled at its
+        // own exponent by `scale_points`.
+        if !wanted(&feed_id) {
+            continue;
+        }
         for raw in packages {
-            match reconstruct(&feed_id, &raw, decimals, &backend) {
+            match reconstruct(&feed_id, &raw, &decimals_for, &backend) {
                 Ok(package) => kept.entry(feed_id.clone()).or_default().push(package),
                 Err(error) => rejected.push((feed_id.clone(), error)),
             }
@@ -172,10 +199,36 @@ pub fn parse_latest(body: &str, decimals: u8) -> Result<Reconstructed, serde_jso
 }
 
 /// Finds the exact integers by asking which candidate the signature agrees with.
+/// Scales every point in a package, each at **its own** feed's exponent.
+///
+/// Its own function, and the resolver rather than one number, because a package
+/// is not one feed. `dataPoints` is a list, the verifier supports multi-feed
+/// payloads, and `FeedConfig` carries an exponent each -- so scaling every point
+/// at the exponent of the feed the gateway happened to *file the package under*
+/// is only right when they all agree. Once a feed carries an override they need
+/// not, and the mis-scaled points produce a span the signature does not cover:
+/// the package is dropped as unverifiable rather than relayed wrongly, which is
+/// the safe failure but is still a feed that silently stops publishing.
+/// Copilot on #82.
+fn scale_points(
+    points: &[RawPoint],
+    decimals_for: &impl Fn(&str) -> u8,
+) -> Result<Vec<(String, u128)>, PackageError> {
+    let mut scaled: Vec<(String, u128)> = Vec::with_capacity(points.len());
+    for point in points {
+        let text = point.value.to_string();
+        let decimals = decimals_for(&point.feed_id);
+        let value = scale_decimal(&text, decimals)
+            .ok_or_else(|| PackageError::ValueMalformed(text.clone()))?;
+        scaled.push((point.feed_id.clone(), value));
+    }
+    Ok(scaled)
+}
+
 fn reconstruct<B: VerifierBackend>(
     feed_id: &str,
     raw: &RawPackage,
-    decimals: u8,
+    decimals_for: &impl Fn(&str) -> u8,
     backend: &B,
 ) -> Result<SignedPackage, PackageError> {
     use base64::Engine as _;
@@ -191,13 +244,7 @@ fn reconstruct<B: VerifierBackend>(
     let expected = parse_address(&raw.signer_address)?;
 
     // Scale once; the candidates are offsets from it.
-    let mut scaled: Vec<(String, u128)> = Vec::with_capacity(raw.data_points.len());
-    for point in &raw.data_points {
-        let text = point.value.to_string();
-        let value = scale_decimal(&text, decimals)
-            .ok_or_else(|| PackageError::ValueMalformed(text.clone()))?;
-        scaled.push((point.feed_id.clone(), value));
-    }
+    let scaled = scale_points(&raw.data_points, decimals_for)?;
 
     // The gateway's rendering may have rounded either way, so the signed integer
     // is within one of the scaled digits in either direction.
@@ -419,7 +466,60 @@ pub async fn fetch_latest(
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_address, scale_decimal, value_bytes};
+    use super::{parse_address, scale_decimal, scale_points, value_bytes, RawPoint};
+
+    fn point(feed_id: &str, value: &str) -> RawPoint {
+        RawPoint {
+            feed_id: feed_id.to_owned(),
+            value: value.parse().expect("a JSON number"),
+        }
+    }
+
+    #[test]
+    fn every_point_is_scaled_at_its_own_feeds_exponent() {
+        // A package is not one feed. Scaling every point at the exponent of the
+        // feed the gateway filed the package under is right only while they all
+        // agree, and a per-feed override is exactly the configuration that makes
+        // them disagree. Copilot on #82.
+        let decimals_for = |feed_id: &str| match feed_id {
+            "BTC" => 8,
+            "EUR" => 2,
+            _ => 0,
+        };
+        let points = [
+            point("BTC", "77756.79250808"),
+            point("EUR", "1.25"),
+            point("ODD", "42"),
+        ];
+
+        let scaled = scale_points(&points, &decimals_for).expect("every value scales");
+
+        assert_eq!(
+            scaled,
+            vec![
+                ("BTC".to_owned(), 7_775_679_250_808),
+                ("EUR".to_owned(), 125),
+                ("ODD".to_owned(), 42),
+            ],
+            "a shared exponent would have put EUR at {} and ODD at {}",
+            125_000_000_u64,
+            4_200_000_000_u64
+        );
+    }
+
+    #[test]
+    fn a_point_that_does_not_scale_names_its_own_value() {
+        let decimals_for = |_: &str| 8;
+        // Exponent notation, which the gateway really does serve -- `MOG` and
+        // `SWELL/ETH` arrive as `1e-7` and `3e-7` against the live service. The
+        // error carries the offending point's own value rather than the first
+        // one, which is what an operator needs to find it.
+        let points = [point("BTC", "1.5"), point("ETH", "1e-7")];
+        assert_eq!(
+            scale_points(&points, &decimals_for),
+            Err(super::PackageError::ValueMalformed("1e-7".to_owned()))
+        );
+    }
 
     #[test]
     fn scaling_is_by_digits_and_truncates() {

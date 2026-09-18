@@ -61,10 +61,35 @@ impl Backoff {
         // The delay is built from `u64` milliseconds and capped at `max_ms`, so
         // this cannot truncate; `as_millis` widening to `u128` is an artefact of
         // `Duration`'s interface rather than a range this can reach.
-        let full = self.delay_after(failures).as_millis() as u64;
+        let full = self.delay_after(failures).as_millis();
         let span = 10_000 - JITTER_FLOOR;
         let keep = JITTER_FLOOR + (roll as u64 * span) / (u16::MAX as u64);
-        Duration::from_millis(full * keep / 10_000)
+        // Widened before the multiply. `max_ms` is an operator's number and can
+        // sit near `u64::MAX` under a long heartbeat, and scaling by ten thousand
+        // first would panic in debug or wrap to a *short* delay in release --
+        // turning the longest back-off into the tightest loop. Copilot on #82.
+        let squeezed = full * keep as u128 / 10_000;
+        // A delay that rounds away is not a delay. `base_ms = 1` is a valid
+        // configuration -- validation refuses only zero -- and the lowest roll
+        // keeps 75% of it, which integer division floors to nothing. The first
+        // retry then ran with no pause at all: the tight loop against a dead
+        // gateway that the back-off exists to prevent, on a configuration the
+        // daemon accepts. Copilot on #82.
+        //
+        // Conditioned on `full` rather than applied always, because zero has a
+        // meaning here: `delay_after(0)` is the no-failures case, where the
+        // heartbeat paces the loop and a millisecond of back-off would be a
+        // fiction.
+        let squeezed = if full > 0 && squeezed == 0 {
+            1
+        } else {
+            squeezed
+        };
+        Duration::from_millis(if squeezed > u64::MAX as u128 {
+            u64::MAX
+        } else {
+            squeezed as u64
+        })
     }
 
     /// How long to wait after `failures` consecutive failures.
@@ -214,7 +239,36 @@ impl Streak {
 
 #[cfg(test)]
 mod tests {
-    use super::Streak;
+    use super::{Backoff, Streak};
+
+    #[test]
+    fn the_smallest_configurable_back_off_still_pauses() {
+        // `base_ms = 1` passes validation, which refuses only zero. The lowest
+        // roll keeps 75% of the delay, and 75% of one millisecond floors to
+        // nothing -- so the first retry had no pause at all and the daemon spun
+        // against a dead gateway as fast as it could open sockets. Copilot on
+        // #82. Built by hand because `Backoff::new` derives from a whole config
+        // and this is about the arithmetic, not the derivation.
+        let smallest = Backoff {
+            base_ms: 1,
+            max_ms: 1,
+        };
+        for roll in [0, 1, u16::MAX / 2, u16::MAX] {
+            assert_eq!(
+                smallest.jittered(1, roll),
+                std::time::Duration::from_millis(1),
+                "a one-millisecond back-off rounded away at roll {roll}"
+            );
+        }
+
+        // Zero keeps its meaning: no failures, so the heartbeat paces the loop
+        // and a millisecond of back-off would be a fiction.
+        assert_eq!(
+            smallest.jittered(0, 0),
+            std::time::Duration::ZERO,
+            "a round that succeeded is followed by the heartbeat, not a pause"
+        );
+    }
 
     #[test]
     fn a_streak_at_the_ceiling_stays_there_rather_than_wrapping_to_zero() {
