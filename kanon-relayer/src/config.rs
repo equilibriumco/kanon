@@ -649,27 +649,9 @@ impl RelayerConfig {
 
 /// An account id, from the hex an operator writes to the 32 bytes the chain uses.
 ///
-/// `None` for anything that is not exactly 32 bytes of hex. Length is part of the
-/// check rather than an afterthought: a 31-byte value left-padded to fit would
-/// address a different account, and the sequencer would answer about that one
-/// rather than failing.
-#[must_use]
-pub fn account_bytes(hex: &str) -> Option<[u8; 32]> {
-    if hex.len() != 64 {
-        return None;
-    }
-    let digits = hex.as_bytes();
-    let mut bytes = [0_u8; 32];
-    // Nibble by nibble rather than through `u8::from_str_radix`, which accepts a
-    // leading `+`: `"+1"` would have decoded as one, so a string of those would
-    // have passed validation and addressed an account of zeros and ones.
-    for (index, byte) in bytes.iter_mut().enumerate() {
-        let high = char::from(digits[index * 2]).to_digit(16)?;
-        let low = char::from(digits[index * 2 + 1]).to_digit(16)?;
-        *byte = u8::try_from(high * 16 + low).ok()?;
-    }
-    Some(bytes)
-}
+/// Re-exported from `kanon-chain`, which is where the wire spelling lives now
+/// that the CLI needs it too.
+pub use kanon_chain::account_bytes;
 
 /// Whether a gateway URL is one we will fetch from.
 ///

@@ -85,34 +85,23 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 # raw digits are what `gateway::reconstruct` scales.
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 
-# LEZ's transaction types and its signing, for the submission M4 never scheduled.
-#
-# `lee` and **not** `common`, and the line between them is measured rather than
-# guessed: `lee` adds 49 packages and no git source `deny.toml` marks
-# `# harness-only`, while `common` -- which owns the `LeeTransaction` envelope --
-# pulls the whole Bedrock node, 473 packages to 756, and every harness-only
-# source with it, even with default features off. `traceability/tests/source_boundary.rs`
-# keeps those out of every lockfile for something delivered, and the relayer is
-# delivered.
-#
-# So the cryptography is LEZ's own -- message construction, the witness set, the
-# signature -- and the only thing hand-rolled is the envelope `common` would have
-# wrapped it in, which is a borsh encoding behind base64 rather than a format to
-# guess at. `kanon-relayer/src/chain.rs` has the whole argument, and an
-# end-to-end test asserts our encoding equals `common`'s where `common` exists.
-lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.0" }
+# The sequencer transport and the signed transaction, shared with the CLI rather
+# than written twice. `kanon-chain/Cargo.toml` records why it is a crate: two
+# hand-rolled envelopes can drift, and the whole argument for hand-rolling one is
+# that a single end-to-end test pins it against `common`'s.
+kanon-chain = { path = "../kanon-chain", version = "0.1.0" }
 
-# `Nonce`, which `lee` does not re-export. Same tag, character for character, for
-# the reason the root manifest gives: cargo does not unify a `tag` source with a
-# `rev` source even when both name one commit. Already in the graph through `lee`
-# and through `kanon-sdk`, so it adds no package.
+# `Nonce`, which the round hands to `kanon-chain` per submission.
 lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.0" }
 
-# What that envelope is encoded with, at the version LEZ's own graph resolves.
-borsh = "1.8.0"
+# `ProgramId` and `AccountId`, which the round derives accounts with.
+lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.0" }
 
-# Signatures arrive base64, and so does a transaction on its way to the sequencer.
+# Signatures arrive base64.
 base64 = "0.22"
+
+# Decoding the published price account.
+borsh = "1.8.0"
 
 # Account ids go on the sequencer's wire as base58, which is how LEZ's `AccountId`
 # serialises itself and what `TESTNET.md` tells an operator to paste into `curl`.

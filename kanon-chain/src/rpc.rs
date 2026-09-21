@@ -23,7 +23,8 @@
 //!
 //! # What a balance means at the pinned LEZ
 //!
-//! Nothing spends it. See [`crate::wallet`] for the whole of that argument; the
+//! Nothing spends it. See `kanon-relayer`'s `wallet` module for the whole of that
+//! argument; the
 //! short version is that no released LEZ has fees, so the number this reads does
 //! not move because of anything the relayer does. It is read anyway, because a
 //! relayer that learns its wallet is empty by having submissions rejected has
@@ -35,7 +36,7 @@ use serde::Deserialize;
 
 /// Why a balance could not be read.
 ///
-/// Every variant names the sequencer, for the reason [`crate::gateway::FetchError`]
+/// Every variant names the sequencer, for the reason the relayer's `FetchError`
 /// names the gateway: an operator reading this at 3am is about to ask which
 /// endpoint, and a message that does not say is unactionable.
 #[derive(Debug, thiserror::Error)]
@@ -64,7 +65,7 @@ pub enum BalanceError {
 impl BalanceError {
     /// The stable code, emitted as the `reason` field.
     ///
-    /// Pinned by a test for the reason [`crate::reject::Reason`]'s codes are: an
+    /// Pinned by a test for the reason the relayer's reject codes are: an
     /// alert built on one of these strings breaks silently if it is renamed.
     ///
     /// Not `const`, because the transport arm has to ask `reqwest` which kind of
@@ -159,10 +160,10 @@ struct Refusal {
 /// a base58 `Display`) and what `TESTNET.md` tells an operator to paste into
 /// `curl`. The configuration takes it as hex, because that is how `TESTNET.md`
 /// publishes the addresses and how `program_id` is already spelled beside it --
-/// [`crate::config::account_bytes`] is the one place the two meet.
+/// [`crate::account_bytes`] is the one place the two meet.
 ///
 /// `timeout` is a parameter rather than a property of the client for the reason
-/// [`crate::gateway::fetch_latest`]'s is: `reqwest` applies none, and a sequencer
+/// the relayer's gateway fetch is: `reqwest` applies none, and a sequencer
 /// that accepts the connection and goes quiet would otherwise hold a tick open
 /// for as long as the socket stays up.
 ///
@@ -497,7 +498,7 @@ mod tests {
     const ADMIN_BASE58: &str = "78Skt7EQTvVwfWVYnA1XMjghv3aUR1V5wgQAfVLKJZG5";
 
     fn admin() -> [u8; 32] {
-        crate::config::account_bytes(ADMIN_HEX).expect("the published address is 32 hex bytes")
+        crate::account_bytes(ADMIN_HEX).expect("the published address is 32 hex bytes")
     }
 
     #[test]

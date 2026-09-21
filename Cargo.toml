@@ -53,6 +53,11 @@ exclude = [
   # `deny.toml` does not allow the product. `e2e/Cargo.toml` has the numbers.
   "e2e",
 
+  # The sequencer transport and the signed transaction, shared by the relayer and
+  # the CLI. Excluded for the reason they are: it carries `reqwest` and `lee`,
+  # neither reachable from anything Kanon ships on chain.
+  "kanon-chain",
+
   # The relayer daemon. Excluded for the same reason and a different dependency:
   # it fetches over HTTPS and runs an async loop, so it wants tokio and an HTTP
   # stack. Neither is reachable from anything Kanon ships on chain, and adding

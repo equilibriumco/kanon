@@ -33,20 +33,21 @@
 //! decided, which Copilot checked against the code on #82 and found false.
 #![forbid(unsafe_code)]
 
-pub mod chain;
 pub mod config;
 pub mod gateway;
 pub mod reject;
 pub mod retry;
-pub mod submit;
 pub mod triggers;
 pub mod wallet;
 
 use std::future::Future;
 
-pub use chain::BalanceError;
+pub use kanon_chain::{account_bytes, BalanceError};
+
 pub use config::{ConfigError, RelayerConfig};
 pub use gateway::{Answered, FetchError, PackageError, Reconstructed, RoundFailed, SignedPackage};
+/// The sequencer transport, shared with the CLI rather than written twice.
+pub use kanon_chain::{self as chain, submit};
 pub use reject::Reason;
 pub use retry::{Backoff, Jitter, Streak};
 pub use triggers::{Decision, Published, Triggers, Q64};
