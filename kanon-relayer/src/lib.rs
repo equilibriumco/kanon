@@ -217,6 +217,44 @@ fn candidate_price(
         .map(triggers::Q64::from_q64_64)
 }
 
+/// What is left of the round's budget, or `None` when it is spent.
+///
+/// The gateway loop has been bounded by one deadline since the fallback was
+/// added; the chain phase was not, and that made `RoundOutlastsPoll` promise a
+/// bound validation could no longer provide. With F feeds the round could spend
+/// `2 + 2F` timeouts inside an interval budgeted one. @diogofriggo on #84.
+fn remaining(deadline: tokio::time::Instant) -> Option<std::time::Duration> {
+    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+    (!left.is_zero()).then_some(left)
+}
+
+/// What the round knows about the signer's nonce.
+///
+/// Three states because an operator acts differently on each: nothing to submit
+/// with, a sequencer that would not say, and a number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SignerNonce {
+    /// No `[signer]` section. The default, and not a fault.
+    NotConfigured,
+    /// A signer is configured and the nonce could not be established.
+    Unreadable,
+    /// The next nonce to sign with.
+    At(u128),
+}
+
+/// One feed's submission, as the round assembled it.
+///
+/// A struct rather than six parameters, which is the shape clippy asks for and
+/// also the shape that stops `feed` and `feed_id` -- a label and 32 bytes of the
+/// same name -- being passed in the wrong order.
+struct Due<'a> {
+    feed: &'a str,
+    feed_id: [u8; 32],
+    packages: &'a [gateway::SignedPackage],
+    decision: triggers::Decision,
+    nonce: u128,
+}
+
 /// Consecutive endpoint-refusing rounds before the daemon stops itself.
 ///
 /// Not one, and that is the whole point. The shipped example configures two
@@ -482,7 +520,7 @@ impl Relayer {
             );
             return outcome;
         };
-        let Some(now_ms) = self.chain_now_ms(client).await else {
+        let Some(now_ms) = self.chain_now_ms(client, deadline).await else {
             // A failed round rather than a successful one that decided nothing,
             // and `assessed` deliberately stays zero. The packages reconstructed,
             // but nothing was *assessed*: without the chain's time there is no
@@ -493,6 +531,20 @@ impl Relayer {
             return outcome;
         };
         let triggers = triggers::Triggers::new(&self.config);
+
+        // One nonce read for the whole round, incremented locally as submissions
+        // are accepted. Read per feed, two feeds due in the same round collide:
+        // the first transaction is only in the mempool when the second read
+        // happens, so unless `getAccountsNonces` counts pending transactions the
+        // second reuses the nonce and the block builder drops it -- invisibly,
+        // because `Ok` from `sendTransaction` means queued rather than executed.
+        // Incrementing locally sidesteps the question of which way the sequencer
+        // behaves rather than betting on it. @diogofriggo on #84.
+        //
+        // It also takes two of the three per-feed round trips out of the round,
+        // which is half of why the round was no longer bounded by anything
+        // validation checks.
+        let mut nonce = self.next_nonce(client, deadline).await;
         for feed in &self.config.feeds {
             let Some(packages) = reconstructed.kept.get(&feed.id) else {
                 tracing::warn!(
@@ -519,11 +571,26 @@ impl Relayer {
             // version calling `decide` with a zero candidate, no published price
             // and a zero clock, so every feed came back `FirstPublication`
             // whatever the packages said. Both reads are real now.
-            let decision = triggers.decide(
-                self.published(client, program, &feed_id).await,
-                candidate,
-                now_ms,
-            );
+            //
+            // A read that *fails* skips the feed rather than deciding without it.
+            // `decide` maps a missing published price to `FirstPublication`, so
+            // treating an unreadable account as "nothing published" turns a
+            // sequencer wobble into a submission per feed per poll.
+            // @diogofriggo on #84.
+            let published = match self.published(client, program, &feed_id, deadline).await {
+                Ok(published) => published,
+                Err(error) => {
+                    tracing::warn!(
+                        feed = %feed.id,
+                        reason = error.code(),
+                        detail = %error,
+                        "the price account could not be read, so this feed is not decided \
+                         this round"
+                    );
+                    continue;
+                }
+            };
+            let decision = triggers.decide(published, candidate, now_ms);
 
             if !decision.submits() {
                 tracing::info!(
@@ -535,8 +602,48 @@ impl Relayer {
             }
             outcome.due = outcome.due.saturating_add(1);
 
-            self.submit(client, program, &feed.id, &feed_id, packages, decision)
-                .await;
+            // Three states rather than two, and the distinction is the
+            // operator's: "no signer" is the configured default and "no nonce" is
+            // a sequencer they should go and look at. Collapsing them reported a
+            // fault for the ordinary case, which a test caught.
+            let next = match nonce {
+                SignerNonce::At(next) => next,
+                SignerNonce::NotConfigured => {
+                    tracing::info!(
+                        feed = %feed.id,
+                        decision = decision.code(),
+                        packages = packages.len(),
+                        reason = "no_signer_configured",
+                        "a submission is due and no [signer] is configured, so nothing was sent"
+                    );
+                    continue;
+                }
+                SignerNonce::Unreadable => {
+                    tracing::warn!(
+                        feed = %feed.id,
+                        decision = decision.code(),
+                        reason = "no_nonce_this_round",
+                        "a submission is due and the signer's nonce is unknown, so nothing \
+                         was sent"
+                    );
+                    continue;
+                }
+            };
+
+            let due = Due {
+                feed: &feed.id,
+                feed_id,
+                packages,
+                decision,
+                nonce: next,
+            };
+            if self.submit(client, program, &due, deadline).await {
+                // Only a transaction the sequencer took consumes one. A refused
+                // send left the nonce unspent, and skipping it would strand every
+                // later submission in the round behind a gap the chain will not
+                // accept.
+                nonce = SignerNonce::At(next.saturating_add(1));
+            }
         }
         outcome
     }
@@ -595,6 +702,66 @@ impl Relayer {
         }
     }
 
+    /// The signer's next nonce, or `None` when no `[signer]` is configured.
+    ///
+    /// Read once per round rather than once per submission; see the call site for
+    /// why that is a correctness matter and not only a saved round trip.
+    ///
+    /// # Errors
+    ///
+    /// [`BalanceError`] when the sequencer could not be reached. A round that
+    /// cannot learn the nonce submits nothing and says so per due feed.
+    async fn next_nonce(
+        &self,
+        client: &reqwest::Client,
+        deadline: tokio::time::Instant,
+    ) -> SignerNonce {
+        let key = match self.config.signing_key() {
+            Ok(Some(key)) => key,
+            Ok(None) => return SignerNonce::NotConfigured,
+            Err(error) => {
+                tracing::error!(
+                    reason = "signer_key_unusable",
+                    detail = %error,
+                    "the signing key cannot be read, so nothing can be submitted"
+                );
+                return SignerNonce::Unreadable;
+            }
+        };
+        let Ok(signer) = submit::signing_account(&key) else {
+            tracing::error!(
+                reason = "submission_key_invalid",
+                "the signing key is not a secp256k1 scalar"
+            );
+            return SignerNonce::Unreadable;
+        };
+
+        match chain::account_nonces(
+            client,
+            &self.config.chain.sequencer_url,
+            std::slice::from_ref(&signer),
+            match remaining(deadline) {
+                Some(left) => left,
+                None => return SignerNonce::Unreadable,
+            },
+        )
+        .await
+        {
+            Ok(nonces) => nonces
+                .first()
+                .copied()
+                .map_or(SignerNonce::Unreadable, SignerNonce::At),
+            Err(error) => {
+                tracing::warn!(
+                    reason = error.code(),
+                    detail = %error,
+                    "the signer's nonce could not be read, so nothing is submitted this round"
+                );
+                SignerNonce::Unreadable
+            }
+        }
+    }
+
     /// Builds, signs and sends one feed's submission.
     ///
     /// Silent-but-for-a-line when no `[signer]` is configured: the daemon reads
@@ -611,11 +778,17 @@ impl Relayer {
         &self,
         client: &reqwest::Client,
         program: lee::ProgramId,
-        feed: &str,
-        feed_id: &[u8; 32],
-        packages: &[gateway::SignedPackage],
-        decision: triggers::Decision,
-    ) {
+        due: &Due<'_>,
+        deadline: tokio::time::Instant,
+    ) -> bool {
+        let Due {
+            feed,
+            feed_id,
+            packages,
+            decision,
+            nonce,
+        } = due;
+        let (decision, nonce) = (*decision, *nonce);
         let key = match self.config.signing_key() {
             Ok(Some(key)) => key,
             Ok(None) => {
@@ -626,7 +799,7 @@ impl Relayer {
                     reason = "no_signer_configured",
                     "a submission is due and no [signer] is configured, so nothing was sent"
                 );
-                return;
+                return false;
             }
             Err(error) => {
                 tracing::error!(
@@ -635,7 +808,7 @@ impl Relayer {
                     detail = %error,
                     "a submission is due and the signing key cannot be read"
                 );
-                return;
+                return false;
             }
         };
 
@@ -643,71 +816,61 @@ impl Relayer {
             Ok(account) => account,
             Err(error) => {
                 tracing::error!(feed = %feed, reason = error.code(), detail = %error, "bad key");
-                return;
+                return false;
             }
         };
 
-        let nonces = match chain::account_nonces(
-            client,
-            &self.config.chain.sequencer_url,
-            std::slice::from_ref(&signer),
-            self.config.fetch_timeout(),
-        )
-        .await
+        let _ = signer;
+
+        let call = kanon_sdk::call::submit_price(&program, feed_id, gateway::payload(packages));
+        let transaction =
+            match submit::signed(program, &call, vec![lee_core::account::Nonce(nonce)], &key) {
+                Ok(transaction) => transaction,
+                Err(error) => {
+                    tracing::error!(
+                        feed = %feed,
+                        reason = error.code(),
+                        detail = %error,
+                        "the submission could not be built"
+                    );
+                    return false;
+                }
+            };
+
+        let Some(left) = remaining(deadline) else {
+            tracing::warn!(
+                feed = %feed,
+                reason = "round_deadline_exhausted",
+                "the round ran out of time before this submission could be sent"
+            );
+            return false;
+        };
+
+        match chain::send_transaction(client, &self.config.chain.sequencer_url, &transaction, left)
+            .await
         {
-            Ok(nonces) => nonces,
+            Ok(hash) => {
+                tracing::info!(
+                    feed = %feed,
+                    decision = decision.code(),
+                    packages = packages.len(),
+                    nonce,
+                    hash = %hash,
+                    "submission accepted into the mempool; whether it executed is the next \
+                     round's read"
+                );
+                true
+            }
             Err(error) => {
                 tracing::warn!(
                     feed = %feed,
+                    decision = decision.code(),
                     reason = error.code(),
                     detail = %error,
-                    "the signer's nonce could not be read, so nothing was sent"
+                    "the submission was not accepted"
                 );
-                return;
+                false
             }
-        };
-
-        let call = kanon_sdk::call::submit_price(&program, feed_id, gateway::payload(packages));
-        let transaction = match submit::signed(
-            program,
-            &call,
-            nonces.into_iter().map(lee_core::account::Nonce).collect(),
-            &key,
-        ) {
-            Ok(transaction) => transaction,
-            Err(error) => {
-                tracing::error!(
-                    feed = %feed,
-                    reason = error.code(),
-                    detail = %error,
-                    "the submission could not be built"
-                );
-                return;
-            }
-        };
-
-        match chain::send_transaction(
-            client,
-            &self.config.chain.sequencer_url,
-            &transaction,
-            self.config.fetch_timeout(),
-        )
-        .await
-        {
-            Ok(hash) => tracing::info!(
-                feed = %feed,
-                decision = decision.code(),
-                packages = packages.len(),
-                hash = %hash,
-                "submission accepted into the mempool; whether it executed is the next round's read"
-            ),
-            Err(error) => tracing::warn!(
-                feed = %feed,
-                decision = decision.code(),
-                reason = error.code(),
-                detail = %error,
-                "the submission was not accepted"
-            ),
         }
     }
 
@@ -716,12 +879,16 @@ impl Relayer {
     /// The host's clock is not this. A price is stale against the chain's time,
     /// and a relayer deciding a heartbeat against its own would drift from the
     /// program that judges it -- ADR 13 is the whole argument.
-    async fn chain_now_ms(&self, client: &reqwest::Client) -> Option<u64> {
+    async fn chain_now_ms(
+        &self,
+        client: &reqwest::Client,
+        deadline: tokio::time::Instant,
+    ) -> Option<u64> {
         let data = chain::account_data(
             client,
             &self.config.chain.sequencer_url,
             &kanon_clock::CLOCK_ACCOUNT_ID,
-            self.config.fetch_timeout(),
+            remaining(deadline)?,
         )
         .await
         .map_err(|error| {
@@ -747,16 +914,22 @@ impl Relayer {
 
     /// What the chain already publishes for a feed, if anything.
     ///
-    /// `None` for an account nothing has written, which is the first-publication
-    /// case rather than a failure. A read that *fails* is also `None` and is
-    /// logged: deciding against an unknown published price would submit on every
-    /// tick.
+    /// `Ok(None)` for an account nothing has written, which is the
+    /// first-publication case rather than a failure.
+    ///
+    /// A read that *fails* is an `Err`, and the caller skips the feed. It used to
+    /// be `None` too, under a doc comment saying that deciding against an unknown
+    /// published price would submit on every tick -- which is exactly what it
+    /// then did, because `decide` maps `None` to `FirstPublication`. A sequencer
+    /// wobble became a submission per feed per poll, at the moment the chain is
+    /// least able to absorb it. @diogofriggo on #84.
     async fn published(
         &self,
         client: &reqwest::Client,
         program: lee::ProgramId,
         feed_id: &[u8; 32],
-    ) -> Option<triggers::Published> {
+        deadline: tokio::time::Instant,
+    ) -> Result<Option<triggers::Published>, BalanceError> {
         use borsh::BorshDeserialize as _;
 
         let feed = kanon_sdk::feed_account_id(&program, feed_id);
@@ -766,24 +939,21 @@ impl Relayer {
             client,
             &self.config.chain.sequencer_url,
             price.value(),
-            self.config.fetch_timeout(),
+            remaining(deadline).ok_or_else(|| BalanceError::Malformed {
+                url: self.config.chain.sequencer_url.clone(),
+                detail: "the round ran out of time before this feed".to_owned(),
+            })?,
         )
-        .await
-        .map_err(|error| {
-            tracing::warn!(
-                reason = error.code(),
-                detail = %error,
-                "the price account could not be read"
-            );
-        })
-        .ok()??;
+        .await?;
 
-        aggregator_program::kanon_idl::OraclePriceAccount::try_from_slice(&data)
-            .ok()
-            .map(|published| triggers::Published {
-                price: Q64::from_q64_64(published.price),
-                at_ms: published.timestamp,
-            })
+        Ok(data.and_then(|data| {
+            aggregator_program::kanon_idl::OraclePriceAccount::try_from_slice(&data)
+                .ok()
+                .map(|published| triggers::Published {
+                    price: Q64::from_q64_64(published.price),
+                    at_ms: published.timestamp,
+                })
+        }))
     }
 
     /// Runs until `shutdown` resolves.
@@ -853,7 +1023,7 @@ impl Relayer {
         // heartbeat` was always true by the time it looked and `decide` returned
         // `Heartbeat` before it ever examined the price move. Looking more often
         // than publishing is the whole point of a deviation threshold.
-        let heartbeat = std::time::Duration::from_millis(self.config.poll_ms());
+        let poll = std::time::Duration::from_millis(self.config.poll_ms());
         // Immediately, not after a heartbeat. A daemon that waited one would be
         // silent for a quarter of an hour after a crash on F7's heartbeat, which
         // is exactly the window the restart was supposed to close -- Copilot on
@@ -979,7 +1149,7 @@ impl Relayer {
                         // answer and not a spin: the round itself takes real
                         // time, and validation keeps its budget inside the
                         // heartbeat in the first place.
-                        fired_at + heartbeat
+                        fired_at + poll
                     };
                 }
             }

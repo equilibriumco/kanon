@@ -165,6 +165,7 @@ Off unless `[signer]` is configured. See **Submitting, and how to turn it on**.
 | code | what happened | what to do |
 | --- | --- | --- |
 | `no_signer_configured` | A submission was due and no `[signer]` is configured, so nothing was sent. | Nothing. This is the default. |
+| `no_nonce_this_round` | A submission was due and the signer's nonce could not be read, so nothing was sent. | Check the sequencer. The round logs the read's own reason beside this. |
 | `signer_key_unusable` | The key file could not be read, or is readable by somebody other than its owner. | Rotate the key, then `chmod 600`. |
 | `submission_key_invalid` | The key file's 32 bytes are not a secp256k1 scalar. | Generate a real key. |
 | `submission_instruction_malformed` | The instruction would not encode. | A bug here, not a configuration error. |

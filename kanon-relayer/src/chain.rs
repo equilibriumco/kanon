@@ -103,13 +103,12 @@ impl BalanceError {
     }
 }
 
-/// The JSON-RPC method that answers with an account's balance.
+/// The method that answers with an account's balance.
 ///
 /// A method of its own on the sequencer -- `getAccountBalance(AccountId) -> u128`
 /// -- rather than a field picked out of `getAccount`. Both work; this one is a
 /// number rather than a whole account, so nothing here has to agree with LEZ's
 /// account encoding to read it.
-/// The method that answers with an account's balance.
 const BALANCE: &str = "getAccountBalance";
 /// The method that answers with an account, data included.
 const ACCOUNT: &str = "getAccount";
@@ -206,7 +205,7 @@ fn balance_from(url: &str, result: &serde_json::Value) -> Result<u128, BalanceEr
 /// The next nonce for each account, in the order asked.
 ///
 /// `u128` because that is what `lee_core::account::Nonce` wraps, not because a
-/// nonce needs the width./// The next nonce for each account, in the order asked.
+/// nonce needs the width.
 ///
 /// One per **signer**, not one per account in the transaction: a nonce for every
 /// account gets `InvalidInput("Mismatch between number of nonces and
@@ -265,16 +264,23 @@ pub async fn account_data(
     )
     .await?;
 
-    let data: Vec<u8> = serde_json::from_value(
-        result
-            .get("data")
-            .cloned()
-            .unwrap_or(serde_json::Value::Array(Vec::new())),
-    )
-    .map_err(|error| BalanceError::Malformed {
-        url: sequencer_url.to_owned(),
-        detail: format!("the account's data is not bytes: {error}"),
-    })?;
+    // The `data` key is required, not defaulted. Falling back to an empty array
+    // made a `result` that is not an account at all -- a proxy's page, a null --
+    // read as an account that exists and is empty, which is the first-publication
+    // case and therefore a submission. @diogofriggo on #84, and it is the same
+    // conflation the envelope check in `parse_answer` exists to refuse.
+    let Some(field) = result.get("data") else {
+        return Err(BalanceError::Malformed {
+            url: sequencer_url.to_owned(),
+            detail: format!("the result carries no `data`, so it is not an account: {result}"),
+        });
+    };
+
+    let data: Vec<u8> =
+        serde_json::from_value(field.clone()).map_err(|error| BalanceError::Malformed {
+            url: sequencer_url.to_owned(),
+            detail: format!("the account's data is not bytes: {error}"),
+        })?;
 
     Ok((!data.is_empty()).then_some(data))
 }
