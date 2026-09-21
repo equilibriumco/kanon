@@ -3353,6 +3353,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "kanon-chain"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "borsh",
+ "bs58",
+ "kanon-sdk",
+ "lee",
+ "lee_core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+ "tokio",
+]
+
+[[package]]
 name = "kanon-clock"
 version = "0.1.0"
 dependencies = [
@@ -3407,6 +3424,7 @@ dependencies = [
  "base64 0.22.1",
  "borsh",
  "bs58",
+ "kanon-chain",
  "kanon-clock",
  "kanon-sdk",
  "lee",
