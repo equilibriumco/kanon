@@ -12,6 +12,13 @@
 //! code is the machine-readable part either way**: a script that only checks
 //! status never has to parse anything.
 //!
+//! `--json` covers failures too, and that is deliberate rather than incidental.
+//! Exit 3 -- "the chain answered and there is nothing there" -- is a *normal*
+//! answer to a script's question, so "prints a JSON object under `--json`" and
+//! "prints a sentence under `--json`" would be two contracts for one flag.
+//! Under the flag a failure is `{"error": ..., "code": ...}` on stderr; without
+//! it, a sentence. @diogofriggo on #85.
+//!
 //! # What the exit codes mean
 //!
 //! Borrowed from the relayer's, because an operator running both should not have
@@ -23,6 +30,13 @@
 //! | 1 | the chain or the network would not cooperate; retrying may help |
 //! | 2 | the arguments or the key were wrong; retrying will not help |
 //! | 3 | the chain answered and there is nothing there |
+//! | 4 | a bug in `kanon`: it produced an answer it could not render |
+//!
+//! 4 exists so the other three stay true. There was one reachable-in-principle
+//! path -- a `serde_json` failure on the `--json` rendering -- reported as 2,
+//! which told a caller their arguments were wrong when they were not. No input
+//! reaches it today, and that is the point: an exit table presented as an
+//! interface should not carry an arm that says something false.
 //!
 //! 3 is separate from 2 because the two are not alike to a caller. A feed that
 //! has never published is a true answer to the question asked -- and a feed
@@ -69,6 +83,10 @@ enum Failure {
     /// The chain answered, and there is nothing there.
     #[error("{0}")]
     Absent(String),
+
+    /// `kanon` itself. Not the caller's doing, and not retryable.
+    #[error("{0}")]
+    Bug(String),
 }
 
 impl Failure {
@@ -77,6 +95,7 @@ impl Failure {
             Self::Chain(_) => 1,
             Self::Refused(_) => 2,
             Self::Absent(_) => 3,
+            Self::Bug(_) => 4,
         }
     }
 }
@@ -106,8 +125,32 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => {
-            eprintln!("kanon: {failure}");
+            report(&failure, cli.json);
             ExitCode::from(failure.code())
         }
+    }
+}
+
+/// Puts a failure where the caller asked for its output.
+///
+/// stderr under both renderings, so a script redirecting stdout still gets the
+/// answer on the channel it expects and the diagnosis on the other. The JSON
+/// carries the exit code as a field as well, because a shell pipeline that reads
+/// the object has often already lost `$?`.
+///
+/// The message goes through `serde_json::Value`, whose `Display` is infallible,
+/// rather than through `to_string`, which returns a `Result`. The one thing this
+/// must not do is fail to render a failure -- and escaping a string by hand to
+/// avoid that would be the worse of the two, since a message carrying a quote or
+/// a newline is exactly what a diagnostic does carry.
+fn report(failure: &Failure, json: bool) {
+    if json {
+        eprintln!(
+            "{{\n  \"error\": {},\n  \"code\": {}\n}}",
+            serde_json::Value::String(failure.to_string()),
+            failure.code()
+        );
+    } else {
+        eprintln!("kanon: {failure}");
     }
 }

@@ -61,12 +61,26 @@ pub async fn run(args: &Args, json: bool) -> Result<(), Failure> {
         ))
     })?;
 
-    let feed_id = padded_feed_id(&args.feed).ok_or_else(|| {
+    let feed_id = kanon_chain::padded_feed_id(&args.feed).ok_or_else(|| {
         Failure::Refused(format!(
             "the feed id {:?} is longer than the 32 bytes it is padded into on chain",
             args.feed
         ))
     })?;
+
+    // The same rule the daemon holds its sequencer to, and for the same reason:
+    // the account id on the wire says which feed is being asked about to whoever
+    // is on the path. A read-only command discloses that no less than a write
+    // does. Refused here rather than at the first request, because `--sequencer`
+    // also arrives from `KANON_SEQUENCER_URL`, where a typo is easy and invisible.
+    // @diogofriggo on #85.
+    if !kanon_chain::is_transport_secure(&args.sequencer) {
+        return Err(Failure::Refused(format!(
+            "the sequencer {:?} is not one this will talk to: https anywhere, or http on \
+             loopback only, and credentials in the URL are refused under either",
+            args.sequencer
+        )));
+    }
 
     let feed_account = kanon_sdk::feed_account_id(&program, &feed_id);
     let price_account = kanon_sdk::price_account_id(&program, &feed_account);
@@ -104,10 +118,14 @@ pub async fn run(args: &Args, json: bool) -> Result<(), Failure> {
     };
 
     if json {
+        // Not `Failure::Refused`, which is exit 2 -- "the arguments or the key
+        // were wrong". A struct of `String` and `u64` that will not serialise is
+        // neither, and the exit table is an interface, so it must not carry an
+        // arm that says something false. @diogofriggo on #85.
         println!(
             "{}",
             serde_json::to_string_pretty(&published)
-                .map_err(|error| Failure::Refused(error.to_string()))?
+                .map_err(|error| Failure::Bug(format!("the answer would not render: {error}")))?
         );
     } else {
         println!("feed       {}", published.feed);
@@ -117,20 +135,6 @@ pub async fn run(args: &Args, json: bool) -> Result<(), Failure> {
         println!("observed   {} ms", published.timestamp_ms);
     }
     Ok(())
-}
-
-/// A feed id as the chain names it: right-padded into 32 bytes.
-///
-/// `None` for one that does not fit, rather than a silent truncation that would
-/// query a different account and report *its* price as this feed's.
-fn padded_feed_id(id: &str) -> Option<[u8; 32]> {
-    let bytes = id.as_bytes();
-    if bytes.len() > 32 {
-        return None;
-    }
-    let mut out = [0_u8; 32];
-    out[..bytes.len()].copy_from_slice(bytes);
-    Some(out)
 }
 
 fn hex(bytes: &[u8; 32]) -> String {
@@ -164,7 +168,7 @@ fn decimal(raw: u128) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{decimal, padded_feed_id};
+    use super::decimal;
 
     #[test]
     fn a_q64_64_renders_as_the_value_stored_rather_than_the_nearest_float() {
@@ -185,17 +189,5 @@ mod tests {
             "0.1",
             "rounding to the nearest float is what this renderer exists to avoid"
         );
-    }
-
-    #[test]
-    fn a_feed_id_too_long_to_store_is_refused_rather_than_truncated() {
-        assert_eq!(
-            padded_feed_id("BTC").map(|id| id[..3].to_vec()),
-            Some(b"BTC".to_vec())
-        );
-        assert!(padded_feed_id(&"X".repeat(32)).is_some());
-        // Truncating would query a different account and report its price as
-        // this feed's.
-        assert!(padded_feed_id(&"X".repeat(33)).is_none());
     }
 }

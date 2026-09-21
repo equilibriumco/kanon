@@ -65,6 +65,14 @@ exclude = [
   # workspace whose whole job is to stay auditable -- the cost `[M2-19:01]`
   # measures. `kanon-relayer/Cargo.toml` has the numbers.
   "kanon-relayer",
+
+  # The operator and user CLI. Excluded for the reason `kanon-chain` is, which
+  # it depends on: the sequencer transport it reaches through carries `reqwest`
+  # and `lee`. It was missing from this list while having its own `[workspace]`
+  # and its own lockfile, which was harmless -- `members` is explicit -- but this
+  # list reads as the register of separate workspaces and why, so a hole in it is
+  # a hole in the register. @diogofriggo on #85.
+  "kanon-cli",
 ]
 
 [workspace.package]

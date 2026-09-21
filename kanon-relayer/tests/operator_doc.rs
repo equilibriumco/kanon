@@ -9,7 +9,7 @@
 //!
 //! So the table is checked rather than trusted, the way `tests/example_config.rs`
 //! checks the shipped configuration. The scan is deliberately crude -- two
-//! patterns over the crate's own sources -- and that is why `BalanceError::code`
+//! patterns over the crate's own sources -- and that is why `RpcError::code`
 //! is a `match` rather than an `if` chain: every code in the crate is reachable
 //! by one of these two shapes, so the check cannot be evaded by accident.
 

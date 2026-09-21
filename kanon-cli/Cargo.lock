@@ -2222,11 +2222,10 @@ version = "0.1.0"
 dependencies = [
  "aggregator-program",
  "borsh",
+ "bs58",
  "clap",
  "kanon-chain",
  "kanon-sdk",
- "lee",
- "lee_core",
  "serde",
  "serde_json",
  "thiserror 2.0.20",

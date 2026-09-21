@@ -132,6 +132,7 @@ fails the build.
 | code | what happened | what to do |
 | --- | --- | --- |
 | `feed_not_served` | A configured feed had no usable package this round. | Nothing, unless it persists. Check the feed id against `FEEDS.md`. |
+| `feed_id_too_long` | A feed id is longer than the 32 bytes it is padded into on chain, so no account derives from it. | Unreachable through the config loader, which refuses it as `FeedIdTooLong`; if you see it, a caller built a config without validating it. |
 | `gateway_body_malformed` | A gateway's response was not the documented shape. | Nothing immediately; the round tries the others. Persistent means their API moved. |
 | `gateway_served_no_usable_feed` | A gateway parsed but carried nothing for any configured feed. | As above. |
 | `no_gateway_served_a_usable_body` | Every gateway failed or served something unreadable. | Check `verdict` on the same line before acting. |
@@ -214,7 +215,8 @@ Off unless `[wallet]` is configured. See **A balance nothing spends** below.
 | `sequencer_transport_failed` | Neither of the above — a TLS handshake, or a body that would not decode. | Check the endpoint is a sequencer. |
 | `sequencer_status` | The sequencer answered a non-success status. | Check the URL and the sequencer's health. |
 | `sequencer_answer_malformed` | The answer was not a JSON-RPC result the call can use -- wrong envelope, a `sendTransaction` result that is not a hash, or over 64 KiB. | Check the URL points at a sequencer and not at a proxy. |
-| `sequencer_refused_the_call` | The sequencer refused `getAccountBalance`. | Check the account exists on that chain. |
+| `sequencer_refused_the_call` | The sequencer refused the call -- the balance read, an account read, the nonce read or the send. | Check the account exists on that chain, and that the sequencer serves the method. |
+| `https_client_unbuildable` | The TLS stack would not build, so no endpoint can be reached. Said once, at startup, and the daemon stops. | A broken system certificate store or a platform without one. Nothing in the configuration causes this. |
 
 A balance that cannot be read is a **warning and nothing more**. The sequencer is
 not the price path, and an unreadable balance is not an empty one.
