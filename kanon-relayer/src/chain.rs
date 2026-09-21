@@ -50,10 +50,10 @@ pub enum BalanceError {
     #[error("{url}: answered {status}")]
     Status { url: String, status: u16 },
 
-    #[error("{url}: the answer was not a JSON-RPC result carrying a balance: {detail}")]
+    #[error("{url}: the answer was not a JSON-RPC result this call can use: {detail}")]
     Malformed { url: String, detail: String },
 
-    #[error("{url}: the sequencer refused getAccountBalance: {message} (code {code})")]
+    #[error("{url}: the sequencer refused the call: {message} (code {code})")]
     Refused {
         url: String,
         code: i64,
@@ -313,7 +313,20 @@ pub async fn send_transaction(
     )
     .await?;
 
-    Ok(result.as_str().unwrap_or_default().to_owned())
+    // A non-string result is a failure, not an empty hash. `unwrap_or_default`
+    // here logged `hash=""` and returned `Ok`, which the round reads as accepted
+    // -- so a sequencer answering `{"result": null}`, or a future version
+    // answering with an object, would consume a nonce, clear the deviation and
+    // report a publication that no chain has. The one thing a caller does with
+    // this value is quote it to an operator looking for the transaction.
+    // @diogofriggo on #84.
+    result
+        .as_str()
+        .map(ToOwned::to_owned)
+        .ok_or_else(|| BalanceError::Malformed {
+            url: sequencer_url.to_owned(),
+            detail: format!("{SEND} returned {result}, not a transaction hash"),
+        })
 }
 
 /// One JSON-RPC round trip, returning the `result` value.
@@ -391,8 +404,8 @@ async fn read_bounded(url: &str, mut response: reqwest::Response) -> Result<Stri
             return Err(BalanceError::Malformed {
                 url: url.to_owned(),
                 detail: format!(
-                    "the answer passed {MAX_ANSWER_BYTES} bytes, which no balance needs; \
-                     it was abandoned rather than buffered"
+                    "the answer passed {MAX_ANSWER_BYTES} bytes, which no answer on this \
+                     path needs; it was abandoned rather than buffered"
                 ),
             });
         }

@@ -135,7 +135,7 @@ fails the build.
 | `gateway_body_malformed` | A gateway's response was not the documented shape. | Nothing immediately; the round tries the others. Persistent means their API moved. |
 | `gateway_served_no_usable_feed` | A gateway parsed but carried nothing for any configured feed. | As above. |
 | `no_gateway_served_a_usable_body` | Every gateway failed or served something unreadable. | Check `verdict` on the same line before acting. |
-| `round_deadline_exhausted` | The round spent its whole timeout before any gateway served something usable. | Raise `timeout_ms`, or find out why the gateways are slow. |
+| `round_deadline_exhausted` | The gateway phase spent its share of the round -- three quarters of `timeout_ms` -- before any gateway served something usable; or the chain phase ran out of the remaining quarter before a submission could be sent. | Raise `timeout_ms`, or find out why the gateways are slow. The `untried` field on the same line says whether any gateway was left. |
 | `round_permanently_failing` | Three consecutive rounds of endpoint refusals. The daemon is stopping, with exit code 3. | Check the gateway URLs. This is the one that means "your configuration is wrong". |
 
 ### The decision, per feed
@@ -156,7 +156,8 @@ clock and the feed's price account, then compares.
 | --- | --- | --- |
 | `no_candidate_price` | The packages carried no value for this feed that converts to a price. | Check `decimals` for the feed. |
 | `clock_account_undecodable` | The clock account did not decode, so there is no chain time to measure a heartbeat against. | Check the sequencer is a LEZ sequencer at the pinned version. |
-| `program_id_malformed` | `[chain] program_id` is not 32 bytes of hex, so no account derives from it. | Refused at load; if you see it, a caller built a config without validating it. |
+| `price_account_undecodable` | The price account exists and holds bytes that are not a price account. | Check `program_id`: an address that decodes as somebody else's account is usually the wrong program. Not the same as an unwritten account, which is a first publication. |
+| `program_id_malformed` | `[chain] program_id` is not 32 bytes of hex, so no account derives from it. | Refused at load with exit code 2. If you see this line rather than that refusal, a caller built a config without validating it. |
 
 ### Submitting
 
@@ -212,7 +213,7 @@ Off unless `[wallet]` is configured. See **A balance nothing spends** below.
 | `sequencer_timeout` | The sequencer accepted the connection and went quiet. | Check the sequencer's health. |
 | `sequencer_transport_failed` | Neither of the above — a TLS handshake, or a body that would not decode. | Check the endpoint is a sequencer. |
 | `sequencer_status` | The sequencer answered a non-success status. | Check the URL and the sequencer's health. |
-| `sequencer_answer_malformed` | The answer was not a JSON-RPC result carrying a balance, or exceeded 64 KiB. | Check the URL points at a sequencer and not at a proxy. |
+| `sequencer_answer_malformed` | The answer was not a JSON-RPC result the call can use -- wrong envelope, a `sendTransaction` result that is not a hash, or over 64 KiB. | Check the URL points at a sequencer and not at a proxy. |
 | `sequencer_refused_the_call` | The sequencer refused `getAccountBalance`. | Check the account exists on that chain. |
 
 A balance that cannot be read is a **warning and nothing more**. The sequencer is
@@ -297,6 +298,24 @@ the answer is a header from a secret rather than a URL.
 
 Both are load-time failures with a message naming the offending URL, not
 surprises at the first tick.
+
+**`poll_ms` moved what the timing rules measure against, and this too can refuse
+a configuration that started yesterday.** Every derived value and every rule --
+the fetch timeout, the back-off ceiling and first wait, and the sum rule that
+refuses a round which could outlast its interval — is computed from the poll
+interval now rather than from the heartbeat. Omit `poll_ms` and that is a quarter
+of the heartbeat, so each bound is four times tighter than before.
+
+Concretely: `heartbeat_ms = 60000` with `timeout_ms = 20000` was valid and is now
+refused, because the derived poll is 15000 ms and a fetch may not outlast the
+round it belongs to. Set `poll_ms = 60000` to keep the old behaviour exactly — at
+the cost of `deviation_bps` never firing, which is the trade that section
+describes — or lower `timeout_ms`.
+
+Two derived values move even where nothing is refused. At the shipped
+fifteen-minute heartbeat the back-off ceiling goes from 60000 ms to 56250 ms and
+the first wait stays 1000 ms. And the smallest workable heartbeat rises from
+about 10 ms to about 40 ms, which only ever affected test fixtures.
 
 ## What this does not cover
 

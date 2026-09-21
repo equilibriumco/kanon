@@ -71,6 +71,12 @@ pub enum ConfigError {
     )]
     DecimalsOutOfRange(u8),
 
+    #[error(
+        "the program id {0:?} is not 32 bytes of hex; no feed or price account derives from \
+         it, so every round would assess nothing and back off forever"
+    )]
+    ProgramIdMalformed(String),
+
     #[error("the signer key file path is empty, so there is no key to sign with")]
     SignerKeyFileEmpty,
 
@@ -416,11 +422,16 @@ impl RelayerConfig {
             .ok_or_else(|| ConfigError::SignerKeyMalformed(path.clone()))
     }
 
-    /// How long one gateway gets to answer.
+    /// How long a whole round gets: the gateways *and* the chain reads after them.
     ///
-    /// The operator's value when they gave one, and otherwise half the heartbeat
-    /// capped at thirty seconds -- always inside the round it belongs to, at every
-    /// heartbeat, with no configuration required and none to get wrong.
+    /// Not one gateway, which is what this said while the deadline it produces
+    /// covered every gateway the round tries and then the chain phase too --
+    /// @diogofriggo on #84. [`crate::Relayer::round`] splits it, reserving
+    /// [`crate::CHAIN_PHASE_SHARE`] of it for the chain; this is the total.
+    ///
+    /// The operator's value when they gave one, and otherwise half the *poll
+    /// interval* capped at thirty seconds -- always inside the round it belongs
+    /// to, at every poll, with no configuration required and none to get wrong.
     #[must_use]
     pub fn fetch_timeout(&self) -> std::time::Duration {
         let ms = self
@@ -544,6 +555,18 @@ impl RelayerConfig {
             if decimals > verifier_core::value::MAX_DECIMALS {
                 return Err(ConfigError::DecimalsOutOfRange(decimals));
             }
+        }
+        // Checked at load for the reason the signer key is: a typo here parses
+        // fine, the daemon comes up looking healthy, and then every round returns
+        // before the assessment loop -- `assessed == 0`, so the round counts as
+        // failed and backs off, with `Verdict::Weather` so `refused_in_a_row`
+        // never rises and it never stops. Silent, permanent and indefinite.
+        // `RELAYER.md` already said this was refused at load; @diogofriggo on #84
+        // noticed it was not.
+        if crate::submit::program_id(&self.chain.program_id).is_none() {
+            return Err(ConfigError::ProgramIdMalformed(
+                self.chain.program_id.clone(),
+            ));
         }
         if let Some(signer) = &self.signer {
             if signer.key_file.is_empty() {

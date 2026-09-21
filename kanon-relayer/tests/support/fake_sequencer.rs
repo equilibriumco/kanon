@@ -65,13 +65,120 @@ fn clock_data(now_ms: u64) -> Vec<u8> {
     out
 }
 
+/// How the fixture answers, beyond the clock it is built with.
+///
+/// A struct rather than a fourth positional argument to `spawn`: three booleans
+/// and a duration in a row is a call site nobody can read, and each variant below
+/// changes exactly one field.
+#[derive(Debug, Clone)]
+struct Behaviour {
+    /// `getAccountBalance` alone takes this long to answer.
+    balance_stall: std::time::Duration,
+    /// Every account read but the clock's comes back as a JSON-RPC error.
+    refuse_price_reads: bool,
+    /// The `result` value `sendTransaction` answers with, verbatim JSON.
+    send_result: &'static str,
+    /// What every account read but the clock's answers with, as `data` bytes.
+    ///
+    /// Empty is the unwritten account -- the first-publication case, which is
+    /// what most of these suites want. Populated makes the feed already
+    /// published, so a trigger has something to hold against.
+    price_data: Vec<u8>,
+}
+
+impl Default for Behaviour {
+    fn default() -> Self {
+        Self {
+            balance_stall: std::time::Duration::ZERO,
+            refuse_price_reads: false,
+            send_result: "\"0xaccepted\"",
+            price_data: Vec::new(),
+        }
+    }
+}
+
+/// A sequencer whose price accounts already hold `price` whole units, observed
+/// at `now_ms` -- so nothing is due.
+///
+/// The fixture's BTC data points span 77769.94 to 77774.39, so a published
+/// 77770 is at most 0.57 bps from whichever of them the round settles on,
+/// against a 50 bps threshold. The heartbeat cannot fire either, because the
+/// observation carries the clock's own time. Both legs of `decide` therefore
+/// hold, for any aggregation of those five values.
+pub async fn serving_price_bytes(now_ms: u64, price_data: Vec<u8>) -> FakeSequencer {
+    spawn(
+        now_ms,
+        Behaviour {
+            price_data,
+            ..Behaviour::default()
+        },
+    )
+    .await
+}
+
+/// Price accounts that exist, carry data, and are not price accounts.
+///
+/// Distinct from [`refusing_price_reads`], which is a sequencer that will not
+/// answer, and from [`at`], whose accounts are empty. This one answers, with
+/// bytes borsh cannot read -- padding, a schema change, or corruption.
+pub async fn serving_undecodable_price_accounts(now_ms: u64) -> FakeSequencer {
+    // Three bytes, which is shorter than the first `AccountId` alone.
+    serving_price_bytes(now_ms, vec![1, 2, 3]).await
+}
+
+pub async fn holding(now_ms: u64, price: u128) -> FakeSequencer {
+    use aggregator_program::kanon_idl::{AccountId, OraclePriceAccount};
+    use borsh::BorshSerialize as _;
+
+    // The three identifiers are not read by `Relayer::published`, which takes
+    // the price and the timestamp and nothing else. Zeros rather than plausible
+    // values, so nothing here looks like it is being asserted against.
+    let account = OraclePriceAccount {
+        base_asset: AccountId::new([0; 32]),
+        quote_asset: AccountId::new([0; 32]),
+        price: price << 64,
+        timestamp: now_ms,
+        source_id: AccountId::new([0; 32]),
+        confidence_interval: 0,
+    };
+    let mut price_data = Vec::new();
+    account
+        .serialize(&mut price_data)
+        .expect("a price account borshes");
+
+    serving_price_bytes(now_ms, price_data).await
+}
+
 /// A sequencer whose clock reads `now_ms` and whose price accounts are empty.
 ///
 /// An empty price account is the first-publication case, so every configured feed
 /// is due on every round -- which is what a suite about *cadence* wants, since it
 /// removes the trigger as a variable.
 pub async fn at(now_ms: u64) -> FakeSequencer {
-    spawn(now_ms, std::time::Duration::ZERO, false).await
+    spawn(now_ms, Behaviour::default()).await
+}
+
+/// `sendTransaction` answers with an object instead of a transaction hash.
+///
+/// A JSON-RPC `result` that is present, well-formed, and not a string -- which
+/// is the case the envelope checks cannot catch. A later sequencer returning
+/// `{"hash": ...}` rather than a bare string is exactly this shape, and the
+/// caller used to read it as an accepted submission with an empty hash.
+/// @diogofriggo on #84.
+///
+/// Not `null`, which was the first attempt and proved nothing: `Answer::result`
+/// is `Option<Value>`, so a JSON `null` deserialises to `None` and
+/// `parse_answer` already refuses it for carrying neither a result nor an error.
+/// The test passed with the fix reverted.
+pub async fn answering_sends_without_a_hash(now_ms: u64) -> FakeSequencer {
+    spawn(
+        now_ms,
+        Behaviour {
+            send_result: r#"{"hash":"0xaccepted"}"#,
+            ..Behaviour::default()
+        },
+    )
+    .await
 }
 
 /// The clock reads; every other account refuses.
@@ -81,7 +188,14 @@ pub async fn at(now_ms: u64) -> FakeSequencer {
 /// is the whole of the price-read finding -- an unreadable account must not be
 /// mistaken for an unwritten one.
 pub async fn refusing_price_reads(now_ms: u64) -> FakeSequencer {
-    spawn(now_ms, std::time::Duration::ZERO, true).await
+    spawn(
+        now_ms,
+        Behaviour {
+            refuse_price_reads: true,
+            ..Behaviour::default()
+        },
+    )
+    .await
 }
 
 /// The same, but `getAccountBalance` alone takes `stall` to answer.
@@ -91,14 +205,17 @@ pub async fn refusing_price_reads(now_ms: u64) -> FakeSequencer {
 /// reads the clock and the price account from it too, so both halves would slow
 /// together and the measurement would show nothing.
 pub async fn stalling_the_balance(now_ms: u64, stall: std::time::Duration) -> FakeSequencer {
-    spawn(now_ms, stall, false).await
+    spawn(
+        now_ms,
+        Behaviour {
+            balance_stall: stall,
+            ..Behaviour::default()
+        },
+    )
+    .await
 }
 
-async fn spawn(
-    now_ms: u64,
-    balance_stall: std::time::Duration,
-    refuse_price_reads: bool,
-) -> FakeSequencer {
+async fn spawn(now_ms: u64, behaviour: Behaviour) -> FakeSequencer {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("a loopback port");
@@ -125,6 +242,7 @@ async fn spawn(
                 return;
             };
             let record = Arc::clone(&record);
+            let behaviour = behaviour.clone();
             connections.push(tokio::spawn(async move {
             let mut scratch = vec![0_u8; 8192];
             let read = socket.read(&mut scratch).await.unwrap_or(0);
@@ -154,19 +272,26 @@ async fn spawn(
                             r#"{{"program_owner":[0,0,0,0,0,0,0,0],"balance":0,"data":[{}],"nonce":0}}"#,
                             data.join(",")
                         )
-                    } else if refuse_price_reads {
+                    } else if behaviour.refuse_price_reads {
                         String::new()
                     } else {
-                        r#"{"program_owner":[0,0,0,0,0,0,0,0],"balance":0,"data":[],"nonce":0}"#
-                            .to_owned()
+                        let data: Vec<String> = behaviour
+                            .price_data
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect();
+                        format!(
+                            r#"{{"program_owner":[0,0,0,0,0,0,0,0],"balance":0,"data":[{}],"nonce":0}}"#,
+                            data.join(",")
+                        )
                     }
                 }
                 "getAccountsNonces" => "[0]".to_owned(),
                 "getAccountBalance" => {
-                    tokio::time::sleep(balance_stall).await;
+                    tokio::time::sleep(behaviour.balance_stall).await;
                     "0".to_owned()
                 }
-                "sendTransaction" => "\"0xaccepted\"".to_owned(),
+                "sendTransaction" => behaviour.send_result.to_owned(),
                 _ => "null".to_owned(),
             };
 
