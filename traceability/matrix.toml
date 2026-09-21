@@ -349,11 +349,14 @@ note = "Built from the M4-18 designs rather than ahead of them; M4-20 is the pul
 
 [[row]]
 id = "U3"
-status = "planned"
+status = "partial"
 tasks = ["M4-13", "M4-14", "M4-15", "M4-16"]
-implemented_in = []
-verified_by = []
-note = "The dry-run has to report the same typed error codes the on-chain pull library returns, which is what ties M4-16 to M3-04."
+implemented_in = ["kanon-cli", "kanon-chain"]
+verified_by = [
+  "test:a_q64_64_renders_as_the_value_stored_rather_than_the_nearest_float",
+  "test:a_feed_id_too_long_to_store_is_refused_rather_than_truncated",
+]
+note = "The dry-run has to report the same typed error codes the on-chain pull library returns, which is what ties M4-16 to M3-04. M4-14 is the first of the four and is done: `kanon query <feed>` derives the price account from the program id the way any caller would -- through `kanon-sdk`, so the CLI checks the SDK rather than restating the program's surface -- reads it, and prints what is there. Run against the public testnet it returns BTC at the value M2-11's rehearsal left, which is the derivation checked end to end rather than asserted. Two things it settles for the three commands after it. The transport is `kanon-chain`, extracted from the relayer rather than written twice: `kanon-sdk` cannot hold it, being deliberately not a transport, and a CLI depending on a daemon is backwards -- so the envelope that `the_relayers_envelope_is_the_one_common_builds` pins against `common` stays the only one in the repository. And the exit codes are an interface, borrowed from the relayer's so an operator running both learns one scheme: 1 for a chain that would not cooperate, 2 for arguments that will not work however often they are retried, and 3 for a chain that answered with nothing. Three is separate from two because a feed registered an hour ago will publish later, so telling a script that retrying cannot help would be false; and separate from zero because a script asking for a price must not read \"no price\" as success. The price is rendered digit by digit from the stored `Q64.64` rather than through an `f64`, so what is printed is the value on the account -- a tenth comes out as 0.099999999999999999, which is what it is."
 
 [[row]]
 id = "U4"

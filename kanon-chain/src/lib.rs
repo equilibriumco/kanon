@@ -22,7 +22,9 @@
 pub mod rpc;
 pub mod submit;
 
-pub use rpc::{account_balance, account_data, account_nonces, send_transaction, BalanceError};
+pub use rpc::{
+    account_balance, account_data, account_nonces, client, send_transaction, BalanceError,
+};
 
 /// An account id, from the hex a caller writes to the 32 bytes the chain uses.
 ///

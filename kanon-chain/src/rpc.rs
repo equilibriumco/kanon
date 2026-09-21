@@ -377,6 +377,31 @@ async fn call(
     parse_answer(sequencer_url, &body)
 }
 
+/// An HTTPS client for a sequencer.
+///
+/// Here rather than in each caller so that neither the relayer nor the CLI has
+/// to name `reqwest` at all: they pass what this returns and the type is
+/// inferred. One fewer direct dependency each, and one place to change if the
+/// TLS stack ever moves.
+///
+/// No timeout is set on the client on purpose. `reqwest` applies none by
+/// default, and every call here takes one as a parameter instead -- a caller
+/// cannot forget it, which is the property `fetch_latest` in the relayer also
+/// relies on.
+///
+/// # Errors
+///
+/// [`BalanceError::Transport`] when the TLS stack will not build, which is a
+/// reason to stop with a message rather than to panic.
+pub fn client() -> Result<reqwest::Client, BalanceError> {
+    reqwest::Client::builder()
+        .build()
+        .map_err(|source| BalanceError::Transport {
+            url: String::new(),
+            source,
+        })
+}
+
 /// The most an answer to this call may weigh.
 ///
 /// A balance is `{"jsonrpc":"2.0","id":1,"result":<=39 digits>}` -- under a
