@@ -47,14 +47,20 @@ pub struct Package<'a> {
 /// `PayloadBuilder` rather than in a test.
 #[must_use]
 pub fn body(feed: &str, packages: &[Package<'_>], decimals: u8, timestamp_ms: u64) -> String {
-    // One payload per package, and that is not fussiness. `Payload::decode`'s
-    // cursor takes from the *end* of the body, so `for_each_package` yields
-    // packages in reverse wire order -- building all of them together and
-    // zipping the signatures back against the keys in order pairs every
-    // signature with the wrong declared address. The first version of this did
-    // exactly that, and the round-trip test below caught it as
-    // `NoCandidateVerifies` on every package. One package per payload has no
-    // order to get wrong.
+    // One payload per package, because `for_each_package` visits them last-first
+    // and zipping the signatures back against the keys in order therefore pairs
+    // every signature with the wrong declared address.
+    //
+    // Which its doc comment says, in bold -- "**Order is last-first.** The
+    // payload is walked backwards" -- and `decode.rs` has a test for it. The
+    // first version of this did it anyway, and the round-trip test below caught
+    // it as `NoCandidateVerifies` on every package. So that test confirmed the
+    // documentation rather than discovering anything; what it is worth is turning
+    // a fixture bug into a message about the fixture instead of "no usable
+    // package for CLITEST" three hundred lines away. @diogofriggo on #87
+    // corrected the record.
+    //
+    // One package per payload has no order to get wrong.
     let rendered: Vec<String> = packages
         .iter()
         .map(|package| {

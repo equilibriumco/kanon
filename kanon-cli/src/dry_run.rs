@@ -172,6 +172,21 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
 /// The payload to check: fetched, or read from a file.
 async fn payload(args: &Args, decimals: u8) -> Result<Vec<u8>, Failure> {
     if let Some(path) = &args.payload {
+        // Bounded like the fetch beside it. A local file the operator named is
+        // not a security question, but the asymmetry was: one path streams to a
+        // ceiling and the other read whatever was there, so pointing `--payload`
+        // at something large was an OOM rather than a diagnostic.
+        // @diogofriggo on #87.
+        let weight = std::fs::metadata(path)
+            .map_err(|error| Failure::Refused(format!("{}: {error}", path.display())))?
+            .len();
+        if weight > gateway::MAX_BODY_BYTES as u64 {
+            return Err(Failure::Refused(format!(
+                "{} is {weight} bytes, past the {} a payload can be; this is not one",
+                path.display(),
+                gateway::MAX_BODY_BYTES
+            )));
+        }
         return std::fs::read(path)
             .map_err(|error| Failure::Refused(format!("{}: {error}", path.display())));
     }
@@ -186,8 +201,13 @@ async fn payload(args: &Args, decimals: u8) -> Result<Vec<u8>, Failure> {
     let body = gateway::fetch(url, &args.data_service).await?;
     let reconstructed = kanon_sdk::payload::parse_latest(&body, |id| id == args.feed, |_| decimals)
         .map_err(|error| {
-            Failure::Chain(format!(
-                "the gateway's response was not the documented shape: {error}"
+            // As `submit`: a body that is not the documented shape means the
+            // service changed its API, and no back-off clears that. The status
+            // table is shared through `gateway::fetch`; this call site was not.
+            // @diogofriggo on #86 and again on #87.
+            Failure::Refused(format!(
+                "the gateway's response was not the documented shape, so its API has moved \
+                 or --gateway is not a RedStone gateway: {error}"
             ))
         })?;
 

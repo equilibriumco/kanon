@@ -344,3 +344,89 @@ fn a_fetched_payload_is_reconstructed_at_the_registered_scale() {
     // to the signers.
     assert_eq!(code(&output), 3, "stdout: {}", stdout(&output));
 }
+
+#[test]
+fn a_payload_file_too_large_to_be_one_is_refused_rather_than_read() {
+    // The gateway path streams to a ceiling; this one read whatever was there,
+    // so pointing --payload at something large was an OOM rather than a
+    // diagnostic. @diogofriggo on #87.
+    let dir = std::env::temp_dir().join(format!(
+        "kanon-cli-huge-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&dir).expect("a writable temporary directory");
+    let path = dir.join("huge.bin");
+    // One byte past the ceiling, so this is the bound and not an approximation.
+    std::fs::write(&path, vec![0_u8; 8 * 1024 * 1024 + 1]).expect("the file is writable");
+
+    let chain = chain_with(&ROSTER, 3, CAPTURED_AT_MS);
+    let output = kanon(&[
+        "dry-run",
+        "BTC",
+        "--payload",
+        path.to_str().expect("a utf-8 path"),
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ]);
+
+    assert_eq!(code(&output), 2, "stdout: {}", stdout(&output));
+    assert!(
+        stderr(&output).contains("past the"),
+        "the ceiling is not named: {}",
+        stderr(&output)
+    );
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn a_gateway_body_that_is_not_the_documented_shape_is_not_retryable() {
+    // The status table is shared through `gateway::fetch`; this call site was
+    // not, so a service that changed its API was exit 1 — "retrying may help" —
+    // on `dry-run` after it had been fixed on `submit`. @diogofriggo on #86 and
+    // again on #87.
+    let gateway = fake_gateway::serving(200, "not json at all");
+    let chain = chain_with(&ROSTER, 3, CAPTURED_AT_MS);
+
+    let output = kanon(&[
+        "dry-run",
+        "BTC",
+        "--gateway",
+        &gateway.url,
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ]);
+
+    assert_eq!(code(&output), 2, "stdout: {}", stdout(&output));
+}
+
+#[test]
+fn a_gateway_status_no_retry_can_clear_is_two_on_dry_run_as_well() {
+    // The half the extraction did carry: `gateway::fetch` is shared, so the
+    // table reaches both callers.
+    let chain = chain_with(&ROSTER, 3, CAPTURED_AT_MS);
+    for (status, expected) in [(404_u16, 2), (503, 1)] {
+        let gateway = fake_gateway::serving(status, "{}");
+        let output = kanon(&[
+            "dry-run",
+            "BTC",
+            "--gateway",
+            &gateway.url,
+            "--sequencer",
+            &chain.url,
+            "--program",
+            PROGRAM,
+        ]);
+        assert_eq!(
+            code(&output),
+            expected,
+            "{status}; stderr: {}",
+            stderr(&output)
+        );
+    }
+}

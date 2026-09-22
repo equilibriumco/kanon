@@ -5,7 +5,7 @@
 //! timeout and a bounded body -- and neither gets a retry, because both have a
 //! person waiting at a terminal.
 //!
-//! Not the relayer\'s `fetch_latest`, which carries a reject taxonomy and a
+//! Not the relayer's `fetch_latest`, which carries a reject taxonomy and a
 //! disqualification rule that exist for racing several gateways over fifteen
 //! minutes. Neither command here races anything.
 
@@ -14,7 +14,7 @@ use crate::Failure;
 
 /// The data service to fetch from when none is named.
 ///
-/// What `FEEDS.md` records the signer roster against, and what the relayer\'s
+/// What `FEEDS.md` records the signer roster against, and what the relayer's
 /// example configuration ships with.
 pub const DEFAULT_DATA_SERVICE: &str = "redstone-primary-prod";
 
@@ -22,7 +22,7 @@ pub const DEFAULT_DATA_SERVICE: &str = "redstone-primary-prod";
 ///
 /// The live service serves about 1.8 MB for every feed it has. Eight megabytes
 /// is four times that and still nothing a one-shot command has to think about.
-const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 
 /// Whether a gateway is one we will fetch from.
 ///

@@ -1175,6 +1175,25 @@ async fn the_cli_registers_submits_reads_and_retires(chain: &Deployment) {
     );
     assert_eq!(registered.max_age_ms, 300_000);
 
+    // The pair, and not because it is one more field. `--base` and `--quote` are
+    // adjacent and identically typed, so swapping them produces a transaction the
+    // sequencer accepts, a registration that looks right, and a consumer that
+    // fails much later with an asset mismatch. The two values above are
+    // deliberately distinguishable so this can tell them apart, and it was the
+    // one thing this test passed those values without ever checking.
+    // @diogofriggo on #87.
+    assert_eq!(
+        hex::encode(registered.base_asset),
+        base,
+        "the base asset the chain stored is not the one --base named"
+    );
+    assert_eq!(
+        hex::encode(registered.quote_asset),
+        quote,
+        "the quote asset the chain stored is not the one --quote named; swapped, this \
+         registers cleanly and fails in a consumer"
+    );
+
     // 2. submit, through a gateway serving packages this test signed
     let round = chain_now_ms(client).await;
     let keys: Vec<_> = CLI_SIGNER_SEEDS
