@@ -92,6 +92,46 @@ impl Key {
     }
 }
 
+/// The feed as it is registered on chain.
+///
+/// Read rather than restated, wherever a command would otherwise take the same
+/// value as a flag. The scale a feed is published at is the case that prompted
+/// this: `submit` took `--decimals`, defaulted it to 8, and a feed registered at
+/// 6 then failed as "the gateway served no usable package" -- which is
+/// indistinguishable from the gateway being down until you read the hint.
+/// @diogofriggo on #86.
+///
+/// # Errors
+///
+/// [`Failure::Absent`] when the feed is not registered, which is a true answer
+/// rather than a fault; [`Failure::Chain`] when the sequencer would not answer;
+/// [`Failure::Refused`] when the account holds something that is not a feed.
+pub async fn registered_feed(
+    client: &reqwest::Client,
+    sequencer: &str,
+    program: lee::ProgramId,
+    feed_id: &[u8; 32],
+    named: &str,
+) -> Result<aggregator_program::FeedAccount, Failure> {
+    use borsh::BorshDeserialize as _;
+
+    let account = kanon_sdk::feed_account_id(&program, feed_id);
+    let data = kanon_chain::account_data(client, sequencer, account.value(), TIMEOUT)
+        .await
+        .map_err(|error| Failure::Chain(error.to_string()))?
+        .ok_or_else(|| {
+            Failure::Absent(format!(
+                "{named} is not registered: the feed account has no data. `kanon register`                  first, or check --program"
+            ))
+        })?;
+
+    aggregator_program::FeedAccount::try_from_slice(&data).map_err(|error| {
+        Failure::Refused(format!(
+            "the account for {named} does not decode as a feed, so it is somebody else's:              {error}"
+        ))
+    })
+}
+
 /// What a signed, accepted submission leaves behind.
 #[derive(Debug, serde::Serialize)]
 pub struct Accepted {

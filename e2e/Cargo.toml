@@ -59,7 +59,7 @@ verifier-core = { path = "../verifier-core", version = "0.1.0", features = ["tes
 # hand-rolls. It brings no RPC client of its own -- being deliberately not a
 # transport (`[M2-19:01]`) -- so this adds our own crates and nothing else to a
 # lockfile that exists to keep the sequencer's graph out of the product's.
-kanon-sdk = { path = "../kanon-sdk", version = "0.1.0" }
+kanon-sdk = { path = "../kanon-sdk", version = "0.1.0", features = ["payload"] }
 
 # The relayer, for one assertion that cannot be made anywhere else: that the
 # transaction envelope it hand-rolls is byte-for-byte what `common` builds.

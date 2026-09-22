@@ -30,13 +30,6 @@ use crate::Failure;
 /// example configuration ships with.
 const DEFAULT_DATA_SERVICE: &str = "redstone-primary-prod";
 
-/// The scale a feed is published at when none is named.
-///
-/// Eight, which is what `redstone-primary-prod` publishes at. Per feed rather
-/// than per service is the general rule -- ADR 17 -- so this is an argument and
-/// not a constant in the code path.
-const DEFAULT_DECIMALS: u8 = 8;
-
 /// The most a gateway answer may weigh.
 ///
 /// The live service serves about 1.8 MB for every feed it has. Eight megabytes
@@ -55,10 +48,6 @@ pub struct Args {
     /// The data service the gateway serves, e.g. `redstone-primary-prod`.
     #[arg(long, default_value = DEFAULT_DATA_SERVICE)]
     pub data_service: String,
-
-    /// The scale this feed is published at.
-    #[arg(long, default_value_t = DEFAULT_DECIMALS)]
-    pub decimals: u8,
 
     #[command(flatten)]
     pub key: Key,
@@ -96,12 +85,28 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
 
     let key = args.key.read()?;
 
+    // The scale comes from the feed account, not from a flag. `register` wrote it
+    // there and this command already has the sequencer and the program id in
+    // hand, so asking an operator to restate it is asking them to get it wrong --
+    // and a wrong scale fails as "the gateway served no usable package", which
+    // reads like the gateway being down. @diogofriggo on #86.
+    //
+    // It also means submitting to an unregistered feed stops here, with exit 3
+    // and the reason, rather than after a 1.8 MB fetch and a refusal on chain.
+    let client = kanon_chain::client().map_err(|error| Failure::Chain(error.to_string()))?;
+    let registered =
+        chain::registered_feed(&client, sequencer, program, &feed_id, &args.feed).await?;
+    let decimals = registered.decimals;
+
     let body = fetch(&args.gateway, &args.data_service).await?;
-    let decimals = args.decimals;
     let reconstructed = kanon_sdk::payload::parse_latest(&body, |id| id == args.feed, |_| decimals)
         .map_err(|error| {
-            Failure::Chain(format!(
-                "the gateway's response was not the documented shape: {error}"
+            // Not `Chain`, which is exit 1 and promises a retry. A body that is
+            // not the documented shape means the service changed its API, and no
+            // back-off clears that. @diogofriggo on #86.
+            Failure::Refused(format!(
+                "the gateway's response was not the documented shape, so its API has moved \
+                 or --gateway is not a RedStone gateway: {error}"
             ))
         })?;
 
@@ -130,9 +135,45 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
     let accepted = chain::sign_and_send(sequencer, program, &call, key).await?;
 
     if !json {
-        println!("feed       {} ({} packages)", args.feed, packages.len());
+        println!(
+            "feed       {} ({} packages, {} decimals as registered)",
+            args.feed,
+            packages.len(),
+            decimals
+        );
     }
     chain::report_accepted(&accepted, json, "submitted")
+}
+
+/// Which statuses a retry could clear, and which need a person.
+///
+/// The exit code is the machine-readable half of this interface and `1` says
+/// retrying may help, so routing every non-success status to it makes a 404 from
+/// a mistyped `--data-service` exit 1 forever. @diogofriggo on #86.
+///
+/// The table is `kanon-relayer`'s `classify_status`, deliberately rather than
+/// coincidentally: an operator running both should not find the daemon backing
+/// off where the CLI says their arguments are wrong. 5xx is a server having a
+/// bad day; most 4xx is asking for something that does not exist; 408 and 429 are
+/// the two that mean *later* rather than *never*; 1xx and 3xx reach here because
+/// anything that is not a success does, after `reqwest` has followed the
+/// redirects it is willing to.
+// Not merged, for the reason the relayer's is not: two pairs share a body, and
+// collapsing them would put 408 beside 5xx and a redirect beside a 404, which is
+// where the reasoning lives.
+#[allow(clippy::match_same_arms)]
+fn status_failure(url: &str, status: u16) -> Failure {
+    let said = format!("{url}: answered {status}");
+    match status {
+        408 | 429 => Failure::Chain(said),
+        400..=499 => Failure::Refused(format!(
+            "{said}. Check --gateway and --data-service; no retry changes a 4xx"
+        )),
+        500..=599 => Failure::Chain(said),
+        _ => Failure::Refused(format!(
+            "{said}, which is neither a success nor a server fault. Check --gateway"
+        )),
+    }
 }
 
 /// One GET, with a timeout and a bounded body.
@@ -153,7 +194,7 @@ async fn fetch(gateway: &str, data_service: &str) -> Result<String, Failure> {
 
     let status = response.status();
     if !status.is_success() {
-        return Err(Failure::Chain(format!("{url}: answered {status}")));
+        return Err(status_failure(&url, status.as_u16()));
     }
 
     // Bounded as it streams rather than after the fact, because after the fact is
@@ -167,9 +208,10 @@ async fn fetch(gateway: &str, data_service: &str) -> Result<String, Failure> {
         .map_err(|error| Failure::Chain(format!("{url}: {error}")))?
     {
         if body.len() + chunk.len() > MAX_BODY_BYTES {
-            return Err(Failure::Chain(format!(
+            return Err(Failure::Refused(format!(
                 "{url}: the answer passed {MAX_BODY_BYTES} bytes, which no gateway response \
-                 needs; it was abandoned rather than buffered"
+                 needs; it was abandoned rather than buffered. Check that --gateway points \
+                 at a gateway"
             )));
         }
         body.extend_from_slice(&chunk);

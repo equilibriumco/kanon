@@ -2134,14 +2134,10 @@ name = "kanon-sdk"
 version = "0.1.0"
 dependencies = [
  "aggregator-program",
- "base64 0.22.1",
  "borsh",
  "kanon-clock",
  "lee_core",
  "pull-lib",
- "serde",
- "serde_json",
- "thiserror 2.0.20",
  "verifier-core",
 ]
 

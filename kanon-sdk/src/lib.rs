@@ -25,6 +25,10 @@
 
 pub mod call;
 pub mod feed;
+/// Behind the `payload` feature: it needs `serde_json`'s `arbitrary_precision`,
+/// and a feature enabled here is enabled for every member of this workspace.
+/// `Cargo.toml` has the argument in full.
+#[cfg(feature = "payload")]
 pub mod payload;
 pub mod pull;
 pub mod push;

@@ -72,7 +72,7 @@ Fetch a RedStone gateway, recover the exact signed values, and push one price.
 
 ```
 $ kanon submit BTC --gateway https://oracle-gateway-1.a.redstone.finance
-feed       BTC (5 packages)
+feed       BTC (5 packages, 8 decimals as registered)
 submitted
 signer     645e00b6de254b082aff89ed5ecb2447d010df94e8404b12ece11ea5f44264ba
 nonce      7
@@ -83,7 +83,13 @@ hash       0x9f2c...
 | --- | --- | --- |
 | `--gateway` (`KANON_GATEWAY`) | — | A RedStone DDL gateway. |
 | `--data-service` | `redstone-primary-prod` | The service the gateway serves. |
-| `--decimals` | `8` | The scale this feed is published at. |
+
+**The scale is not a flag.** It is read from the feed account, where `register`
+wrote it. It was a flag once, defaulting to 8, and a feed registered at 6 then
+failed as "the gateway served no usable package" — indistinguishable from the
+gateway being down until you read the hint. Reading it also means submitting
+to an unregistered feed stops with exit 3 and the reason, rather than after a
+1.8 MB fetch and a refusal on chain.
 
 This is the relayer's round, once, by hand: one gateway, one request, no retry,
 no heartbeat and no deviation. It is for a feed that has just been registered and
@@ -91,11 +97,17 @@ has nothing on its account yet, a chain being brought up, or an operator checkin
 that a key and a program id work before pointing a daemon at them. Keeping a feed
 fresh is `kanon-relayer`'s job — see `RELAYER.md`.
 
-`--decimals` matters and is easy to get wrong. The gateway renders each value as
-a JSON number and the signature covers an *integer* at the feed's scale, so the
-integer is recovered rather than read. At the wrong scale no candidate verifies,
-every package is dropped, and the command exits 3 saying the gateway served
-nothing usable. `FEEDS.md` records what the service publishes at.
+The scale matters and is why it is read rather than asked for. The gateway
+renders each value as a JSON number and the signature covers an *integer* at the
+feed's scale, so the integer is recovered rather than read. At the wrong scale no
+candidate verifies, every package is dropped, and the command exits 3 saying the
+gateway served nothing usable. `FEEDS.md` records what the service publishes at,
+and `register` is where it is set.
+
+A gateway that answers with a status rather than a body is sorted by whether
+retrying could help, using the same table `kanon-relayer` backs off with: 5xx,
+408 and 429 are exit 1; every other 4xx, and anything else that is not a success,
+is exit 2. A 404 from a mistyped `--data-service` is not something a retry fixes.
 
 ### `kanon register <feed>` — admin only
 
@@ -148,6 +160,17 @@ Replace a feed's signer set and threshold.
 **Replace**, not add to. Passing one address leaves that address as the only
 authorised signer for the feed.
 
+Before it replaces anything it reads the current set and prints it, because this
+is the highest blast radius of the four commands and a sentence in `--help` is
+not where the mistake happens:
+
+```
+$ kanon signers BTC --signer 0xDD68... --threshold 1
+replacing  5 signers, threshold 3
+           0xdd682daec5a90dd295d14da4b0bec9281017b5be
+           ...
+```
+
 ## What the exit codes mean
 
 Borrowed from the relayer's, because an operator running both should not have to
@@ -157,7 +180,7 @@ learn two schemes.
 | --- | --- |
 | 0 | it worked |
 | 1 | the chain or the network would not cooperate; retrying may help |
-| 2 | the arguments or the key were wrong; retrying will not help |
+| 2 | the arguments, the key, or what the endpoint answered were wrong; retrying will not help |
 | 3 | the chain answered and there is nothing there |
 | 4 | a bug in `kanon`: it produced an answer it could not render |
 

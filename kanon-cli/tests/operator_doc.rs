@@ -119,6 +119,88 @@ fn every_flag_a_command_takes_is_documented() {
 }
 
 #[test]
+fn every_flag_the_document_mentions_is_one_that_command_accepts() {
+    // The other direction, which this test did not have and should have: removing
+    // `--decimals` from `submit` left a table row describing a flag the binary
+    // would refuse.
+    //
+    // Checked **per section**, not against the union of every command's flags.
+    // The first version of this test was global and missed exactly that case,
+    // because `register` still takes `--decimals` — so the stale row under
+    // `submit` looked fine. A document about an interface is part of it, and the
+    // part that matters is which command takes what.
+    //
+    // Flags outside any `### `kanon x`` section — the two global ones, and
+    // `--key-file` under "Writing" — are checked against the union, which is all
+    // that can be said about them there.
+    let commands = commands();
+    let union: std::collections::BTreeSet<String> = commands
+        .iter()
+        .flat_map(|command| flags(command))
+        .chain([
+            "--help".to_owned(),
+            "--version".to_owned(),
+            "--json".to_owned(),
+        ])
+        .collect();
+
+    let mut section: Option<(String, std::collections::BTreeSet<String>)> = None;
+    let mut stale: Vec<String> = Vec::new();
+
+    for line in DOC.lines() {
+        if let Some(rest) = line.strip_prefix("### `kanon ") {
+            let named = rest
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            section = commands
+                .iter()
+                .find(|command| **command == named)
+                .map(|command| (named.clone(), flags(command).into_iter().collect()));
+            continue;
+        }
+        // A `##` heading leaves whatever command section was open.
+        if line.starts_with("## ") {
+            section = None;
+        }
+
+        for flag in flags_mentioned(line) {
+            match &section {
+                Some((command, accepted)) if !accepted.contains(&flag) => {
+                    stale.push(format!("{command} {flag}"));
+                }
+                None if !union.contains(&flag) => stale.push(format!("(no command) {flag}")),
+                _ => {}
+            }
+        }
+    }
+
+    stale.sort();
+    stale.dedup();
+    assert!(
+        stale.is_empty(),
+        "CLI.md describes these and the named command does not accept them: {stale:?}"
+    );
+}
+
+/// Every `` `--flag` `` in one line of prose.
+fn flags_mentioned(line: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut rest = line;
+    while let Some(at) = rest.find("`--") {
+        rest = &rest[at + 1..];
+        let Some(end) = rest.find('`') else { break };
+        let flag = rest[..end].split_whitespace().next().unwrap_or_default();
+        if flag.len() > 2 {
+            found.push(flag.to_owned());
+        }
+        rest = &rest[end..];
+    }
+    found
+}
+
+#[test]
 fn the_exit_codes_the_document_publishes_are_the_ones_the_binary_uses() {
     // The table is an interface: a script branches on these numbers. Checked
     // against `Failure::code`'s arms rather than against prose, so renaming a

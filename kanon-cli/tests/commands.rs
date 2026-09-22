@@ -48,6 +48,28 @@ const SERVED: &str = include_str!("../../kanon-relayer/tests/fixtures/gateway-la
 const SIGNER_A: &str = "0xDD682daEC5A90dD295d14DA4b0bec9281017b5bE";
 const SIGNER_B: &str = "0x8BB8F32Df04c8b654987DAaeD53D6B6091e3B774";
 
+/// The feed as `register` would have left it, borsh as the chain stores it.
+///
+/// `submit` reads its scale from here rather than from a flag, so a test that
+/// serves an empty account is testing an unregistered feed, not a submission.
+fn registered_feed(decimals: u8) -> Vec<u8> {
+    use borsh::BorshSerialize as _;
+
+    let account = aggregator_program::FeedAccount {
+        feed_id: kanon_chain::padded_feed_id("BTC").expect("a short feed id"),
+        base_asset: [0xaa; 32],
+        quote_asset: [0xbb; 32],
+        decimals,
+        max_age_ms: 180_000,
+        signers: vec![signer(SIGNER_A), signer(SIGNER_B)],
+        threshold: 2,
+        paused: false,
+    };
+    let mut out = Vec::new();
+    account.serialize(&mut out).expect("a feed account borshes");
+    out
+}
+
 fn key_file(name: &str, contents: &str, mode: u32) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt as _;
 
@@ -171,7 +193,7 @@ fn nonce_read_before_send(methods: &[String]) {
 fn submit_pushes_the_payload_the_gateway_served() {
     let path = key_file("submit", KEY, 0o600);
     let gateway = fake_gateway::serving(200, SERVED);
-    let chain = fake_sequencer::serving(Answer::Empty);
+    let chain = fake_sequencer::serving(Answer::Data(registered_feed(8)));
 
     let output = kanon(&[
         "submit",
@@ -216,7 +238,7 @@ fn submit_of_a_feed_the_gateway_does_not_serve_exits_three() {
     // A true answer to the question asked, not a fault: the gateway answered.
     let path = key_file("submit-absent", KEY, 0o600);
     let gateway = fake_gateway::serving(200, SERVED);
-    let chain = fake_sequencer::serving(Answer::Empty);
+    let chain = fake_sequencer::serving(Answer::Data(registered_feed(8)));
 
     let output = kanon(&[
         "submit",
@@ -463,4 +485,209 @@ fn a_repeated_signer_is_refused_rather_than_deduplicated() {
 
     assert_eq!(code(&output), 2, "stderr: {}", stderr(&output));
     assert!(chain.submissions().is_empty());
+}
+
+#[test]
+fn submit_uses_the_scale_the_feed_is_registered_at() {
+    // The scale used to be `--decimals`, defaulting to 8. A feed registered at 6
+    // then failed as "the gateway served no usable package", which reads like the
+    // gateway being down. @diogofriggo on #86.
+    //
+    // The capture's signatures cover integers at 8, so a feed registered at 6
+    // reconstructs nothing — which is exactly the discriminating observation:
+    // under the old flag this call succeeded, because nothing asked the chain.
+    let path = key_file("submit-scale", KEY, 0o600);
+    let gateway = fake_gateway::serving(200, SERVED);
+    let chain = fake_sequencer::serving(Answer::Data(registered_feed(6)));
+
+    let output = kanon(&[
+        "submit",
+        "BTC",
+        "--gateway",
+        &gateway.url,
+        "--key-file",
+        path.to_str().expect("a utf-8 path"),
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ]);
+
+    assert_eq!(code(&output), 3, "stderr: {}", stderr(&output));
+    assert!(
+        chain.submissions().is_empty(),
+        "nothing reconstructed at the registered scale and something was submitted anyway"
+    );
+}
+
+#[test]
+fn submit_of_an_unregistered_feed_stops_before_fetching_anything() {
+    // Exit 3, and before the 1.8 MB the gateway would have served: there is no
+    // feed to submit to, and the program would refuse it anyway.
+    let path = key_file("submit-unregistered", KEY, 0o600);
+    let gateway = fake_gateway::serving(200, SERVED);
+    let chain = fake_sequencer::serving(Answer::Empty);
+
+    let output = kanon(&[
+        "submit",
+        "BTC",
+        "--gateway",
+        &gateway.url,
+        "--key-file",
+        path.to_str().expect("a utf-8 path"),
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ]);
+
+    assert_eq!(code(&output), 3, "stderr: {}", stderr(&output));
+    assert!(
+        gateway.paths().is_empty(),
+        "the gateway was fetched for a feed that does not exist"
+    );
+}
+
+#[test]
+fn a_gateway_status_no_retry_can_clear_is_two_and_one_that_can_is_one() {
+    // The exit code is the machine-readable half of this interface, and 1 says
+    // retrying may help. A 404 from a mistyped --data-service used to be exit 1
+    // forever. @diogofriggo on #86.
+    //
+    // The table is the relayer's `classify_status`, so an operator running both
+    // does not find the daemon backing off where the CLI says their arguments are
+    // wrong.
+    let path = key_file("status", KEY, 0o600);
+    let chain = fake_sequencer::serving(Answer::Data(registered_feed(8)));
+
+    for (status, expected, why) in [
+        (404u16, 2, "a path that does not exist"),
+        (403, 2, "a refusal"),
+        (500, 1, "a server having a bad day"),
+        (503, 1, "a server having a bad day"),
+        (429, 1, "not now, rather than not ever"),
+        (408, 1, "not now, rather than not ever"),
+    ] {
+        let gateway = fake_gateway::serving(status, "{}");
+        let output = kanon(&[
+            "submit",
+            "BTC",
+            "--gateway",
+            &gateway.url,
+            "--key-file",
+            path.to_str().expect("a utf-8 path"),
+            "--sequencer",
+            &chain.url,
+            "--program",
+            PROGRAM,
+        ]);
+        assert_eq!(
+            code(&output),
+            expected,
+            "{status} is {why}; stderr: {}",
+            stderr(&output)
+        );
+    }
+}
+
+#[test]
+fn a_body_that_is_not_the_documented_shape_is_not_retryable() {
+    // A service that changed its API. No back-off clears it, so it is 2.
+    let path = key_file("shape", KEY, 0o600);
+    let gateway = fake_gateway::serving(200, "not json at all");
+    let chain = fake_sequencer::serving(Answer::Data(registered_feed(8)));
+
+    let output = kanon(&[
+        "submit",
+        "BTC",
+        "--gateway",
+        &gateway.url,
+        "--key-file",
+        path.to_str().expect("a utf-8 path"),
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ]);
+
+    assert_eq!(code(&output), 2, "stderr: {}", stderr(&output));
+}
+
+#[test]
+fn an_argument_that_cannot_be_right_is_refused_before_the_key_is_read() {
+    // A key kept in memory is a key in every core dump, and `--threshold 0` used
+    // to pull one in and then refuse on a number. @diogofriggo on #86.
+    //
+    // Observable because the key file does not exist: if it were read first, the
+    // message would name the file. It names the threshold.
+    let chain = fake_sequencer::serving(Answer::Empty);
+    let output = kanon(&[
+        "register",
+        "BTC",
+        "--base",
+        &"aa".repeat(32),
+        "--quote",
+        &"bb".repeat(32),
+        "--decimals",
+        "8",
+        "--max-age-ms",
+        "180000",
+        "--signer",
+        SIGNER_A,
+        "--threshold",
+        "0",
+        "--key-file",
+        "/nonexistent/kanon.key",
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ]);
+
+    assert_eq!(code(&output), 2);
+    let said = stderr(&output);
+    assert!(
+        said.contains("--threshold 0"),
+        "the threshold is not what was refused: {said}"
+    );
+    assert!(
+        !said.contains("/nonexistent"),
+        "the key file was opened before the arguments were judged: {said}"
+    );
+}
+
+#[test]
+fn signers_says_what_it_is_about_to_replace() {
+    // The highest blast radius of the four, and until now the only guard was a
+    // sentence in --help, which is not where the mistake happens.
+    let path = key_file("signers-warns", KEY, 0o600);
+    let chain = fake_sequencer::serving(Answer::Data(registered_feed(8)));
+
+    let output = kanon(&[
+        "signers",
+        "BTC",
+        "--signer",
+        SIGNER_A,
+        "--threshold",
+        "1",
+        "--key-file",
+        path.to_str().expect("a utf-8 path"),
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ]);
+
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    let printed = stdout(&output);
+    assert!(
+        printed.contains("replacing  2 signers, threshold 2"),
+        "the set being replaced is not shown: {printed}"
+    );
+    assert!(
+        printed
+            .to_lowercase()
+            .contains(&SIGNER_B.to_lowercase()[2..]),
+        "the signer about to lose its authority is not named: {printed}"
+    );
 }

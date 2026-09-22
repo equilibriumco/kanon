@@ -43,7 +43,7 @@ kanon-chain = { path = "../kanon-chain", version = "0.1.0" }
 
 # The instruction set and the account derivations, so the CLI builds the call a
 # caller would rather than restating the program's surface.
-kanon-sdk = { path = "../kanon-sdk", version = "0.1.0" }
+kanon-sdk = { path = "../kanon-sdk", version = "0.1.0", features = ["payload"] }
 
 # The published price account's type, for `query`. Reached through the SDK's own
 # dependency, which `kanon-idl` documents as the "one dependency rather than two".

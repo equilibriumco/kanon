@@ -98,7 +98,6 @@ pub async fn register(args: &RegisterArgs, endpoint: &Endpoint, json: bool) -> R
     let program = endpoint.program()?;
     let sequencer = endpoint.sequencer()?;
     let feed_id = feed_id(&args.feed)?;
-    let key = args.key.read()?;
 
     let base = account("--base", &args.base)?;
     let quote = account("--quote", &args.quote)?;
@@ -123,6 +122,11 @@ pub async fn register(args: &RegisterArgs, endpoint: &Endpoint, json: bool) -> R
         Failure::Refused(format!("this feed would not verify anything: {error:?}"))
     })?;
 
+    // Read last, once every argument that can be judged without it has been.
+    // `key_from_file`'s own doc comment is the argument -- a key kept around is a
+    // key in every core dump -- and `--threshold 0` used to pull one into memory
+    // and then refuse on a number. @diogofriggo on #86.
+    let key = args.key.read()?;
     let admin = lee_core::account::AccountId::new(signing_account(&key)?);
     let call = kanon_sdk::call::register_feed(&program, admin, &feed);
     let accepted = chain::sign_and_send(sequencer, program, &call, key).await?;
@@ -168,11 +172,38 @@ pub async fn signers(args: &SignersArgs, endpoint: &Endpoint, json: bool) -> Res
     let program = endpoint.program()?;
     let sequencer = endpoint.sequencer()?;
     let feed_id = feed_id(&args.feed)?;
-    let key = args.key.read()?;
 
     let set = signer_set(&args.signers)?;
     threshold_fits(args.threshold, set.len())?;
 
+    // What is about to be replaced, shown before it is. This is the highest blast
+    // radius of the four commands -- it can leave a feed with one signer, or with
+    // a roster nobody holds a key for -- and until now the only guard was a
+    // sentence in `--help`, which is not where the mistake happens.
+    // @diogofriggo on #86.
+    //
+    // A read that fails is not fatal: the command's job is the replacement, and
+    // refusing to do it because the *warning* could not be printed would be the
+    // tail wagging the dog. It is said, and it goes ahead.
+    let client = kanon_chain::client().map_err(|error| Failure::Chain(error.to_string()))?;
+    match chain::registered_feed(&client, sequencer, program, &feed_id, &args.feed).await {
+        Ok(current) => {
+            if !json {
+                println!(
+                    "replacing  {} signers, threshold {}",
+                    current.signers.len(),
+                    current.threshold
+                );
+                for signer in &current.signers {
+                    println!("           0x{}", hex(signer));
+                }
+            }
+        }
+        Err(error) => eprintln!("kanon: the current signer set could not be read: {error}"),
+    }
+
+    // As `register`: the key is the last thing read.
+    let key = args.key.read()?;
     let admin = lee_core::account::AccountId::new(signing_account(&key)?);
     let call = kanon_sdk::call::update_signer_set(
         &program,
@@ -192,6 +223,11 @@ pub async fn signers(args: &SignersArgs, endpoint: &Endpoint, json: bool) -> Res
         );
     }
     chain::report_accepted(&accepted, json, "signer set replaced")
+}
+
+/// An Ethereum address as it is written, without the prefix.
+fn hex(address: &[u8; SignerAddress::LEN]) -> String {
+    address.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn feed_id(feed: &str) -> Result<[u8; 32], Failure> {
@@ -269,7 +305,17 @@ fn ethereum_address(text: &str) -> Result<[u8; SignerAddress::LEN], Failure> {
         let (Some(high), Some(low)) = (high, low) else {
             return Err(Failure::Refused(format!("the signer {text:?} is not hex")));
         };
-        *byte = u8::try_from(high * 16 + low).unwrap_or(0);
+        // Not `unwrap_or(0)`. Both nibbles are below sixteen so the sum is below
+        // 256 and this cannot fail -- but substituting a zero byte into an
+        // *address* if it ever could is the wrong default, and the test helper
+        // beside this one already refuses rather than substitutes.
+        // @diogofriggo on #86.
+        *byte = u8::try_from(high * 16 + low).map_err(|_| {
+            Failure::Bug(format!(
+                "a hex nibble pair in {text:?} did not fit a byte, which is arithmetically \
+                 impossible; please report this"
+            ))
+        })?;
     }
     Ok(out)
 }

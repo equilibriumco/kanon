@@ -24,20 +24,55 @@ lee_core.workspace = true
 verifier-core.workspace = true
 borsh = { workspace = true, features = ["derive"] }
 
-# `payload`, and only `payload`. The gateway renders values as JSON numbers, so
-# the body is deserialised and the digits read as text -- never through an `f64`,
-# which is why `serde_json`'s `arbitrary_precision` matters here as it does in the
-# relayer. `base64` decodes the signatures. Neither adds a package to the
-# delivered lockfile: both were already resolved for it.
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["arbitrary_precision"] }
-base64 = "0.22"
-thiserror = "2"
+# `payload`, and only `payload`, and only under its feature. See `[features]`
+# below: `arbitrary_precision` is unified across a workspace, and this crate is a
+# member of the delivered one.
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", features = ["arbitrary_precision"], optional = true }
+base64 = { version = "0.22", optional = true }
+thiserror = { version = "2", optional = true }
 
 # The IDL is the oracle for the account order, and it is JSON on disk rather than
 # a type: `tests/call_accounts.rs` reads the order out of the artefact the guest
 # generates instead of restating it.
+[features]
+# Off by default, and the reason is a feature rather than a package.
+#
+# `payload` needs `serde_json`'s `arbitrary_precision`: the gateway renders each
+# value as a JSON number, the signature covers an integer, and reading the digits
+# as text is the whole of how the integer is recovered. Without it a `Number`
+# holds an `f64` and the rendering is corrupted before the scaling runs.
+#
+# Cargo unifies features across a build, and this crate is a member of the
+# delivered workspace -- so enabling it unconditionally turns it on for
+# `kanon-idl`, `aggregator-program`, `pull-lib`, `verifier-core`, the guests and
+# the reference consumers, none of which asked for it. That is the same argument
+# `aggregator-program/Cargo.toml` makes for refusing `preserve_order`, and this
+# one is stronger: `preserve_order` was refused as a *dev* dependency, so it
+# could be escaped by not building tests. This would be a normal one.
+#
+# `arbitrary_precision` is also the more invasive of the two. It changes `Value`'s
+# `Serialize`, so a number reaches any non-`serde_json` serializer as a struct
+# keyed `$serde_json::private::Number` -- anything routing a `Value` into borsh or
+# `risc0_zkvm::serde` changes shape silently. Nothing does today; a feature that
+# only bites later is exactly the kind this repository refuses up front.
+#
+# @diogofriggo on #86 measured the unification with
+# `cargo tree -e features -i serde_json` rather than inferring it. Behind this
+# feature the root workspace resolves `serde_json` with default features only,
+# which the same command now shows.
+#
+# The three workspaces that want a payload -- `kanon-relayer`, `kanon-cli` and
+# `e2e` -- enable it from their own, where the graph already carries an HTTP
+# stack and nothing goes on chain.
+payload = ["dep:base64", "dep:serde", "dep:serde_json", "dep:thiserror"]
+
 [dev-dependencies]
+# Default features, deliberately. The tests that read the IDL artefact and the
+# conformance vectors want plain JSON; `arbitrary_precision` is the *normal*
+# dependency's business, under the `payload` feature. A dev dependency is also
+# outside `--edges normal`, so this one cannot reach anything that ships.
+serde_json = "1"
 # The committed RedStone capture, read through the same module `verifier-core`'s
 # own conformance suite reads it with, so the two cannot disagree about the
 # file's shape. Included by path, so each consumer declares its dependencies.
