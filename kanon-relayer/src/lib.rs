@@ -33,20 +33,21 @@
 //! decided, which Copilot checked against the code on #82 and found false.
 #![forbid(unsafe_code)]
 
-pub mod chain;
 pub mod config;
 pub mod gateway;
 pub mod reject;
 pub mod retry;
-pub mod submit;
 pub mod triggers;
 pub mod wallet;
 
 use std::future::Future;
 
-pub use chain::BalanceError;
+pub use kanon_chain::{account_bytes, RpcError};
+
 pub use config::{ConfigError, RelayerConfig};
 pub use gateway::{Answered, FetchError, PackageError, Reconstructed, RoundFailed, SignedPackage};
+/// The sequencer transport, shared with the CLI rather than written twice.
+pub use kanon_chain::{self as chain, submit};
 pub use reject::Reason;
 pub use retry::{Backoff, Jitter, Streak};
 pub use triggers::{Decision, Published, Triggers, Q64};
@@ -181,15 +182,6 @@ pub struct RunOutcome {
     pub endpoints_refused: bool,
 }
 
-/// A feed id as the chain names it: right-padded into 32 bytes.
-fn padded_feed_id(id: &str) -> [u8; 32] {
-    let mut out = [0_u8; 32];
-    let bytes = id.as_bytes();
-    let width = bytes.len().min(out.len());
-    out[..width].copy_from_slice(&bytes[..width]);
-    out
-}
-
 /// The price a round would submit, as the account stores it.
 ///
 /// The median across the packages, which is what `verifier-core` computes on the
@@ -265,7 +257,7 @@ enum Signing {
 #[derive(Debug, thiserror::Error)]
 enum PublishedError {
     #[error("{0}")]
-    Read(#[from] BalanceError),
+    Read(#[from] RpcError),
 
     #[error("the price account holds bytes that are not a price account: {0}")]
     Undecodable(String),
@@ -632,7 +624,20 @@ impl Relayer {
             };
             outcome.assessed = outcome.assessed.saturating_add(1);
 
-            let feed_id = padded_feed_id(&feed.id);
+            // `validate()` refuses an id past 32 bytes, so this cannot be
+            // `None` through `RelayerConfig::parse` -- logged and skipped rather
+            // than truncated, because `RelayerConfig`'s fields are public and a
+            // caller can assemble one that never went through validation. The
+            // copy that used to live here truncated silently, which would derive
+            // a different account and publish this feed's price onto it.
+            let Some(feed_id) = kanon_chain::padded_feed_id(&feed.id) else {
+                tracing::error!(
+                    feed = %feed.id,
+                    reason = "feed_id_too_long",
+                    "the feed id is longer than the 32 bytes it is padded into on chain"
+                );
+                continue;
+            };
             let decimals = self.config.decimals_for(&feed.id);
             let Some(candidate) = candidate_price(packages, &feed.id, decimals) else {
                 tracing::warn!(
@@ -1004,7 +1009,7 @@ impl Relayer {
             &self.config.chain.sequencer_url,
             price.value(),
             remaining(deadline).ok_or_else(|| {
-                PublishedError::Read(BalanceError::Malformed {
+                PublishedError::Read(RpcError::Malformed {
                     url: self.config.chain.sequencer_url.clone(),
                     detail: "the round ran out of time before this feed".to_owned(),
                 })
@@ -1059,10 +1064,20 @@ impl Relayer {
         // outcome says it stopped for a reason nobody asked for, which is what
         // `stopped_on_request` exists to make visible -- and `main` turns that
         // into a non-zero exit so a supervisor restarts it.
-        let client = match reqwest::Client::builder().build() {
+        // `kanon_chain::client()` rather than a second `Client::builder()` here.
+        // The shared crate exists so the relayer and the CLI reach a sequencer
+        // the same way, and this was the one place the daemon still built its
+        // own -- with no `reason` on the failure, so the one path in `run` that
+        // can end the process before a single tick emitted nothing a log
+        // pipeline could group by. @diogofriggo on #85, on the pattern.
+        let client = match kanon_chain::client() {
             Ok(client) => client,
             Err(error) => {
-                tracing::error!(%error, "cannot build an HTTPS client, so nothing can be fetched");
+                tracing::error!(
+                    reason = error.code(),
+                    detail = %error,
+                    "cannot build an HTTPS client, so nothing can be fetched"
+                );
                 return RunOutcome {
                     ticks: 0,
                     stopped_on_request: false,

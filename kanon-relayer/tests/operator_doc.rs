@@ -9,7 +9,7 @@
 //!
 //! So the table is checked rather than trusted, the way `tests/example_config.rs`
 //! checks the shipped configuration. The scan is deliberately crude -- two
-//! patterns over the crate's own sources -- and that is why `BalanceError::code`
+//! patterns over the crate's own sources -- and that is why `RpcError::code`
 //! is a `match` rather than an `if` chain: every code in the crate is reachable
 //! by one of these two shapes, so the check cannot be evaded by accident.
 
@@ -21,7 +21,19 @@ use std::collections::BTreeSet;
 /// [`kanon_relayer::Reason`], [`kanon_relayer::Verdict`] and
 /// [`kanon_relayer::Level`].
 fn codes_in_the_source() -> BTreeSet<String> {
-    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    // Both crates, because the daemon's codes live in two now: the transport and
+    // the envelope moved to `kanon-chain` when the CLI needed them, and a scan of
+    // this crate alone would have reported every `sequencer_*` code as one
+    // `RELAYER.md` invented.
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let roots = [
+        manifest.join("src"),
+        manifest
+            .parent()
+            .expect("the crate sits in the repository")
+            .join("kanon-chain")
+            .join("src"),
+    ];
     let mut found = BTreeSet::new();
 
     // Walked rather than listed. `read_dir` found `src/*.rs` only, which is every
@@ -29,7 +41,7 @@ fn codes_in_the_source() -> BTreeSet<String> {
     // `src/<name>/mod.rs` -- silently, because the floor below catches the scan
     // breaking wholesale and not one file's worth going missing.
     // @diogofriggo on #83.
-    let mut queue = vec![src];
+    let mut queue: Vec<std::path::PathBuf> = roots.to_vec();
     let mut sources = Vec::new();
     while let Some(dir) = queue.pop() {
         for entry in std::fs::read_dir(&dir).expect("a readable directory") {

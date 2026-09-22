@@ -23,7 +23,8 @@
 //!
 //! # What a balance means at the pinned LEZ
 //!
-//! Nothing spends it. See [`crate::wallet`] for the whole of that argument; the
+//! Nothing spends it. See `kanon-relayer`'s `wallet` module for the whole of that
+//! argument; the
 //! short version is that no released LEZ has fees, so the number this reads does
 //! not move because of anything the relayer does. It is read anyway, because a
 //! relayer that learns its wallet is empty by having submissions rejected has
@@ -33,13 +34,31 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-/// Why a balance could not be read.
+/// Why a call to the sequencer did not produce an answer.
 ///
-/// Every variant names the sequencer, for the reason [`crate::gateway::FetchError`]
-/// names the gateway: an operator reading this at 3am is about to ask which
-/// endpoint, and a message that does not say is unactionable.
+/// Named for the calls it covers rather than for the first one that needed it.
+/// It was `RpcError` while this module read balances and nothing else; it is
+/// now the public error of a crate whose first consumer, `kanon query`, never
+/// reads a balance at all. @diogofriggo on #85.
+///
+/// Every variant that has a sequencer names it, for the reason the relayer's
+/// `FetchError` names the gateway: an operator reading this at 3am is about to
+/// ask which endpoint, and a message that does not say is unactionable. The one
+/// variant with no endpoint to name is [`RpcError::ClientUnbuildable`], and it
+/// is a separate variant precisely so it does not have to pretend.
 #[derive(Debug, thiserror::Error)]
-pub enum BalanceError {
+pub enum RpcError {
+    /// The TLS stack would not build. No call was made, so there is no URL.
+    ///
+    /// Carries the message rather than the `reqwest::Error` behind `#[source]`,
+    /// and the reason is that this variant exists because of a rendering bug: a
+    /// `reqwest::Error` cannot be constructed outside `reqwest`, so a variant
+    /// holding one is a variant no test can build and no test can check the
+    /// rendering of. Nothing walks the source chain here -- this ends the
+    /// process with a message and the message is the whole value.
+    #[error("the HTTPS client could not be built: {0}")]
+    ClientUnbuildable(String),
+
     #[error("{url}: {source}")]
     Transport {
         url: String,
@@ -61,10 +80,10 @@ pub enum BalanceError {
     },
 }
 
-impl BalanceError {
+impl RpcError {
     /// The stable code, emitted as the `reason` field.
     ///
-    /// Pinned by a test for the reason [`crate::reject::Reason`]'s codes are: an
+    /// Pinned by a test for the reason the relayer's reject codes are: an
     /// alert built on one of these strings breaks silently if it is renamed.
     ///
     /// Not `const`, because the transport arm has to ask `reqwest` which kind of
@@ -91,6 +110,7 @@ impl BalanceError {
             // A `match` rather than an `if` chain so that every code in this
             // crate is reachable by one pattern, `=> "..."`, which is what
             // `tests/operator_doc.rs` scans for to keep `RELAYER.md` honest.
+            Self::ClientUnbuildable(_) => "https_client_unbuildable",
             Self::Transport { source, .. } => match (source.is_connect(), source.is_timeout()) {
                 (true, _) => "sequencer_unreachable",
                 (false, true) => "sequencer_timeout",
@@ -159,23 +179,23 @@ struct Refusal {
 /// a base58 `Display`) and what `TESTNET.md` tells an operator to paste into
 /// `curl`. The configuration takes it as hex, because that is how `TESTNET.md`
 /// publishes the addresses and how `program_id` is already spelled beside it --
-/// [`crate::config::account_bytes`] is the one place the two meet.
+/// [`crate::account_bytes`] is the one place the two meet.
 ///
 /// `timeout` is a parameter rather than a property of the client for the reason
-/// [`crate::gateway::fetch_latest`]'s is: `reqwest` applies none, and a sequencer
+/// the relayer's gateway fetch is: `reqwest` applies none, and a sequencer
 /// that accepts the connection and goes quiet would otherwise hold a tick open
 /// for as long as the socket stays up.
 ///
 /// # Errors
 ///
-/// [`BalanceError`], which the caller logs rather than fails a round over. A
+/// [`RpcError`], which the caller logs rather than fails a round over. A
 /// balance that cannot be read is not a round that produced no price.
 pub async fn account_balance(
     client: &reqwest::Client,
     sequencer_url: &str,
     account: &[u8; 32],
     timeout: Duration,
-) -> Result<u128, BalanceError> {
+) -> Result<u128, RpcError> {
     let result = call(
         client,
         sequencer_url,
@@ -195,8 +215,8 @@ pub async fn account_balance(
 /// gateway's sake, so a `Value` number holds its digits as text rather than as an
 /// integer, and the conversion has to go through `serde_json` rather than through
 /// `as_u64`, which answers `None` under it.
-fn balance_from(url: &str, result: &serde_json::Value) -> Result<u128, BalanceError> {
-    serde_json::from_value(result.clone()).map_err(|error| BalanceError::Malformed {
+fn balance_from(url: &str, result: &serde_json::Value) -> Result<u128, RpcError> {
+    serde_json::from_value(result.clone()).map_err(|error| RpcError::Malformed {
         url: url.to_owned(),
         detail: format!("the result is not a balance a u128 holds: {error}"),
     })
@@ -215,13 +235,13 @@ fn balance_from(url: &str, result: &serde_json::Value) -> Result<u128, BalanceEr
 ///
 /// # Errors
 ///
-/// [`BalanceError`], named for the first call that needed it.
+/// [`RpcError`], named for the first call that needed it.
 pub async fn account_nonces(
     client: &reqwest::Client,
     sequencer_url: &str,
     accounts: &[[u8; 32]],
     timeout: Duration,
-) -> Result<Vec<u128>, BalanceError> {
+) -> Result<Vec<u128>, RpcError> {
     let wire: Vec<String> = accounts.iter().map(wire_account).collect();
     let result = call(
         client,
@@ -232,7 +252,7 @@ pub async fn account_nonces(
     )
     .await?;
 
-    serde_json::from_value(result).map_err(|error| BalanceError::Malformed {
+    serde_json::from_value(result).map_err(|error| RpcError::Malformed {
         url: sequencer_url.to_owned(),
         detail: format!("the result is not a list of nonces: {error}"),
     })
@@ -247,14 +267,14 @@ pub async fn account_nonces(
 ///
 /// # Errors
 ///
-/// [`BalanceError`] when the sequencer could not be reached or did not answer the
+/// [`RpcError`] when the sequencer could not be reached or did not answer the
 /// documented shape.
 pub async fn account_data(
     client: &reqwest::Client,
     sequencer_url: &str,
     account: &[u8; 32],
     timeout: Duration,
-) -> Result<Option<Vec<u8>>, BalanceError> {
+) -> Result<Option<Vec<u8>>, RpcError> {
     let result = call(
         client,
         sequencer_url,
@@ -270,14 +290,14 @@ pub async fn account_data(
     // case and therefore a submission. @diogofriggo on #84, and it is the same
     // conflation the envelope check in `parse_answer` exists to refuse.
     let Some(field) = result.get("data") else {
-        return Err(BalanceError::Malformed {
+        return Err(RpcError::Malformed {
             url: sequencer_url.to_owned(),
             detail: format!("the result carries no `data`, so it is not an account: {result}"),
         });
     };
 
     let data: Vec<u8> =
-        serde_json::from_value(field.clone()).map_err(|error| BalanceError::Malformed {
+        serde_json::from_value(field.clone()).map_err(|error| RpcError::Malformed {
             url: sequencer_url.to_owned(),
             detail: format!("the account's data is not bytes: {error}"),
         })?;
@@ -296,14 +316,14 @@ pub async fn account_data(
 ///
 /// # Errors
 ///
-/// [`BalanceError`] when the sequencer could not be reached, or refused the
+/// [`RpcError`] when the sequencer could not be reached, or refused the
 /// transaction outright.
 pub async fn send_transaction(
     client: &reqwest::Client,
     sequencer_url: &str,
     transaction: &str,
     timeout: Duration,
-) -> Result<String, BalanceError> {
+) -> Result<String, RpcError> {
     let result = call(
         client,
         sequencer_url,
@@ -323,7 +343,7 @@ pub async fn send_transaction(
     result
         .as_str()
         .map(ToOwned::to_owned)
-        .ok_or_else(|| BalanceError::Malformed {
+        .ok_or_else(|| RpcError::Malformed {
             url: sequencer_url.to_owned(),
             detail: format!("{SEND} returned {result}, not a transaction hash"),
         })
@@ -340,7 +360,7 @@ async fn call(
     method: &str,
     params: serde_json::Value,
     timeout: Duration,
-) -> Result<serde_json::Value, BalanceError> {
+) -> Result<serde_json::Value, RpcError> {
     let request = serde_json::json!({
         "jsonrpc": "2.0",
         "id": REQUEST_ID,
@@ -359,14 +379,14 @@ async fn call(
         .body(request.to_string())
         .send()
         .await
-        .map_err(|source| BalanceError::Transport {
+        .map_err(|source| RpcError::Transport {
             url: sequencer_url.to_owned(),
             source,
         })?;
 
     let status = response.status();
     if !status.is_success() {
-        return Err(BalanceError::Status {
+        return Err(RpcError::Status {
             url: sequencer_url.to_owned(),
             status: status.as_u16(),
         });
@@ -374,6 +394,34 @@ async fn call(
 
     let body = read_bounded(sequencer_url, response).await?;
     parse_answer(sequencer_url, &body)
+}
+
+/// An HTTPS client for a sequencer.
+///
+/// Here rather than in each caller so that neither the relayer nor the CLI has
+/// to name `reqwest` at all: they pass what this returns and the type is
+/// inferred. One fewer direct dependency each, and one place to change if the
+/// TLS stack ever moves.
+///
+/// No timeout is set on the client on purpose. `reqwest` applies none by
+/// default, and every call here takes one as a parameter instead -- a caller
+/// cannot forget it, which is the property `fetch_latest` in the relayer also
+/// relies on.
+///
+/// # Errors
+///
+/// [`RpcError::ClientUnbuildable`] when the TLS stack will not build, which is a
+/// reason to stop with a message rather than to panic.
+///
+/// Its own variant rather than a `Transport` with an empty `url`. `Transport`
+/// renders as `"{url}: {source}"`, so the empty string produced a leading colon
+/// and no endpoint -- `kanon: cannot build an HTTPS client: : <error>` -- in the
+/// one field this type's doc comment says exists never to be empty.
+/// @diogofriggo on #85.
+pub fn client() -> Result<reqwest::Client, RpcError> {
+    reqwest::Client::builder()
+        .build()
+        .map_err(|source| RpcError::ClientUnbuildable(source.to_string()))
 }
 
 /// The most an answer to this call may weigh.
@@ -390,18 +438,18 @@ const MAX_ANSWER_BYTES: usize = 64 * 1024;
 /// an arbitrarily large -- or chunked and endless -- body, once per tick, for as
 /// long as the daemon runs. The read is bounded as it streams rather than after
 /// the fact, because after the fact is too late to be a bound. Copilot on #81.
-async fn read_bounded(url: &str, mut response: reqwest::Response) -> Result<String, BalanceError> {
+async fn read_bounded(url: &str, mut response: reqwest::Response) -> Result<String, RpcError> {
     let mut body: Vec<u8> = Vec::new();
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|source| BalanceError::Transport {
+        .map_err(|source| RpcError::Transport {
             url: url.to_owned(),
             source,
         })?
     {
         if body.len() + chunk.len() > MAX_ANSWER_BYTES {
-            return Err(BalanceError::Malformed {
+            return Err(RpcError::Malformed {
                 url: url.to_owned(),
                 detail: format!(
                     "the answer passed {MAX_ANSWER_BYTES} bytes, which no answer on this \
@@ -412,7 +460,7 @@ async fn read_bounded(url: &str, mut response: reqwest::Response) -> Result<Stri
         body.extend_from_slice(&chunk);
     }
 
-    String::from_utf8(body).map_err(|error| BalanceError::Malformed {
+    String::from_utf8(body).map_err(|error| RpcError::Malformed {
         url: url.to_owned(),
         detail: format!("the answer was not UTF-8: {error}"),
     })
@@ -442,8 +490,8 @@ fn wire_account(account: &[u8; 32]) -> String {
 /// refused rather than resolved in either direction -- it is not an answer this
 /// call can have produced, and guessing which half to believe is how a confused
 /// proxy gets believed.
-fn parse_answer(url: &str, body: &str) -> Result<serde_json::Value, BalanceError> {
-    let malformed = |detail: String| BalanceError::Malformed {
+fn parse_answer(url: &str, body: &str) -> Result<serde_json::Value, RpcError> {
+    let malformed = |detail: String| RpcError::Malformed {
         url: url.to_owned(),
         detail,
     };
@@ -468,7 +516,7 @@ fn parse_answer(url: &str, body: &str) -> Result<serde_json::Value, BalanceError
 
     match (answer.result, answer.error) {
         (Some(result), None) => Ok(result),
-        (None, Some(refusal)) => Err(BalanceError::Refused {
+        (None, Some(refusal)) => Err(RpcError::Refused {
             url: url.to_owned(),
             code: refusal.code,
             message: refusal.message,
@@ -484,7 +532,7 @@ fn parse_answer(url: &str, body: &str) -> Result<serde_json::Value, BalanceError
 
 #[cfg(test)]
 mod tests {
-    use super::{balance_from, parse_answer, wire_account};
+    use super::{balance_from, parse_answer, wire_account, RpcError};
 
     const URL: &str = "https://testnet.lez.logos.co";
 
@@ -497,7 +545,7 @@ mod tests {
     const ADMIN_BASE58: &str = "78Skt7EQTvVwfWVYnA1XMjghv3aUR1V5wgQAfVLKJZG5";
 
     fn admin() -> [u8; 32] {
-        crate::config::account_bytes(ADMIN_HEX).expect("the published address is 32 hex bytes")
+        crate::account_bytes(ADMIN_HEX).expect("the published address is 32 hex bytes")
     }
 
     #[test]
@@ -599,5 +647,35 @@ mod tests {
     fn a_body_that_is_not_json_is_malformed() {
         let error = parse_answer(URL, "<html>502</html>").expect_err("HTML is not a balance");
         assert_eq!(error.code(), "sequencer_answer_malformed");
+    }
+
+    #[test]
+    fn the_client_failure_names_no_endpoint_rather_than_an_empty_one() {
+        // It was a `Transport` with `url: String::new()`, and `Transport`
+        // renders as `"{url}: {source}"` -- so the CLI printed
+        // `kanon: cannot build an HTTPS client: : <error>`, an empty value in
+        // the one field this type's doc comment says exists never to be empty.
+        // @diogofriggo on #85.
+        let error = RpcError::ClientUnbuildable("no root certificates found".to_owned());
+        let rendered = error.to_string();
+
+        assert_eq!(error.code(), "https_client_unbuildable");
+        assert_eq!(
+            rendered,
+            "the HTTPS client could not be built: no root certificates found"
+        );
+        assert!(
+            !rendered.starts_with(": "),
+            "an empty endpoint is still being claimed: {rendered:?}"
+        );
+
+        // For contrast, and to keep the invariant legible: a variant that does
+        // have an endpoint still leads with it.
+        let refused = RpcError::Refused {
+            url: URL.to_owned(),
+            code: -32000,
+            message: "no such account".to_owned(),
+        };
+        assert!(refused.to_string().starts_with(URL), "{refused}");
     }
 }

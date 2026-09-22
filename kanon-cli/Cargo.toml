@@ -1,0 +1,86 @@
+# The operator and user CLI (M4-13 to M4-16, U3 and S6).
+#
+# U3 asks for one tool covering both modes: submit a package, query the canonical
+# account, register and deregister feeds, update signer sets, and an off-chain
+# pull dry-run reporting the same typed errors the on-chain library returns.
+#
+# # Its own workspace, and why
+#
+# The same argument `kanon-relayer`, `kanon-chain` and `e2e` make: it reaches a
+# sequencer, so `reqwest` and `lee` are in its graph through `kanon-chain`, and
+# neither is reachable from anything Kanon ships on chain. Resolving here keeps
+# the delivered lockfile clear of both. Nothing here names either crate directly
+# -- see the dependency list below -- but the workspace boundary is about what
+# resolves, not about what is spelled.
+#
+# It does **not** depend on `kanon-relayer`. A command-line tool pulling in a
+# daemon is backwards; what the two share is `kanon-chain`, which exists for
+# exactly that reason.
+[workspace]
+members = ["."]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[package]
+name = "kanon-cli"
+description = "Operator and user CLI for the Kanon adaptor, in both modes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "kanon"
+path = "src/main.rs"
+
+[dependencies]
+# The sequencer transport, the signed transaction and the envelope, shared with
+# the relayer rather than written twice.
+kanon-chain = { path = "../kanon-chain", version = "0.1.0" }
+
+# The instruction set and the account derivations, so the CLI builds the call a
+# caller would rather than restating the program's surface.
+kanon-sdk = { path = "../kanon-sdk", version = "0.1.0" }
+
+# The published price account's type, for `query`. Reached through the SDK's own
+# dependency, which `kanon-idl` documents as the "one dependency rather than two".
+aggregator-program = { path = "../aggregator-program", version = "0.1.0" }
+
+# Decoding that account.
+borsh = "1.8.0"
+
+# No `lee` or `lee_core` here, though a submission will want `ProgramId` and
+# `Nonce`. `git grep lee -- kanon-cli/src/` was empty: `program_id()` returns
+# `lee::ProgramId` and the CLI never names the type, so inference covered it and
+# two git dependencies sat in this lockfile ahead of need with nothing to say so.
+# They come back with `submit`. @diogofriggo on #85.
+
+# Argument parsing. `derive` so the command surface is one type rather than a
+# match on strings, which is what keeps `--help` and the parser from drifting.
+clap = { version = "4", features = ["derive", "env"] }
+
+# `--json`, for the half of U3's audience that is a script rather than a person.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# The runtime the transport needs. `rt-multi-thread` is not wanted: a CLI runs
+# one command and exits, so a current-thread runtime is the whole of it.
+tokio = { version = "1", features = ["macros", "rt"] }
+
+thiserror = "2"
+
+[dev-dependencies]
+# The integration tests stand up a sequencer on loopback and run the built
+# binary against it, so they need a listener and a runtime the binary does not:
+# `net` for the socket, `io-util` for reading the request, `time` for the one
+# test that makes the sequencer slow.
+tokio = { version = "1", features = ["macros", "rt", "net", "io-util", "sync", "time"] }
+
+# The wire spelling of an account id, so the fixture can tell which account is
+# being asked for. The only one the tests need that the binary does not --
+# everything else they use is already a dependency above, and `[dependencies]`
+# are in scope for integration tests too.
+bs58 = "0.5"

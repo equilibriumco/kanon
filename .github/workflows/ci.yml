@@ -77,6 +77,8 @@ jobs:
           cargo fmt --all --manifest-path methods/guest/Cargo.toml -- --check
           cargo fmt --all --manifest-path e2e/Cargo.toml -- --check
           cargo fmt --all --manifest-path kanon-relayer/Cargo.toml -- --check
+          cargo fmt --all --manifest-path kanon-chain/Cargo.toml -- --check
+          cargo fmt --all --manifest-path kanon-cli/Cargo.toml -- --check
           cargo fmt --all \
             --manifest-path reference-consumers/pull/guest/Cargo.toml -- --check
           cargo fmt --all \
@@ -107,6 +109,10 @@ jobs:
             --manifest-path e2e/Cargo.toml -- -D warnings
           cargo clippy --release --workspace --all-targets --locked \
             --manifest-path kanon-relayer/Cargo.toml -- -D warnings
+          cargo clippy --release --workspace --all-targets --locked \
+            --manifest-path kanon-chain/Cargo.toml -- -D warnings
+          cargo clippy --release --workspace --all-targets --locked \
+            --manifest-path kanon-cli/Cargo.toml -- -D warnings
           cargo clippy --release --workspace --all-targets --locked \
             --manifest-path methods/guest/Cargo.toml -- -D warnings
           cargo clippy --release --workspace --all-targets --locked \
@@ -144,10 +150,15 @@ jobs:
       # Its own workspace, so `--workspace` above does not reach it. Built and
       # tested here rather than in a job of its own because it needs nothing the
       # product build does not already have: no guest toolchain, no sequencer.
-      - name: cargo test (relayer)
+      # Three workspaces now: the daemon, the transport they share, and the CLI.
+      - name: cargo test (relayer, chain, cli)
         run: |
           cargo build --release --locked --manifest-path kanon-relayer/Cargo.toml
           cargo test --release --locked --manifest-path kanon-relayer/Cargo.toml
+          cargo build --release --locked --manifest-path kanon-chain/Cargo.toml
+          cargo test --release --locked --manifest-path kanon-chain/Cargo.toml
+          cargo build --release --locked --manifest-path kanon-cli/Cargo.toml
+          cargo test --release --locked --manifest-path kanon-cli/Cargo.toml
 
   no-std:
     name: no_std
@@ -437,7 +448,9 @@ jobs:
             m0/lez-probe/methods-accelerated/guest \
             m0/lez-probe/methods-mixed/guest \
             e2e \
-            kanon-relayer
+            kanon-relayer \
+            kanon-chain \
+            kanon-cli
           do
             echo "::group::cargo deny $ws"
             cargo deny --manifest-path "$ws/Cargo.toml" \

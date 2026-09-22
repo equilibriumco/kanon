@@ -121,7 +121,7 @@ pub fn encode(transaction: &PublicTransaction) -> Result<String, SubmitError> {
 /// build that reproduces the published id exactly.
 #[must_use]
 pub fn program_id(hex: &str) -> Option<ProgramId> {
-    let bytes = crate::config::account_bytes(hex)?;
+    let bytes = crate::account_bytes(hex)?;
     let mut words = [0_u32; 8];
     for (index, word) in words.iter_mut().enumerate() {
         let at = index * 4;

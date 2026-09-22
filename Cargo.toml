@@ -53,6 +53,11 @@ exclude = [
   # `deny.toml` does not allow the product. `e2e/Cargo.toml` has the numbers.
   "e2e",
 
+  # The sequencer transport and the signed transaction, shared by the relayer and
+  # the CLI. Excluded for the reason they are: it carries `reqwest` and `lee`,
+  # neither reachable from anything Kanon ships on chain.
+  "kanon-chain",
+
   # The relayer daemon. Excluded for the same reason and a different dependency:
   # it fetches over HTTPS and runs an async loop, so it wants tokio and an HTTP
   # stack. Neither is reachable from anything Kanon ships on chain, and adding
@@ -60,6 +65,14 @@ exclude = [
   # workspace whose whole job is to stay auditable -- the cost `[M2-19:01]`
   # measures. `kanon-relayer/Cargo.toml` has the numbers.
   "kanon-relayer",
+
+  # The operator and user CLI. Excluded for the reason `kanon-chain` is, which
+  # it depends on: the sequencer transport it reaches through carries `reqwest`
+  # and `lee`. It was missing from this list while having its own `[workspace]`
+  # and its own lockfile, which was harmless -- `members` is explicit -- but this
+  # list reads as the register of separate workspaces and why, so a hole in it is
+  # a hole in the register. @diogofriggo on #85.
+  "kanon-cli",
 ]
 
 [workspace.package]
