@@ -80,6 +80,21 @@ impl Decision {
     pub const fn submits(self) -> bool {
         !matches!(self, Self::Hold { .. })
     }
+
+    /// The stable code, emitted as the `decision` field.
+    ///
+    /// Pinned for the reason [`crate::reject::Reason`]'s codes are: an operator
+    /// asking "why did this feed publish when it did" groups by this, and prose
+    /// that drifts one word at a time takes the answer with it.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::FirstPublication => "first_publication",
+            Self::Heartbeat { .. } => "heartbeat",
+            Self::Deviation { .. } => "deviation",
+            Self::Hold { .. } => "hold",
+        }
+    }
 }
 
 /// The configured thresholds.

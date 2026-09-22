@@ -5,20 +5,38 @@ logs means.
 
 ## What it does, and what it does not
 
-**It fetches signed RedStone packages from the DDL gateways and reconstructs the
-exact integers their signatures cover. It does not submit them, and it does not
-decide whether to.**
+**It fetches signed RedStone packages from the DDL gateways, reconstructs the
+exact integers their signatures cover, decides per feed whether a submission is
+due, and — when `[signer]` is configured — submits.**
 
-That is not a caveat hidden at the end. Deciding needs two chain reads the daemon
-cannot make — the feed account, for the signer set and threshold, and the price
-account, for what is already published — and submitting needs a transaction that
-no task in the plan defines. A round therefore ends at a reconstructed package
-and a log line saying so. Run this today and prices do not update.
+Submission is **off by default**, and stays off until a key file is named. See
+**Submitting, and how to turn it on**. Without one the daemon does everything but
+the send, and says so per feed.
 
-What it *is* today: the whole pipeline up to that point, running headless, with
-the operational behaviour the SLA needs — validated configuration, structured
-logs, retry with back-off, wallet monitoring, and a shutdown that does not lose
-work.
+A round is: fetch the gateways in parallel and take the first usable answer, read
+the chain's clock and each feed's price account, decide against the heartbeat and
+deviation thresholds, and submit what is due. The operational behaviour around
+that is the rest of this page — validated configuration, structured logs, retry
+with back-off, wallet monitoring, and a shutdown that does not lose work.
+
+## Looking versus publishing
+
+`heartbeat_ms` is how often a price **must** be published. `poll_ms` is how often
+the daemon **looks**, and it is what paces the loop. Two numbers on purpose:
+`deviation_bps` can only fire if the daemon looks between publications, because
+`decide` tests the heartbeat first and a heartbeat that has already elapsed wins.
+While the two were one value, the deviation threshold was configuration the code
+could not act on.
+
+Omit `poll_ms` and it is a quarter of the heartbeat. That costs four times the
+bandwidth — each poll is the 1.8 MB every gateway serves, whatever you asked for
+— and it is the price of the deviation threshold doing anything at all. Set it
+equal to `heartbeat_ms` to opt out and publish on the heartbeat alone.
+
+Every other timing derives from the poll rather than the heartbeat, because a
+round has to finish before the next one is due: the fetch timeout is half of it,
+the back-off ceiling a quarter, and a configuration whose timeout plus back-off
+could outlast it is refused at load.
 
 ## Start it
 
@@ -117,8 +135,42 @@ fails the build.
 | `gateway_body_malformed` | A gateway's response was not the documented shape. | Nothing immediately; the round tries the others. Persistent means their API moved. |
 | `gateway_served_no_usable_feed` | A gateway parsed but carried nothing for any configured feed. | As above. |
 | `no_gateway_served_a_usable_body` | Every gateway failed or served something unreadable. | Check `verdict` on the same line before acting. |
-| `round_deadline_exhausted` | The round spent its whole timeout before any gateway served something usable. | Raise `timeout_ms`, or find out why the gateways are slow. |
+| `round_deadline_exhausted` | The gateway phase spent its share of the round -- three quarters of `timeout_ms` -- before any gateway served something usable; or the chain phase ran out of the remaining quarter before a submission could be sent. | Raise `timeout_ms`, or find out why the gateways are slow. The `untried` field on the same line says whether any gateway was left. |
 | `round_permanently_failing` | Three consecutive rounds of endpoint refusals. The daemon is stopping, with exit code 3. | Check the gateway URLs. This is the one that means "your configuration is wrong". |
+
+### The decision, per feed
+
+`decision` says why a feed published when it did. A round reads the chain's own
+clock and the feed's price account, then compares.
+
+| code | meaning |
+| --- | --- |
+| `first_publication` | Nothing is published yet, so the first observation is worth publishing. |
+| `heartbeat` | The heartbeat elapsed. Due whatever the price did. |
+| `deviation` | The price moved past `deviation_bps` before the heartbeat came round. |
+| `hold` | Neither. The line carries both numbers, so you can see how close it came. |
+
+### Deciding, and what stops it
+
+| code | what happened | what to do |
+| --- | --- | --- |
+| `no_candidate_price` | The packages carried no value for this feed that converts to a price. | Check `decimals` for the feed. |
+| `clock_account_undecodable` | The clock account did not decode, so there is no chain time to measure a heartbeat against. | Check the sequencer is a LEZ sequencer at the pinned version. |
+| `price_account_undecodable` | The price account exists and holds bytes that are not a price account. | Check `program_id`: an address that decodes as somebody else's account is usually the wrong program. Not the same as an unwritten account, which is a first publication. |
+| `program_id_malformed` | `[chain] program_id` is not 32 bytes of hex, so no account derives from it. | Refused at load with exit code 2. If you see this line rather than that refusal, a caller built a config without validating it. |
+
+### Submitting
+
+Off unless `[signer]` is configured. See **Submitting, and how to turn it on**.
+
+| code | what happened | what to do |
+| --- | --- | --- |
+| `no_signer_configured` | A submission was due and no `[signer]` is configured, so nothing was sent. | Nothing. This is the default. |
+| `no_nonce_this_round` | A submission was due and the signer's nonce could not be read, so nothing was sent. | Check the sequencer. The round logs the read's own reason beside this. |
+| `signer_key_unusable` | The key file could not be read, or is readable by somebody other than its owner. | Rotate the key, then `chmod 600`. |
+| `submission_key_invalid` | The key file's 32 bytes are not a secp256k1 scalar. | Generate a real key. |
+| `submission_instruction_malformed` | The instruction would not encode. | A bug here, not a configuration error. |
+| `submission_envelope_malformed` | The transaction would not encode. | As above. |
 
 ### Why a round failed
 
@@ -161,7 +213,7 @@ Off unless `[wallet]` is configured. See **A balance nothing spends** below.
 | `sequencer_timeout` | The sequencer accepted the connection and went quiet. | Check the sequencer's health. |
 | `sequencer_transport_failed` | Neither of the above — a TLS handshake, or a body that would not decode. | Check the endpoint is a sequencer. |
 | `sequencer_status` | The sequencer answered a non-success status. | Check the URL and the sequencer's health. |
-| `sequencer_answer_malformed` | The answer was not a JSON-RPC result carrying a balance, or exceeded 64 KiB. | Check the URL points at a sequencer and not at a proxy. |
+| `sequencer_answer_malformed` | The answer was not a JSON-RPC result the call can use -- wrong envelope, a `sendTransaction` result that is not a hash, or over 64 KiB. | Check the URL points at a sequencer and not at a proxy. |
 | `sequencer_refused_the_call` | The sequencer refused `getAccountBalance`. | Check the account exists on that chain. |
 
 A balance that cannot be read is a **warning and nothing more**. The sequencer is
@@ -181,6 +233,39 @@ not the price path, and an unreadable balance is not an empty one.
 Three severities for four levels, and `low` warns rather than informs on purpose:
 a pipeline filtered to warnings and above — which is most of them — would
 otherwise drop the only notice between "fine" and "wake up".
+
+## Submitting, and how to turn it on
+
+**The daemon does not submit unless `[signer]` names a key file.** Without it a
+round still fetches, reconstructs, reads the chain and decides — and logs
+`no_signer_configured` for each feed that was due. That is the default on
+purpose: a relayer that starts submitting because a dependency was upgraded is
+worse than one that says it is not configured to.
+
+```toml
+[signer]
+key_file = "/etc/kanon/relayer.key"
+```
+
+The file holds the secp256k1 private key as 64 hex characters, and **nothing
+else**. It is read at startup and again per submission, never held in memory
+between them, and never written to a log.
+
+The daemon refuses a key file any other user can read. A key that has been
+world-readable is a key that has to be treated as disclosed: rotate it, then
+
+```sh
+chmod 600 /etc/kanon/relayer.key
+```
+
+A path rather than the key inline, for the reason credentials are refused in a
+URL: a key in a configuration file reaches logs, process listings and backups.
+
+**What a successful send means.** `submission accepted into the mempool` means
+the bytes were queued — not that they executed. A transaction that fails still
+returns a hash and leaves every account untouched. Whether a submission
+published is the *next* round's read of the price account, which is where
+`decision` will say `hold` instead of `heartbeat`.
 
 ## A balance nothing spends
 
@@ -213,6 +298,24 @@ the answer is a header from a secret rather than a URL.
 
 Both are load-time failures with a message naming the offending URL, not
 surprises at the first tick.
+
+**`poll_ms` moved what the timing rules measure against, and this too can refuse
+a configuration that started yesterday.** Every derived value and every rule --
+the fetch timeout, the back-off ceiling and first wait, and the sum rule that
+refuses a round which could outlast its interval — is computed from the poll
+interval now rather than from the heartbeat. Omit `poll_ms` and that is a quarter
+of the heartbeat, so each bound is four times tighter than before.
+
+Concretely: `heartbeat_ms = 60000` with `timeout_ms = 20000` was valid and is now
+refused, because the derived poll is 15000 ms and a fetch may not outlast the
+round it belongs to. Set `poll_ms = 60000` to keep the old behaviour exactly — at
+the cost of `deviation_bps` never firing, which is the trade that section
+describes — or lower `timeout_ms`.
+
+Two derived values move even where nothing is refused. At the shipped
+fifteen-minute heartbeat the back-off ceiling goes from 60000 ms to 56250 ms and
+the first wait stays 1000 ms. And the smallest workable heartbeat rises from
+about 10 ms to about 40 ms, which only ever affected test fixtures.
 
 ## What this does not cover
 

@@ -38,6 +38,7 @@ pub mod config;
 pub mod gateway;
 pub mod reject;
 pub mod retry;
+pub mod submit;
 pub mod triggers;
 pub mod wallet;
 
@@ -180,6 +181,133 @@ pub struct RunOutcome {
     pub endpoints_refused: bool,
 }
 
+/// A feed id as the chain names it: right-padded into 32 bytes.
+fn padded_feed_id(id: &str) -> [u8; 32] {
+    let mut out = [0_u8; 32];
+    let bytes = id.as_bytes();
+    let width = bytes.len().min(out.len());
+    out[..width].copy_from_slice(&bytes[..width]);
+    out
+}
+
+/// The price a round would submit, as the account stores it.
+///
+/// The median across the packages, which is what `verifier-core` computes on the
+/// chain side and so what the published value will be. Taken here from the values
+/// this round already recovered rather than by verifying the payload again: the
+/// program does the authoritative verification, and what a trigger needs is
+/// whether the number moved.
+///
+/// Only the points for this feed count. A package may carry several, and a
+/// package filed under BTC may mention ETH.
+fn candidate_price(
+    packages: &[gateway::SignedPackage],
+    feed_id: &str,
+    decimals: u8,
+) -> Option<triggers::Q64> {
+    let mut values: Vec<verifier_core::Value> = packages
+        .iter()
+        .flat_map(|package| package.points.iter())
+        .filter(|(point, _)| point == feed_id)
+        .filter_map(|(_, value)| verifier_core::Value::from_be_slice(value))
+        .collect();
+
+    verifier_core::value::median(&mut values)?
+        .to_q64_64(decimals)
+        .map(triggers::Q64::from_q64_64)
+}
+
+/// What is left of the round's budget, or `None` when it is spent.
+///
+/// The gateway loop has been bounded by one deadline since the fallback was
+/// added; the chain phase was not, and that made `RoundOutlastsPoll` promise a
+/// bound validation could no longer provide. With F feeds the round could spend
+/// `2 + 2F` timeouts inside an interval budgeted one. @diogofriggo on #84.
+fn remaining(deadline: tokio::time::Instant) -> Option<std::time::Duration> {
+    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+    (!left.is_zero()).then_some(left)
+}
+
+/// What the round knows about the signer.
+///
+/// Four states, and the first is why: `Unknown` means nothing has been looked at
+/// yet. Establishing a signer costs a key file read, a secp256k1 derivation and
+/// a sequencer round trip, and most rounds have nothing due -- so it happens on
+/// the first feed that needs it rather than at the top of every round, which at
+/// four polls per heartbeat is four times the saving it used to be.
+/// @diogofriggo on #84.
+///
+/// The other three are separate because an operator acts differently on each:
+/// nothing to submit with, a sequencer that would not say, and a signer ready.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Signing {
+    /// Not established yet, because no feed has been due.
+    Unknown,
+    /// No `[signer]` section. The default, and not a fault.
+    NotConfigured,
+    /// A signer is configured and could not be made ready.
+    Unavailable,
+    /// The key, and the next nonce to sign with.
+    ///
+    /// Both carried so neither is redone per feed: the key was read and the
+    /// account derived once already, and re-reading the file per due feed is a
+    /// `stat`, a read and a hex decode for an answer that cannot have changed
+    /// mid-round.
+    Ready { key: [u8; 32], nonce: u128 },
+}
+
+/// Why a feed's published price could not be established.
+///
+/// Two causes with one consequence -- the feed is skipped -- and separate codes,
+/// because an operator acts differently: a read that failed is the sequencer,
+/// and an account that will not decode is the program schema or somebody else's
+/// account at that address.
+#[derive(Debug, thiserror::Error)]
+enum PublishedError {
+    #[error("{0}")]
+    Read(#[from] BalanceError),
+
+    #[error("the price account holds bytes that are not a price account: {0}")]
+    Undecodable(String),
+}
+
+impl PublishedError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Read(error) => error.code(),
+            Self::Undecodable(_) => "price_account_undecodable",
+        }
+    }
+}
+
+/// One feed's submission, as the round assembled it.
+///
+/// A struct rather than six parameters, which is the shape clippy asks for and
+/// also the shape that stops `feed` and `feed_id` -- a label and 32 bytes of the
+/// same name -- being passed in the wrong order.
+struct Due<'a> {
+    feed: &'a str,
+    feed_id: [u8; 32],
+    packages: &'a [gateway::SignedPackage],
+    decision: triggers::Decision,
+    /// The signing key, read once for the round rather than once per feed.
+    key: [u8; 32],
+    nonce: u128,
+}
+
+/// The fraction of a round's budget the chain phase is guaranteed.
+///
+/// Four, so a quarter. The gateway phase may spend the other three quarters and
+/// no more, whatever it does with them -- which is the point: before this the
+/// gateway phase could spend the whole budget and the chain reads that follow it
+/// inherited an exhausted deadline. See the split in [`Relayer::round`].
+///
+/// A quarter rather than a half because the two phases are not the same size. The
+/// gateway budget is sized for a 1.8 MB body over a slow link; the chain phase is
+/// a handful of JSON-RPC calls whose answers are a number each. At the shipped
+/// example's 30 s that leaves 22.5 s for the body and 7.5 s for the calls.
+const CHAIN_PHASE_SHARE: u32 = 4;
+
 /// Consecutive endpoint-refusing rounds before the daemon stops itself.
 ///
 /// Not one, and that is the whole point. The shipped example configures two
@@ -249,7 +377,28 @@ impl Relayer {
         // -- while validation budgets exactly one, so a round could outlast the
         // heartbeat it belongs to and postpone the recovery the back-off exists
         // to schedule. Copilot on #82.
-        let deadline = tokio::time::Instant::now() + self.config.fetch_timeout();
+        //
+        // Split, because the round has two phases and the first was spending the
+        // second's time. A gateway answering at 95% of the budget left the chain
+        // reads 5% of it, so a round whose *fetch succeeded* returned with
+        // `assessed == 0` -- counted as a failed round, backed off, and nothing
+        // in the log said the fetch had been fine. @diogofriggo on #84.
+        //
+        // Split rather than extended: `RoundOutlastsPoll` budgets exactly one
+        // `fetch_timeout` plus the back-off inside the poll interval, so a second
+        // budget would mean re-deriving every default and refusing configurations
+        // that validated yesterday. This way the round still costs what the
+        // operator configured, and the guarantee is the one that was missing --
+        // the chain phase gets its quarter whatever the gateways did.
+        //
+        // The cost is that a gateway answering in the last quarter now times out
+        // where it used to squeak through. That round produced no price either;
+        // it just failed for a reason the log did not name, and `timeout_ms` is
+        // the lever for it in both readings.
+        let budget = self.config.fetch_timeout();
+        let started = tokio::time::Instant::now();
+        let gateway_deadline = started + budget - budget / CHAIN_PHASE_SHARE;
+        let round_deadline = started + budget;
 
         // Why each gateway disqualified itself, so the round can say whether
         // retrying could ever clear it. Unconditionally transient was wrong:
@@ -303,7 +452,7 @@ impl Relayer {
                 };
             }
 
-            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let left = gateway_deadline.saturating_duration_since(tokio::time::Instant::now());
             if left.is_zero() {
                 // Weather, and deliberately: the round ran out of time, which
                 // says nothing about whether the gateways still standing are
@@ -432,6 +581,46 @@ impl Relayer {
         reject::log_rejections(&winner, &reconstructed.rejected);
 
         let mut outcome = RoundOutcome::default();
+
+        // Everything the per-feed decision needs, read once for the round rather
+        // than once per feed: the program the accounts derive from, and the
+        // chain's own time. A round that cannot establish either assesses its
+        // feeds and decides none of them, which is honest -- and `assessed`
+        // still counts, so this is not mistaken for a round that fetched nothing.
+        let Some(program) = submit::program_id(&self.config.chain.program_id) else {
+            tracing::error!(
+                reason = "program_id_malformed",
+                "the configured program id is not 32 bytes of hex, so no account derives"
+            );
+            return outcome;
+        };
+        let Some(now_ms) = self.chain_now_ms(client, round_deadline).await else {
+            // A failed round rather than a successful one that decided nothing,
+            // and `assessed` deliberately stays zero. The packages reconstructed,
+            // but nothing was *assessed*: without the chain's time there is no
+            // heartbeat to compare against, so no feed got a decision. Counting
+            // it as a good round would clear an outage streak on a round that
+            // produced no price -- the same masquerade `RoundOutcome::failed`
+            // exists to refuse.
+            return outcome;
+        };
+        let triggers = triggers::Triggers::new(&self.config);
+
+        // One nonce read for the whole round, incremented locally as submissions
+        // are accepted. Read per feed, two feeds due in the same round collide:
+        // the first transaction is only in the mempool when the second read
+        // happens, so unless `getAccountsNonces` counts pending transactions the
+        // second reuses the nonce and the block builder drops it -- invisibly,
+        // because `Ok` from `sendTransaction` means queued rather than executed.
+        // Incrementing locally sidesteps the question of which way the sequencer
+        // behaves rather than betting on it. @diogofriggo on #84.
+        //
+        // It also takes two of the three per-feed round trips out of the round,
+        // which is half of why the round was no longer bounded by anything
+        // validation checks.
+        //
+        // `Unknown` until a feed is actually due: see [`Signing`].
+        let mut signing = Signing::Unknown;
         for feed in &self.config.feeds {
             let Some(packages) = reconstructed.kept.get(&feed.id) else {
                 tracing::warn!(
@@ -443,22 +632,111 @@ impl Relayer {
             };
             outcome.assessed = outcome.assessed.saturating_add(1);
 
-            // No decision is taken here, and pretending otherwise was worse than
-            // taking none. The previous version called `decide` with a zero
-            // candidate, no published price and a zero clock, so every feed came
-            // back `FirstPublication` whatever the packages said -- a decision
-            // shaped like one but derived from nothing. Copilot on #82.
+            let feed_id = padded_feed_id(&feed.id);
+            let decimals = self.config.decimals_for(&feed.id);
+            let Some(candidate) = candidate_price(packages, &feed.id, decimals) else {
+                tracing::warn!(
+                    feed = %feed.id,
+                    reason = "no_candidate_price",
+                    "the packages carried no value for this feed that converts to a price"
+                );
+                continue;
+            };
+
+            // The decision the round used to fake. Copilot caught the previous
+            // version calling `decide` with a zero candidate, no published price
+            // and a zero clock, so every feed came back `FirstPublication`
+            // whatever the packages said. Both reads are real now.
             //
-            // A real one needs two reads this daemon cannot make: the feed
-            // account, for the signer set and threshold a verification is against,
-            // and the price account, for what is already published. Both arrive
-            // with the submission no task defines.
-            tracing::info!(
-                feed = %feed.id,
-                packages = packages.len(),
-                decimals = self.config.decimals_for(&feed.id),
-                "reconstructed a round; deciding needs the feed and price accounts"
-            );
+            // A read that *fails* skips the feed rather than deciding without it.
+            // `decide` maps a missing published price to `FirstPublication`, so
+            // treating an unreadable account as "nothing published" turns a
+            // sequencer wobble into a submission per feed per poll.
+            // @diogofriggo on #84.
+            let published = match self
+                .published(client, program, &feed_id, round_deadline)
+                .await
+            {
+                Ok(published) => published,
+                Err(error) => {
+                    tracing::warn!(
+                        feed = %feed.id,
+                        reason = error.code(),
+                        detail = %error,
+                        "the price account could not be read, so this feed is not decided \
+                         this round"
+                    );
+                    continue;
+                }
+            };
+            let decision = triggers.decide(published, candidate, now_ms);
+
+            if !decision.submits() {
+                tracing::info!(
+                    feed = %feed.id,
+                    decision = decision.code(),
+                    "holding"
+                );
+                continue;
+            }
+            outcome.due = outcome.due.saturating_add(1);
+
+            // The first feed that is due pays for the signer; the rest of the
+            // round reuses it.
+            if signing == Signing::Unknown {
+                signing = self.establish_signer(client, round_deadline).await;
+            }
+
+            // Three outcomes rather than two, and the distinction is the
+            // operator's: "no signer" is the configured default and "no nonce" is
+            // a sequencer they should go and look at. Collapsing them reported a
+            // fault for the ordinary case, which a test caught.
+            let (key, next) = match signing {
+                Signing::Ready { key, nonce } => (key, nonce),
+                Signing::NotConfigured => {
+                    tracing::info!(
+                        feed = %feed.id,
+                        decision = decision.code(),
+                        packages = packages.len(),
+                        reason = "no_signer_configured",
+                        "a submission is due and no [signer] is configured, so nothing was sent"
+                    );
+                    continue;
+                }
+                Signing::Unavailable => {
+                    tracing::warn!(
+                        feed = %feed.id,
+                        decision = decision.code(),
+                        reason = "no_nonce_this_round",
+                        "a submission is due and the signer's nonce is unknown, so nothing \
+                         was sent"
+                    );
+                    continue;
+                }
+                // Just established above, so this cannot be reached; `continue`
+                // rather than `unreachable!` because a daemon that panics stops
+                // publishing prices and a daemon that skips a feed does not.
+                Signing::Unknown => continue,
+            };
+
+            let due = Due {
+                feed: &feed.id,
+                feed_id,
+                packages,
+                decision,
+                key,
+                nonce: next,
+            };
+            if self.submit(client, program, &due, round_deadline).await {
+                // Only a transaction the sequencer took consumes one. A refused
+                // send left the nonce unspent, and skipping it would strand every
+                // later submission in the round behind a gap the chain will not
+                // accept.
+                signing = Signing::Ready {
+                    key,
+                    nonce: next.saturating_add(1),
+                };
+            }
         }
         outcome
     }
@@ -515,6 +793,245 @@ impl Relayer {
                 "the wallet balance could not be read, so monitoring is blind this tick"
             ),
         }
+    }
+
+    /// The key to sign with and the nonce to sign at, or why neither is there.
+    ///
+    /// Called once per round, on the first feed that turns out to be due -- not
+    /// at the top of the round, because most rounds have nothing due and this
+    /// costs a file read, a secp256k1 derivation and a sequencer round trip.
+    /// See the call site for why one nonce per round is a correctness matter and
+    /// not only a saved round trip.
+    ///
+    /// Every failure is a [`Signing`] variant rather than an error: a round that
+    /// cannot establish a signer submits nothing and says so per due feed, which
+    /// is not a fault of the round itself.
+    async fn establish_signer(
+        &self,
+        client: &reqwest::Client,
+        deadline: tokio::time::Instant,
+    ) -> Signing {
+        let key = match self.config.signing_key() {
+            Ok(Some(key)) => key,
+            Ok(None) => return Signing::NotConfigured,
+            Err(error) => {
+                tracing::error!(
+                    reason = "signer_key_unusable",
+                    detail = %error,
+                    "the signing key cannot be read, so nothing can be submitted"
+                );
+                return Signing::Unavailable;
+            }
+        };
+        let Ok(signer) = submit::signing_account(&key) else {
+            tracing::error!(
+                reason = "submission_key_invalid",
+                "the signing key is not a secp256k1 scalar"
+            );
+            return Signing::Unavailable;
+        };
+
+        match chain::account_nonces(
+            client,
+            &self.config.chain.sequencer_url,
+            std::slice::from_ref(&signer),
+            match remaining(deadline) {
+                Some(left) => left,
+                None => return Signing::Unavailable,
+            },
+        )
+        .await
+        {
+            Ok(nonces) => nonces
+                .first()
+                .copied()
+                .map_or(Signing::Unavailable, |nonce| Signing::Ready { key, nonce }),
+            Err(error) => {
+                tracing::warn!(
+                    reason = error.code(),
+                    detail = %error,
+                    "the signer's nonce could not be read, so nothing is submitted this round"
+                );
+                Signing::Unavailable
+            }
+        }
+    }
+
+    /// Builds, signs and sends one feed's submission.
+    ///
+    /// Silent-but-for-a-line when no `[signer]` is configured: the daemon reads
+    /// and decides, and says what it would have sent. That is the default,
+    /// deliberately -- a relayer that starts submitting because a dependency was
+    /// upgraded is worse than one that says it is not configured to.
+    ///
+    /// Nothing is concluded from the send. `Ok` from `sendTransaction` means the
+    /// bytes were queued, not that they executed: a failing transaction still
+    /// returns a hash and leaves every account untouched. What a submission did
+    /// is the *next* round's read of the price account, which is why this logs an
+    /// acceptance rather than a publication.
+    async fn submit(
+        &self,
+        client: &reqwest::Client,
+        program: lee::ProgramId,
+        due: &Due<'_>,
+        deadline: tokio::time::Instant,
+    ) -> bool {
+        let Due {
+            feed,
+            feed_id,
+            packages,
+            decision,
+            key,
+            nonce,
+        } = due;
+        let (decision, nonce) = (*decision, *nonce);
+
+        let call = kanon_sdk::call::submit_price(&program, feed_id, gateway::payload(packages));
+        let transaction =
+            match submit::signed(program, &call, vec![lee_core::account::Nonce(nonce)], key) {
+                Ok(transaction) => transaction,
+                Err(error) => {
+                    tracing::error!(
+                        feed = %feed,
+                        reason = error.code(),
+                        detail = %error,
+                        "the submission could not be built"
+                    );
+                    return false;
+                }
+            };
+
+        let Some(left) = remaining(deadline) else {
+            tracing::warn!(
+                feed = %feed,
+                reason = "round_deadline_exhausted",
+                "the round ran out of time before this submission could be sent"
+            );
+            return false;
+        };
+
+        match chain::send_transaction(client, &self.config.chain.sequencer_url, &transaction, left)
+            .await
+        {
+            Ok(hash) => {
+                tracing::info!(
+                    feed = %feed,
+                    decision = decision.code(),
+                    packages = packages.len(),
+                    nonce,
+                    hash = %hash,
+                    "submission accepted into the mempool; whether it executed is the next \
+                     round's read"
+                );
+                true
+            }
+            Err(error) => {
+                tracing::warn!(
+                    feed = %feed,
+                    decision = decision.code(),
+                    reason = error.code(),
+                    detail = %error,
+                    "the submission was not accepted"
+                );
+                false
+            }
+        }
+    }
+
+    /// The chain's own milliseconds, from the clock account every submission reads.
+    ///
+    /// The host's clock is not this. A price is stale against the chain's time,
+    /// and a relayer deciding a heartbeat against its own would drift from the
+    /// program that judges it -- ADR 13 is the whole argument.
+    async fn chain_now_ms(
+        &self,
+        client: &reqwest::Client,
+        deadline: tokio::time::Instant,
+    ) -> Option<u64> {
+        let data = chain::account_data(
+            client,
+            &self.config.chain.sequencer_url,
+            &kanon_clock::CLOCK_ACCOUNT_ID,
+            remaining(deadline)?,
+        )
+        .await
+        .map_err(|error| {
+            tracing::warn!(
+                reason = error.code(),
+                detail = %error,
+                "the chain clock could not be read, so no feed can be decided this round"
+            );
+        })
+        .ok()??;
+
+        kanon_clock::LezClock::from_account(&kanon_clock::CLOCK_ACCOUNT_ID, &data)
+            .map(|clock| clock.timestamp_ms())
+            .map_err(|error| {
+                tracing::warn!(
+                    reason = "clock_account_undecodable",
+                    detail = ?error,
+                    "the clock account did not decode; refusing to guess the time"
+                );
+            })
+            .ok()
+    }
+
+    /// What the chain already publishes for a feed, if anything.
+    ///
+    /// `Ok(None)` for an account nothing has written, which is the
+    /// first-publication case rather than a failure.
+    ///
+    /// A read that *fails* is an `Err`, and the caller skips the feed. It used to
+    /// be `None` too, under a doc comment saying that deciding against an unknown
+    /// published price would submit on every tick -- which is exactly what it
+    /// then did, because `decide` maps `None` to `FirstPublication`. A sequencer
+    /// wobble became a submission per feed per poll, at the moment the chain is
+    /// least able to absorb it. @diogofriggo on #84.
+    async fn published(
+        &self,
+        client: &reqwest::Client,
+        program: lee::ProgramId,
+        feed_id: &[u8; 32],
+        deadline: tokio::time::Instant,
+    ) -> Result<Option<triggers::Published>, PublishedError> {
+        use borsh::BorshDeserialize as _;
+
+        let feed = kanon_sdk::feed_account_id(&program, feed_id);
+        let price = kanon_sdk::price_account_id(&program, &feed);
+
+        let data = chain::account_data(
+            client,
+            &self.config.chain.sequencer_url,
+            price.value(),
+            remaining(deadline).ok_or_else(|| {
+                PublishedError::Read(BalanceError::Malformed {
+                    url: self.config.chain.sequencer_url.clone(),
+                    detail: "the round ran out of time before this feed".to_owned(),
+                })
+            })?,
+        )
+        .await
+        .map_err(PublishedError::Read)?;
+
+        let Some(data) = data else {
+            return Ok(None);
+        };
+
+        // A decode failure is **not** "never published", and the distinction is
+        // the same one finding 4 fixed one layer up: the account exists and has
+        // data, borsh simply could not read it. Dropping that into `None` makes
+        // `decide` say `FirstPublication`, and the feed submits on every poll --
+        // four times more often than before this branch. Borsh also rejects
+        // trailing bytes, so padding or a schema change reaches here rather than
+        // only corruption. @diogofriggo on #84, twice now.
+        aggregator_program::kanon_idl::OraclePriceAccount::try_from_slice(&data)
+            .map(|published| {
+                Some(triggers::Published {
+                    price: Q64::from_q64_64(published.price),
+                    at_ms: published.timestamp,
+                })
+            })
+            .map_err(|error| PublishedError::Undecodable(error.to_string()))
     }
 
     /// Runs until `shutdown` resolves.
@@ -578,7 +1095,13 @@ impl Relayer {
         // With a deadline the back-off *is* the pacing: a failed round sets the
         // next attempt to now plus the delay, a good one sets it to now plus the
         // heartbeat.
-        let heartbeat = std::time::Duration::from_millis(self.config.triggers.heartbeat_ms);
+        // The *poll* interval paces the loop, not the heartbeat. They were one
+        // value until submission landed, and that made `deviation_bps` dead
+        // configuration: the loop looked once a heartbeat, so `elapsed >=
+        // heartbeat` was always true by the time it looked and `decide` returned
+        // `Heartbeat` before it ever examined the price move. Looking more often
+        // than publishing is the whole point of a deviation threshold.
+        let poll = std::time::Duration::from_millis(self.config.poll_ms());
         // Immediately, not after a heartbeat. A daemon that waited one would be
         // silent for a quarter of an hour after a crash on F7's heartbeat, which
         // is exactly the window the restart was supposed to close -- Copilot on
@@ -704,7 +1227,7 @@ impl Relayer {
                         // answer and not a spin: the round itself takes real
                         // time, and validation keeps its budget inside the
                         // heartbeat in the first place.
-                        fired_at + heartbeat
+                        fired_at + poll
                     };
                 }
             }

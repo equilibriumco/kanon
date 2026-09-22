@@ -148,6 +148,9 @@ program_id = "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7"
 [triggers]
 heartbeat_ms = 300
 deviation_bps = 50
+# Equal to the heartbeat: this suite is about the wallet read, so one interval
+# rather than two keeps the tick arithmetic readable.
+poll_ms = 300
 
 [retry]
 base_ms = 10

@@ -46,6 +46,16 @@ pub enum ConfigError {
     )]
     FeedIdTooLong(String, usize),
 
+    #[error("poll_ms is zero, which would fetch continuously rather than on an interval")]
+    ZeroPoll,
+
+    #[error(
+        "poll_ms is {poll_ms} and heartbeat_ms is {heartbeat_ms}; looking less often than the \
+         heartbeat means a submission is always overdue by the time it is noticed, and \
+         deviation_bps can never fire"
+    )]
+    PollOutlastsHeartbeat { poll_ms: u64, heartbeat_ms: u64 },
+
     #[error("heartbeat_ms is zero, which would submit continuously rather than on a heartbeat")]
     ZeroHeartbeat,
 
@@ -60,6 +70,34 @@ pub enum ConfigError {
          there is no canonical Q64.64 price to produce"
     )]
     DecimalsOutOfRange(u8),
+
+    #[error(
+        "the program id {0:?} is not 32 bytes of hex; no feed or price account derives from \
+         it, so every round would assess nothing and back off forever"
+    )]
+    ProgramIdMalformed(String),
+
+    #[error("the signer key file path is empty, so there is no key to sign with")]
+    SignerKeyFileEmpty,
+
+    #[error(
+        "the signer key file {path:?} could not be read: {detail}. The daemon reads it once \
+         at startup, so this fails now rather than at the first submission"
+    )]
+    SignerKeyUnreadable { path: String, detail: String },
+
+    #[error(
+        "the signer key file {0:?} is readable by somebody other than its owner. A key that \
+         has been readable is a key that has to be treated as disclosed: rotate it, then \
+         `chmod 600`"
+    )]
+    SignerKeyExposed(String),
+
+    #[error(
+        "the signer key file {0:?} does not hold 64 hex characters, which is what a \
+         secp256k1 private key is"
+    )]
+    SignerKeyMalformed(String),
 
     #[error("the wallet account is empty, so there is no balance to watch")]
     WalletAccountEmpty,
@@ -98,29 +136,30 @@ pub enum ConfigError {
 
     #[error(
         "a failed round spends up to {timeout_ms} ms timing out and then waits up to {max_ms} \
-         ms, which is {heartbeat_ms} ms or more together -- the next round would be due before \
-         this one finished failing. Lower timeout_ms or [retry].max_ms, or raise heartbeat_ms"
+         ms, which is {poll_ms} ms or more together -- the next round would be due before \
+         this one finished failing. Lower timeout_ms or [retry].max_ms, or raise \
+         [triggers].poll_ms"
     )]
-    RoundOutlastsHeartbeat {
+    RoundOutlastsPoll {
         timeout_ms: u64,
         max_ms: u64,
-        heartbeat_ms: u64,
+        poll_ms: u64,
     },
 
     #[error(
-        "retry max_ms is {max_ms} and heartbeat_ms is {heartbeat_ms}; a back-off at least as \
+        "retry max_ms is {max_ms} and the poll interval is {poll_ms} ms; a back-off at least as \
          long as the heartbeat does not delay a round, it skips one, and the published price \
          ages out while the daemon waits on a gateway that is answering again. Set \
          [retry].max_ms below the heartbeat -- the default of 60000 assumes a heartbeat \
          measured in minutes"
     )]
-    RetryCeilingOutlastsHeartbeat { max_ms: u64, heartbeat_ms: u64 },
+    RetryCeilingOutlastsPoll { max_ms: u64, poll_ms: u64 },
 
     #[error(
-        "timeout_ms is {timeout_ms} and heartbeat_ms is {heartbeat_ms}; a fetch allowed to \
+        "timeout_ms is {timeout_ms} and the poll interval is {poll_ms} ms; a fetch allowed to \
          outlast the round it is for would still be running when the next one is due"
     )]
-    TimeoutOutlastsHeartbeat { timeout_ms: u64, heartbeat_ms: u64 },
+    TimeoutOutlastsPoll { timeout_ms: u64, poll_ms: u64 },
 
     #[error(
         "deviation_bps is {0}, and basis points are out of 10000; a threshold at or above \
@@ -192,10 +231,31 @@ pub struct Chain {
 #[serde(deny_unknown_fields)]
 pub struct Triggers {
     /// Submit at least this often, whatever the price does (M4-04).
+    ///
+    /// A **publish** threshold, not a poll interval. The two were one value until
+    /// the submission landed, and that made `deviation_bps` dead configuration:
+    /// the loop looked at prices once a heartbeat, so by the time it looked,
+    /// `elapsed >= heartbeat` was always true and [`Decision::Heartbeat`] was
+    /// returned before the price move was ever examined. See [`Self::poll_ms`].
     pub heartbeat_ms: u64,
     /// Submit early when the price moves this far from what is published, in basis
     /// points (M4-04).
     pub deviation_bps: u32,
+    /// How often to look, or `None` to derive it.
+    ///
+    /// This is what paces the loop, and it is the longest a move can go unnoticed.
+    /// Every other timing is derived from it rather than from the heartbeat,
+    /// because the round budget has to fit the interval between rounds: a fetch
+    /// and a back-off that together outlast the next poll would make the poll a
+    /// fiction.
+    ///
+    /// Omitted, it is a quarter of the heartbeat -- the ratio the back-off ceiling
+    /// already uses, so there is one fraction in this file rather than two. That
+    /// costs four times the bandwidth of polling on the heartbeat, which is the
+    /// price of `deviation_bps` doing anything at all; set it equal to
+    /// `heartbeat_ms` to opt out and publish on the heartbeat alone.
+    #[serde(default)]
+    pub poll_ms: Option<u64>,
 }
 
 /// What happens after a round fails.
@@ -250,6 +310,29 @@ pub struct Wallet {
     pub critical_below: u64,
 }
 
+/// Where the key that signs submissions comes from.
+///
+/// A path rather than the key itself, and that is the whole of the design. A
+/// private key written into a configuration file reaches logs, process listings,
+/// backups and anybody who can read the file the daemon was pointed at -- the
+/// same argument this file already makes for refusing credentials in a URL. A
+/// path is greppable, rotatable without editing the configuration, and can carry
+/// permissions of its own.
+///
+/// Optional, and absent means the daemon does not submit. That is the default
+/// and it is deliberate: a relayer that starts submitting because a dependency
+/// was upgraded is worse than one that says it is not configured to.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Signer {
+    /// The file holding the secp256k1 private key, as 64 hex characters.
+    ///
+    /// Read once at startup. The daemon refuses a file any other user can read,
+    /// because a key that has been world-readable is a key that has to be
+    /// treated as disclosed.
+    pub key_file: String,
+}
+
 /// One feed to relay.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -276,6 +359,9 @@ pub struct RelayerConfig {
     /// every heartbeat rather than only at a realistic one.
     #[serde(default)]
     pub retry: Retry,
+    /// Absent means the daemon reads and decides but never submits.
+    #[serde(default)]
+    pub signer: Option<Signer>,
     /// Absent means wallet monitoring is off, and the daemon says so at startup.
     #[serde(default)]
     pub wallet: Option<Wallet>,
@@ -294,17 +380,77 @@ impl RelayerConfig {
             .unwrap_or(self.data_service.decimals)
     }
 
-    /// How long one gateway gets to answer.
+    /// The signing key, read from the file the operator named.
     ///
-    /// The operator's value when they gave one, and otherwise half the heartbeat
-    /// capped at thirty seconds -- always inside the round it belongs to, at every
-    /// heartbeat, with no configuration required and none to get wrong.
+    /// Read on demand rather than held: a key kept in a long-lived struct is a
+    /// key in every core dump and every `Debug` print of a configuration, and
+    /// this is called once at startup and once per submission.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] naming the file and what was wrong with it: unreadable,
+    /// readable by anyone but its owner, or not 64 hex characters.
+    pub fn signing_key(&self) -> Result<Option<[u8; 32]>, ConfigError> {
+        let Some(signer) = &self.signer else {
+            return Ok(None);
+        };
+        let path = &signer.key_file;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let meta =
+                std::fs::metadata(path).map_err(|error| ConfigError::SignerKeyUnreadable {
+                    path: path.clone(),
+                    detail: error.to_string(),
+                })?;
+            // Group and other bits, both read and write. A key file is the
+            // operator's alone; anything wider and the key must be assumed to
+            // have left the machine.
+            if meta.permissions().mode() & 0o077 != 0 {
+                return Err(ConfigError::SignerKeyExposed(path.clone()));
+            }
+        }
+
+        let text =
+            std::fs::read_to_string(path).map_err(|error| ConfigError::SignerKeyUnreadable {
+                path: path.clone(),
+                detail: error.to_string(),
+            })?;
+        account_bytes(text.trim())
+            .map(Some)
+            .ok_or_else(|| ConfigError::SignerKeyMalformed(path.clone()))
+    }
+
+    /// How long a whole round gets: the gateways *and* the chain reads after them.
+    ///
+    /// Not one gateway, which is what this said while the deadline it produces
+    /// covered every gateway the round tries and then the chain phase too --
+    /// @diogofriggo on #84. [`crate::Relayer::round`] splits it, reserving
+    /// [`crate::CHAIN_PHASE_SHARE`] of it for the chain; this is the total.
+    ///
+    /// The operator's value when they gave one, and otherwise half the *poll
+    /// interval* capped at thirty seconds -- always inside the round it belongs
+    /// to, at every poll, with no configuration required and none to get wrong.
     #[must_use]
     pub fn fetch_timeout(&self) -> std::time::Duration {
-        let ms = self.data_service.timeout_ms.unwrap_or_else(|| {
-            (self.triggers.heartbeat_ms / 2).clamp(1, DERIVED_TIMEOUT_CEILING_MS)
-        });
+        let ms = self
+            .data_service
+            .timeout_ms
+            .unwrap_or_else(|| (self.poll_ms() / 2).clamp(1, DERIVED_TIMEOUT_CEILING_MS));
         std::time::Duration::from_millis(ms)
+    }
+
+    /// How often the loop looks, in milliseconds.
+    ///
+    /// The operator's value when they gave one, and otherwise a quarter of the
+    /// heartbeat. This paces the loop; `heartbeat_ms` decides when a price is due
+    /// whatever it did.
+    #[must_use]
+    pub fn poll_ms(&self) -> u64 {
+        self.triggers
+            .poll_ms
+            .unwrap_or_else(|| (self.triggers.heartbeat_ms / 4).max(1))
     }
 
     /// The back-off settings, with anything omitted derived from the heartbeat.
@@ -315,14 +461,15 @@ impl RelayerConfig {
     /// pair of fixed defaults could not do.
     #[must_use]
     pub fn backoff_ms(&self) -> (u64, u64) {
-        let max_ms = self.retry.max_ms.unwrap_or_else(|| {
-            (self.triggers.heartbeat_ms / 4).clamp(1, DERIVED_RETRY_MAX_CEILING_MS)
-        });
+        let max_ms = self
+            .retry
+            .max_ms
+            .unwrap_or_else(|| (self.poll_ms() / 4).clamp(1, DERIVED_RETRY_MAX_CEILING_MS));
         // Only a derived base is clamped to the ceiling. An operator who writes a
         // base above their own ceiling has written something contradictory, and
         // validation says so rather than silently making it consistent.
         let base_ms = self.retry.base_ms.unwrap_or_else(|| {
-            (self.triggers.heartbeat_ms / 40)
+            (self.poll_ms() / 40)
                 .clamp(1, DERIVED_RETRY_BASE_CEILING_MS)
                 .min(max_ms)
         });
@@ -371,16 +518,29 @@ impl RelayerConfig {
         if self.triggers.heartbeat_ms == 0 {
             return Err(ConfigError::ZeroHeartbeat);
         }
+        if self.poll_ms() == 0 {
+            return Err(ConfigError::ZeroPoll);
+        }
+        // Looking less often than the heartbeat makes every submission overdue by
+        // the time it is noticed, and makes `deviation_bps` unreachable: `decide`
+        // tests the heartbeat first, so a price move is never examined. Equal is
+        // allowed and is the opt-out -- publish on the heartbeat alone.
+        if self.poll_ms() > self.triggers.heartbeat_ms {
+            return Err(ConfigError::PollOutlastsHeartbeat {
+                poll_ms: self.poll_ms(),
+                heartbeat_ms: self.triggers.heartbeat_ms,
+            });
+        }
         // Only a value the operator wrote is checked. A derived one is a function
         // of the heartbeat and cannot break the rule.
         if let Some(timeout_ms) = self.data_service.timeout_ms {
             if timeout_ms == 0 {
                 return Err(ConfigError::ZeroTimeout);
             }
-            if timeout_ms >= self.triggers.heartbeat_ms {
-                return Err(ConfigError::TimeoutOutlastsHeartbeat {
+            if timeout_ms >= self.poll_ms() {
+                return Err(ConfigError::TimeoutOutlastsPoll {
                     timeout_ms,
-                    heartbeat_ms: self.triggers.heartbeat_ms,
+                    poll_ms: self.poll_ms(),
                 });
             }
         }
@@ -395,6 +555,28 @@ impl RelayerConfig {
             if decimals > verifier_core::value::MAX_DECIMALS {
                 return Err(ConfigError::DecimalsOutOfRange(decimals));
             }
+        }
+        // Checked at load for the reason the signer key is: a typo here parses
+        // fine, the daemon comes up looking healthy, and then every round returns
+        // before the assessment loop -- `assessed == 0`, so the round counts as
+        // failed and backs off, with `Verdict::Weather` so `refused_in_a_row`
+        // never rises and it never stops. Silent, permanent and indefinite.
+        // `RELAYER.md` already said this was refused at load; @diogofriggo on #84
+        // noticed it was not.
+        if crate::submit::program_id(&self.chain.program_id).is_none() {
+            return Err(ConfigError::ProgramIdMalformed(
+                self.chain.program_id.clone(),
+            ));
+        }
+        if let Some(signer) = &self.signer {
+            if signer.key_file.is_empty() {
+                return Err(ConfigError::SignerKeyFileEmpty);
+            }
+            // Read and checked here rather than at the first submission, for the
+            // reason every other rule in this function is: a daemon that comes up
+            // and then cannot sign is a daemon that looks healthy while
+            // publishing nothing.
+            self.signing_key()?;
         }
         if !is_transport_secure(&self.chain.sequencer_url) {
             return Err(ConfigError::InsecureSequencer(
@@ -432,26 +614,27 @@ impl RelayerConfig {
         if max_ms < base_ms {
             return Err(ConfigError::RetryCeilingBelowBase { base_ms, max_ms });
         }
-        if self.retry.max_ms.is_some() && max_ms >= self.triggers.heartbeat_ms {
-            return Err(ConfigError::RetryCeilingOutlastsHeartbeat {
+        if self.retry.max_ms.is_some() && max_ms >= self.poll_ms() {
+            return Err(ConfigError::RetryCeilingOutlastsPoll {
                 max_ms,
-                heartbeat_ms: self.triggers.heartbeat_ms,
+                poll_ms: self.poll_ms(),
             });
         }
 
-        // The sum is what actually competes with the heartbeat. Each rule above
-        // refuses a value that alone could outlast a round, on the argument that
-        // work still running when the next round is due is a skipped round -- but
-        // a failed round spends the timeout failing and *then* waits the back-off,
-        // so two values each just inside the heartbeat add to nearly twice it.
-        // @diogofriggo on #79.
+        // The sum is what actually competes with the *poll* interval, which is
+        // what paces the loop. Each rule above refuses a value that alone could
+        // outlast a round, on the argument that work still running when the next
+        // round is due is a skipped round -- but a failed round spends the timeout
+        // failing and *then* waits the back-off, so two values each just inside
+        // the interval add to nearly twice it. @diogofriggo on #79, measured
+        // against the heartbeat until the poll interval became its own value.
         let timeout_ms = u64::try_from(self.fetch_timeout().as_millis()).unwrap_or(u64::MAX);
         let spent = timeout_ms.saturating_add(max_ms);
-        if spent >= self.triggers.heartbeat_ms {
-            return Err(ConfigError::RoundOutlastsHeartbeat {
+        if spent >= self.poll_ms() {
+            return Err(ConfigError::RoundOutlastsPoll {
                 timeout_ms,
                 max_ms,
-                heartbeat_ms: self.triggers.heartbeat_ms,
+                poll_ms: self.poll_ms(),
             });
         }
         if self.triggers.deviation_bps == 0 || self.triggers.deviation_bps >= 10_000 {

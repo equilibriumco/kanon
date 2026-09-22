@@ -41,6 +41,16 @@ publish = false
 # than restating it. A path dependency across the workspace boundary, which is
 # what `e2e` does for the same reason.
 kanon-sdk = { path = "../kanon-sdk", version = "0.1.0" }
+
+# The published price account's type, so a trigger can compare against what is on
+# chain. Reached through the SDK's own dependency rather than added to the graph:
+# `kanon-sdk` already carries it, and `kanon-idl` documents this as the "one
+# dependency rather than two" the two crates exist to give a caller.
+aggregator-program = { path = "../aggregator-program", version = "0.1.0" }
+
+# The chain's own clock, which is what "now" means for a heartbeat. The host's
+# clock is not it: a price is stale against the chain's time, and ADR 13 is why.
+kanon-clock = { path = "../kanon-clock", version = "0.1.0" }
 verifier-core = { path = "../verifier-core", version = "0.1.0" }
 
 # The daemon is a scheduler around I/O: gateways in parallel, a tick, a shutdown
@@ -75,7 +85,33 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 # raw digits are what `gateway::reconstruct` scales.
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 
-# Signatures arrive base64.
+# LEZ's transaction types and its signing, for the submission M4 never scheduled.
+#
+# `lee` and **not** `common`, and the line between them is measured rather than
+# guessed: `lee` adds 49 packages and no git source `deny.toml` marks
+# `# harness-only`, while `common` -- which owns the `LeeTransaction` envelope --
+# pulls the whole Bedrock node, 473 packages to 756, and every harness-only
+# source with it, even with default features off. `traceability/tests/source_boundary.rs`
+# keeps those out of every lockfile for something delivered, and the relayer is
+# delivered.
+#
+# So the cryptography is LEZ's own -- message construction, the witness set, the
+# signature -- and the only thing hand-rolled is the envelope `common` would have
+# wrapped it in, which is a borsh encoding behind base64 rather than a format to
+# guess at. `kanon-relayer/src/chain.rs` has the whole argument, and an
+# end-to-end test asserts our encoding equals `common`'s where `common` exists.
+lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.0" }
+
+# `Nonce`, which `lee` does not re-export. Same tag, character for character, for
+# the reason the root manifest gives: cargo does not unify a `tag` source with a
+# `rev` source even when both name one commit. Already in the graph through `lee`
+# and through `kanon-sdk`, so it adds no package.
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.0" }
+
+# What that envelope is encoded with, at the version LEZ's own graph resolves.
+borsh = "1.8.0"
+
+# Signatures arrive base64, and so does a transaction on its way to the sequencer.
 base64 = "0.22"
 
 # Account ids go on the sequencer's wire as base58, which is how LEZ's `AccountId`

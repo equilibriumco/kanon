@@ -52,14 +52,23 @@ gateways = [
 
 # How long one gateway gets to answer. Optional.
 #
-# Omit it and the daemon derives one: half the heartbeat, capped at thirty
-# seconds. That always fits inside the round it belongs to, at any heartbeat,
-# which a fixed default cannot -- the daemon refuses a timeout that could outlast
-# its round, so a constant thirty seconds would have been unusable below thirty
-# seconds of heartbeat.
+# Omit it and the daemon derives one: half the *poll interval* below, capped at
+# thirty seconds. Not the heartbeat -- the thing a round must finish before is the
+# next round, and the poll is what says when that is. At the fifteen-minute
+# heartbeat here the poll is 3m45s, so the derived timeout is the thirty-second
+# cap either way.
+#
+# Derived rather than fixed because a constant thirty seconds is refused outright
+# below a thirty-second interval, so the documented default would have been one a
+# short-interval deployment had to override before the daemon would start.
 #
 # Set it if you want a shorter one. The floor is the response size: the gateway
 # answers with every feed it serves, about 1.8 MB, however few are configured here.
+#
+# It covers the whole round, and the round has two phases. The gateways get three
+# quarters of it; the last quarter is reserved for the chain reads and the
+# submissions that follow, so a slow gateway cannot spend the time they need. At
+# thirty seconds that is 22.5 s for the body and 7.5 s for the JSON-RPC calls.
 # timeout_ms = 30000
 
 [chain]
@@ -84,6 +93,24 @@ program_id = "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7"
 # shorter window.
 heartbeat_ms = 900000
 
+# How often to look, as opposed to how often to publish. Optional.
+#
+# This is what paces the loop, and it is the longest a price move can go
+# unnoticed. Omit it and the daemon derives a quarter of the heartbeat -- which at
+# the fifteen minutes below is every 3m45s, four times the bandwidth of polling on
+# the heartbeat alone.
+#
+# That cost is what `deviation_bps` buys. The two values were one until the
+# submission landed, and while they were, deviation was configuration the code
+# could not act on: the loop looked once a heartbeat, so by the time it looked the
+# heartbeat had always elapsed and a price move was never examined.
+#
+# Set it equal to heartbeat_ms to opt out and publish on the heartbeat alone.
+# Every other timing is derived from this rather than from the heartbeat, because
+# a round has to finish before the next one is due.
+#
+# poll_ms = 225000
+
 # Submit early when the price moves this far from what is published, in basis
 # points out of 10000. 50 bps is 0.5%.
 #
@@ -93,17 +120,21 @@ deviation_bps = 50
 
 # What happens after a round fails. Optional in full, and in part.
 #
-# Anything omitted is derived from the heartbeat: a quarter of it for the ceiling
-# and a fortieth for the first wait, capped at a minute and a second. Fixed
-# defaults could not do that -- a constant minute is refused outright for any
-# heartbeat of a minute or less, so the documented default was one such a
+# Anything omitted is derived from the *poll interval*, not the heartbeat: a
+# quarter of it for the ceiling and a fortieth for the first wait, capped at a
+# minute and a second. At the fifteen-minute heartbeat here that is a 56250 ms
+# ceiling and a 1000 ms first wait.
+#
+# Fixed defaults could not do that -- a constant minute is refused outright for
+# any interval of a minute or less, so the documented default was one such a
 # deployment had to override before the daemon would start.
 #
-# Two rules the daemon enforces rather than documents. The ceiling stays below the
-# heartbeat: a back-off at least as long does not delay a round, it skips one, and
-# the published price ages out while the daemon waits on a gateway that has
-# already come back. And the timeout and the ceiling together stay below it too,
-# because a failed round spends the first failing and then waits the second.
+# Two rules the daemon enforces rather than documents. The ceiling stays below
+# the poll interval: a back-off at least as long does not delay a round, it skips
+# one, and the published price ages further while the daemon waits on a gateway
+# that has already come back. And the timeout and the ceiling together stay below
+# it too, because a failed round spends the first failing and then waits the
+# second.
 #
 # A round that succeeds clears the count, so a week of brief blips does not leave
 # the daemon coming back slower each time. Delays are jittered downward by up to a
@@ -112,6 +143,26 @@ deviation_bps = 50
 # [retry]
 # base_ms = 1000
 # max_ms = 60000
+
+# The key submissions are signed with. Optional, and the daemon does not submit
+# when it is absent -- it fetches, reconstructs, reads the chain and decides, and
+# logs `no_signer_configured` for each feed that was due.
+#
+# Off by default on purpose: a relayer that starts submitting because a dependency
+# was upgraded is worse than one that says it is not configured to.
+#
+# The file holds the secp256k1 private key as 64 hex characters and nothing else.
+# A path rather than the key inline, for the reason credentials are refused in a
+# URL above: a key written into this file reaches logs, process listings and
+# backups. The daemon refuses a key file any other user can read -- `chmod 600`,
+# and rotate first if it ever was not.
+#
+# The signing account is permissionless: `submit_price` attests to nothing, so
+# this need not be the admin. Authenticity comes from the signatures inside the
+# payload.
+#
+# [signer]
+# key_file = "/etc/kanon/relayer.key"
 
 # Watching the balance the daemon submits from. Optional, and off when absent.
 #

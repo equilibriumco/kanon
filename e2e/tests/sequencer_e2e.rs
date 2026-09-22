@@ -530,6 +530,57 @@ async fn the_sequencer_is_there_and_producing_blocks() {
     );
 }
 
+/// The relayer's hand-rolled transaction envelope, against the one `common` builds.
+///
+/// `kanon-relayer` cannot depend on `common`: it pulls the whole Bedrock node and
+/// the seven git sources `deny.toml` marks `# harness-only`, which
+/// `traceability/tests/source_boundary.rs` keeps out of every lockfile for
+/// something delivered. So the relayer builds the envelope itself -- borsh behind
+/// base64, which is what `common::borsh_base64` does -- and that leaves exactly
+/// one thing unproven: whether the bytes agree.
+///
+/// This is where they can be compared, because this is the only workspace that
+/// has both. A pure unit test in the relayer could only compare its encoder
+/// against itself.
+///
+/// No sequencer is needed, so this is not ignored and runs on every push.
+#[test]
+fn the_relayers_envelope_is_the_one_common_builds() {
+    let (key, _) = test_admin();
+    let program: lee::ProgramId = [7; 8];
+    let nonces = vec![lee_core::account::Nonce(3)];
+
+    // A `Call` the relayer would make, with a payload that is not empty so the
+    // instruction's own encoding is part of what is compared.
+    let call = kanon_sdk::call::submit_price(&program, &[1; 32], vec![0xAB; 96]);
+
+    let message = lee::public_transaction::Message::try_new(
+        program,
+        call.accounts.clone(),
+        nonces.clone(),
+        &call.instruction,
+    )
+    .expect("the instruction encodes");
+    let witness = lee::public_transaction::WitnessSet::for_message(&message, &[&key]);
+    let transaction = lee::PublicTransaction::new(message, witness);
+
+    // What `common` puts on the wire: its `Serialize` is `borsh_base64`, so a
+    // JSON string is the encoding, quotes and all.
+    let theirs = serde_json::to_string(&common::transaction::LeeTransaction::Public(
+        transaction.clone(),
+    ))
+    .expect("common serialises its own envelope");
+    let theirs = theirs.trim_matches('"');
+
+    let ours = kanon_relayer::submit::encode(&transaction).expect("the relayer encodes");
+
+    assert_eq!(
+        ours, theirs,
+        "the relayer's envelope and `common`'s have diverged, which a sequencer \
+         would report as a transaction it could not decode"
+    );
+}
+
 /// The one call `kanon-relayer` hand-rolls, exercised against a real sequencer.
 ///
 /// M4-07 reads the wallet balance with `getAccountBalance` over JSON-RPC it
@@ -733,6 +784,80 @@ async fn the_push_path_verifies_and_publishes_across_a_real_sequencer() {
         updated.price, btc_published.price,
         "the second round carried a different value, so a price that did not move means the \
          update was not applied"
+    );
+
+    // And once more through the relayer's own path, which is the only thing that
+    // makes F8's "runs headless end to end" a fact rather than an intention.
+    //
+    // Everything above builds the transaction with `send_to_program`, the
+    // harness's own helper over LEZ's typed client. The relayer cannot use either:
+    // `common` and `sequencer_service_rpc` bring the Bedrock node and the
+    // `# harness-only` sources that `source_boundary.rs` keeps out of anything
+    // delivered. So it signs with `lee` and encodes the envelope itself.
+    //
+    // `the_relayers_envelope_is_the_one_common_builds` proves those bytes equal
+    // `common`'s. This proves the chain *executes* them: the wire value is fed
+    // back through `common`'s own deserialiser -- so what is sent is exactly the
+    // base64 the daemon would have POSTed -- and the price account is read back
+    // afterwards. `sendTransaction` returning a hash proves neither, which is the
+    // rule this file opens with.
+    let relayer_round = chain_now_past(client, next_round).await;
+    let call = kanon_sdk::call::submit_price(
+        &program,
+        &btc.padded_id(),
+        signed_payload(btc, relayer_round, BTC_SECOND_VALUE),
+    );
+    // The relayer's own transport, not the typed client this suite uses
+    // elsewhere. Its `getAccountsNonces` and `sendTransaction` are hand-rolled
+    // JSON-RPC for the same reason the envelope is, and sending through the typed
+    // client here would leave both unexercised against a real chain -- which is
+    // most of what could be wrong.
+    let http = reqwest::Client::builder()
+        .build()
+        .expect("an HTTP client with default settings");
+    let url = chain::sequencer_url();
+    let timeout = std::time::Duration::from_secs(30);
+
+    let nonces = kanon_relayer::chain::account_nonces(
+        &http,
+        &url,
+        std::slice::from_ref(admin_id.value()),
+        timeout,
+    )
+    .await
+    .expect("the relayer reads the signer's nonce")
+    .into_iter()
+    .map(lee_core::account::Nonce)
+    .collect();
+
+    let wire = kanon_relayer::submit::signed(program, &call, nonces, &TEST_ADMIN_KEY)
+        .expect("the relayer signs and encodes its own submission");
+
+    // Read back through `common`'s deserialiser first, so a failure downstream is
+    // about execution rather than about bytes `common` could not parse.
+    let _: common::transaction::LeeTransaction =
+        serde_json::from_value(serde_json::Value::String(wire.clone()))
+            .expect("the relayer's base64 is a transaction `common` can read back");
+
+    kanon_relayer::chain::send_transaction(&http, &url, &wire, timeout)
+        .await
+        .expect("the sequencer accepts the relayer's transaction");
+
+    let by_the_relayer = account_when(
+        client,
+        price_account_id(program, *btc_feed_account),
+        "the relayer's own submission is published",
+        |account| {
+            decode::<OraclePriceAccount>(&account.data)
+                .filter(|price| price.timestamp == relayer_round)
+        },
+    )
+    .await;
+
+    assert_eq!(
+        by_the_relayer.price,
+        expected_price(BTC_SECOND_VALUE),
+        "the relayer's submission executed, but wrote a price nobody sent"
     );
 }
 
