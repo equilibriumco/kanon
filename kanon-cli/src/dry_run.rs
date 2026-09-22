@@ -28,11 +28,10 @@
 //! It also means a feed that is not registered is a first-class answer -- exit 3
 //! -- rather than a verification failure blamed on the payload.
 
-use borsh::BorshDeserialize as _;
 use clap::Args as ClapArgs;
 use verifier_core::{AssetPair, SignerAddress};
 
-use crate::chain::{Endpoint, TIMEOUT};
+use crate::chain::{self, Endpoint, TIMEOUT};
 use crate::gateway;
 use crate::Failure;
 
@@ -52,12 +51,6 @@ pub struct Args {
     /// The data service the gateway serves, e.g. `redstone-primary-prod`.
     #[arg(long, default_value = gateway::DEFAULT_DATA_SERVICE)]
     pub data_service: String,
-
-    /// The scale to reconstruct a fetched payload at.
-    ///
-    /// Ignored with `--payload`, which is bytes rather than a rendering.
-    #[arg(long, default_value_t = gateway::DEFAULT_DECIMALS)]
-    pub decimals: u8,
 }
 
 /// What the dry run concluded.
@@ -97,10 +90,15 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
         ))
     })?;
 
-    let payload = payload(args).await?;
-
+    // The feed first, and the payload after it, because the scale to reconstruct
+    // at is the registered one. `submit` reads it for the same reason -- a
+    // reconstruction at the wrong scale drops every package and reads like the
+    // gateway being down. @diogofriggo on #86, applied here for consistency.
     let client = kanon_chain::client().map_err(|error| Failure::Chain(error.to_string()))?;
-    let registered = feed_account(&client, sequencer, program, &feed_id, &args.feed).await?;
+    let registered =
+        chain::registered_feed(&client, sequencer, program, &feed_id, &args.feed).await?;
+
+    let payload = payload(args, registered.decimals).await?;
 
     // Through the SDK rather than by taking a dependency on `kanon-clock`, which
     // is what that re-export exists for: one import rather than two.
@@ -172,7 +170,7 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
 }
 
 /// The payload to check: fetched, or read from a file.
-async fn payload(args: &Args) -> Result<Vec<u8>, Failure> {
+async fn payload(args: &Args, decimals: u8) -> Result<Vec<u8>, Failure> {
     if let Some(path) = &args.payload {
         return std::fs::read(path)
             .map_err(|error| Failure::Refused(format!("{}: {error}", path.display())));
@@ -186,7 +184,6 @@ async fn payload(args: &Args) -> Result<Vec<u8>, Failure> {
     gateway::check(url)?;
 
     let body = gateway::fetch(url, &args.data_service).await?;
-    let decimals = args.decimals;
     let reconstructed = kanon_sdk::payload::parse_latest(&body, |id| id == args.feed, |_| decimals)
         .map_err(|error| {
             Failure::Chain(format!(
@@ -210,33 +207,6 @@ async fn payload(args: &Args) -> Result<Vec<u8>, Failure> {
                 args.feed
             ))
         })
-}
-
-/// The feed as it is registered on chain.
-async fn feed_account(
-    client: &reqwest::Client,
-    sequencer: &str,
-    program: lee::ProgramId,
-    feed_id: &[u8; 32],
-    named: &str,
-) -> Result<aggregator_program::FeedAccount, Failure> {
-    let account = kanon_sdk::feed_account_id(&program, feed_id);
-    let data = kanon_chain::account_data(client, sequencer, account.value(), TIMEOUT)
-        .await
-        .map_err(|error| Failure::Chain(error.to_string()))?
-        .ok_or_else(|| {
-            Failure::Absent(format!(
-                "{named} is not registered: the feed account has no data. `kanon register` \
-                 first, or check --program"
-            ))
-        })?;
-
-    aggregator_program::FeedAccount::try_from_slice(&data).map_err(|error| {
-        Failure::Refused(format!(
-            "the account for {named} does not decode as a feed, so it is somebody else's: \
-             {error}"
-        ))
-    })
 }
 
 /// The clock account's bytes, exactly as a transaction would supply them.

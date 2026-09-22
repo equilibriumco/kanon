@@ -18,13 +18,6 @@ use crate::Failure;
 /// example configuration ships with.
 pub const DEFAULT_DATA_SERVICE: &str = "redstone-primary-prod";
 
-/// The scale a feed is published at when none is named.
-///
-/// Eight, which is what `redstone-primary-prod` publishes at. Per feed rather
-/// than per service is the general rule -- ADR 17 -- so this is an argument and
-/// not a constant in a code path.
-pub const DEFAULT_DECIMALS: u8 = 8;
-
 /// The most a gateway answer may weigh.
 ///
 /// The live service serves about 1.8 MB for every feed it has. Eight megabytes

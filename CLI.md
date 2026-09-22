@@ -205,7 +205,9 @@ exit 5
 | `--gateway` (`KANON_GATEWAY`) | — | Fetch a fresh payload from this gateway. |
 | `--payload` | — | Check a payload already on disk instead. |
 | `--data-service` | `redstone-primary-prod` | The service the gateway serves. |
-| `--decimals` | `8` | The scale to reconstruct a fetched payload at. Ignored with `--payload`. |
+
+The scale a fetched payload is reconstructed at is read from the feed account,
+the same way `submit` reads it.
 
 Exactly one of `--gateway` and `--payload`. Use the first to ask "would a fresh
 payload be accepted right now", and the second to ask "why was *this* one

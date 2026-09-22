@@ -72,6 +72,16 @@ fn address(hex: &str) -> [u8; 20] {
 /// A sequencer serving a feed registered with `signers` at `threshold`, and a
 /// clock reading `now_ms`.
 fn chain_with(signers: &[&str], threshold: u8, now_ms: u64) -> fake_sequencer::FakeSequencer {
+    chain_at(signers, threshold, now_ms, 8)
+}
+
+/// The same, at a chosen scale.
+fn chain_at(
+    signers: &[&str],
+    threshold: u8,
+    now_ms: u64,
+    decimals: u8,
+) -> fake_sequencer::FakeSequencer {
     use borsh::BorshSerialize as _;
 
     let feed_id = kanon_chain::padded_feed_id("BTC").expect("a short feed id");
@@ -79,7 +89,7 @@ fn chain_with(signers: &[&str], threshold: u8, now_ms: u64) -> fake_sequencer::F
         feed_id,
         base_asset: [0xaa; 32],
         quote_asset: [0xbb; 32],
-        decimals: 8,
+        decimals,
         max_age_ms: 180_000,
         signers: signers.iter().map(|hex| address(hex)).collect(),
         threshold,
@@ -306,4 +316,31 @@ fn a_gateway_and_a_payload_together_are_refused() {
 
     assert_eq!(code(&output), 2, "stderr: {}", stderr(&output));
     assert!(chain.methods().is_empty(), "the chain was touched anyway");
+}
+
+#[test]
+fn a_fetched_payload_is_reconstructed_at_the_registered_scale() {
+    // The scale was `--decimals` until #86 made `submit` read it from the feed
+    // account; this is the same fix here, and the same discriminating
+    // observation. The capture's signatures cover integers at 8, so a feed
+    // registered at 6 reconstructs nothing -- which under the old flag would have
+    // verified, because nothing asked the chain.
+    let gateway = fake_gateway::serving(200, SERVED);
+    let chain = chain_at(&ROSTER, 3, CAPTURED_AT_MS, 6);
+
+    let output = kanon(&[
+        "dry-run",
+        "BTC",
+        "--gateway",
+        &gateway.url,
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ]);
+
+    // 3, not 5: the gateway served nothing usable at that scale, so there was no
+    // payload to fail verification. Blaming the payload would send an operator
+    // to the signers.
+    assert_eq!(code(&output), 3, "stdout: {}", stdout(&output));
 }
