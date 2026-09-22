@@ -563,6 +563,15 @@ jobs:
       - name: Build the end-to-end test
         run: cargo test --manifest-path e2e/Cargo.toml --locked --no-run
 
+      # The CLI half of U3 runs the binary as a child process, so it has to exist
+      # before the test does. `kanon-cli` is a workspace of its own -- that is
+      # what keeps `reqwest` and `lee` out of the delivered lockfile -- so
+      # `CARGO_BIN_EXE_kanon` is not available to a test in `e2e/`, and the path
+      # is passed in instead. Debug rather than release: it is run six times, not
+      # in a loop.
+      - name: Build the CLI the end-to-end test drives
+        run: cargo build --manifest-path kanon-cli/Cargo.toml --locked
+
       - name: Log in to ghcr
         uses: docker/login-action@v3
         with:
@@ -592,13 +601,17 @@ jobs:
         run: scripts/lez-sequencer.sh smoke
 
       # M2's done gate: the push path verifying and publishing across this
-      # sequencer. `start` above gives a clean chain, so the test deploys,
+      # sequencer, and M4's -- "SDK/CLI exercise both modes against sequencer" --
+      # in the same run, because the CLI section shares the chain and the admin
+      # key with the push test and a second binary would take its nonces. `start` above gives a clean chain, so the test deploys,
       # claims, initialises, registers and submits from nothing every run --
       # which is what makes its assertions about state rather than about
       # whatever a previous run left behind.
       # Both suites, in one invocation: cargo runs the two test binaries one
       # after another, each driving its own program under its own key.
       - name: Verify and publish, and verify and settle, end to end
+        env:
+          KANON_BIN: ${{ github.workspace }}/kanon-cli/target/debug/kanon
         run: cargo test --manifest-path e2e/Cargo.toml --locked
 
       - name: Sequencer log

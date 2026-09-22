@@ -65,6 +65,8 @@ use aggregator_program::{
 };
 #[path = "support/chain.rs"]
 mod chain;
+#[path = "support/gateway.rs"]
+mod gateway;
 use chain::{
     account_now, account_when, chain_now_ms, chain_now_past, client, decode, deploy_guest,
     ensure_the_account_is_owned, send_to_program,
@@ -859,6 +861,9 @@ async fn the_push_path_verifies_and_publishes_across_a_real_sequencer() {
         expected_price(BTC_SECOND_VALUE),
         "the relayer's submission executed, but wrote a price nobody sent"
     );
+
+    // And U3's own half: the six `kanon` commands, against this chain.
+    the_cli_registers_submits_reads_and_retires(&chain).await;
 }
 
 /// F7 and M2-11 against the **public LEZ testnet**: deploy, establish the
@@ -971,5 +976,342 @@ async fn the_five_feeds_register_on_the_public_testnet() {
         distinct.len(),
         FEEDS.len(),
         "the five feeds did not land on five distinct accounts"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// U3: the CLI, against this chain (M4-13 to M4-16).
+// ---------------------------------------------------------------------------
+
+/// The feed the CLI section owns.
+///
+/// Its own id rather than one of `FEEDS`, for two reasons. It is registered and
+/// then **deregistered** here, so sharing one with the push loop would retire a
+/// feed that loop depends on; and a run that ends here with the feed gone is a
+/// run the next one can repeat exactly, which is the same idempotence every
+/// setup step above is written for.
+const CLI_FEED: &str = "CLITEST";
+
+/// Two signers, both of which must sign.
+///
+/// Threshold equal to the roster, so a missing signature is a failure rather
+/// than a margin. Seeds outside `SIGNER_SEEDS` so this roster cannot be
+/// satisfied by a package the push loop signed.
+const CLI_SIGNER_SEEDS: [u8; 2] = [11, 12];
+const CLI_THRESHOLD: u8 = 2;
+
+/// 65000 at [`DECIMALS`], which is the kind of number BTC actually carries.
+const CLI_VALUE: u64 = 6_500_000_000_000;
+
+/// Where the binary under test is.
+///
+/// An environment variable rather than `CARGO_BIN_EXE_kanon`, which only exists
+/// for tests inside `kanon-cli`'s own package -- and `kanon-cli` is a separate
+/// workspace precisely so its `reqwest` and `lee` stay out of the delivered
+/// lockfile. Failing loudly rather than skipping, for the reason this file's
+/// header gives: a skipped end-to-end test reports the same green as a passing
+/// one.
+fn kanon_binary() -> std::path::PathBuf {
+    let Some(path) = std::env::var_os("KANON_BIN") else {
+        panic!(
+            "this test needs the CLI built. Run it as:\n    \
+             cargo build --manifest-path kanon-cli/Cargo.toml\n    \
+             KANON_BIN=$PWD/kanon-cli/target/debug/kanon KANON_GENESIS_ADMIN={EXPECTED_GENESIS} \
+             cargo test --manifest-path e2e/Cargo.toml"
+        );
+    };
+    let path = std::path::PathBuf::from(path);
+    assert!(
+        path.is_file(),
+        "KANON_BIN points at {}, which is not a file",
+        path.display()
+    );
+    path
+}
+
+/// The admin key, in the file `kanon` will read it from.
+///
+/// `chmod 600`, because the CLI refuses anything wider -- which is a property
+/// this exercises rather than works around.
+fn admin_key_file() -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = std::env::temp_dir().join(format!("kanon-e2e-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a writable temporary directory");
+    let path = dir.join("admin.key");
+    std::fs::write(&path, hex::encode(TEST_ADMIN_KEY)).expect("the key file is writable");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+        .expect("the mode is settable");
+    path
+}
+
+/// The program id as `TESTNET.md` spells it, which is what `--program` takes.
+fn program_hex(program: ProgramId) -> String {
+    hex::encode(
+        program
+            .iter()
+            .flat_map(|word| word.to_le_bytes())
+            .collect::<Vec<u8>>(),
+    )
+}
+
+/// Runs `kanon` and returns its exit code, stdout and stderr.
+fn kanon(
+    binary: &std::path::Path,
+    url: &str,
+    program: &str,
+    args: &[&str],
+) -> (i32, String, String) {
+    let output = std::process::Command::new(binary)
+        .env_clear()
+        .arg(args[0])
+        .args(&args[1..])
+        .args(["--sequencer", url, "--program", program])
+        .output()
+        .expect("the CLI runs");
+    (
+        output.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+/// The six commands, in the order an operator would meet them.
+///
+/// # What this establishes that the host suite cannot
+///
+/// `kanon-cli`'s own tests run the binary against a sequencer on loopback that
+/// records rather than executes. They prove it builds the right call and refuses
+/// the right arguments. What they cannot prove is the done gate's own words --
+/// "SDK/CLI exercise both modes against sequencer" -- because a fixture accepts
+/// an instruction the block builder would drop, an account order the generated
+/// validator would refuse, and a feed the program would not register.
+///
+/// So every assertion here is on **account state read back from the chain**,
+/// never on what the CLI printed alone, for the reason this file's header gives:
+/// `Ok` from `sendTransaction` means queued, not executed.
+///
+/// # Its own feed, and why the gateway is a fixture
+///
+/// The gateway serves packages signed by *this test's* keys at the chain's own
+/// clock. RedStone's cannot reach a live chain at all -- the header sets that out
+/// -- so this is the same deviation the push loop makes, in the same place, for
+/// the same reason. What is real here is the chain, the program, the derivation
+/// and the execution.
+async fn the_cli_registers_submits_reads_and_retires(chain: &Deployment) {
+    let binary = kanon_binary();
+    let key_file = admin_key_file();
+    let key = key_file.to_str().expect("a utf-8 temporary path");
+    let url = chain::sequencer_url();
+    let program = program_hex(chain.program);
+    let client = &chain.client;
+
+    let feed_id = {
+        let mut id = [0_u8; 32];
+        id[..CLI_FEED.len()].copy_from_slice(CLI_FEED.as_bytes());
+        id
+    };
+    let feed_account = into_lee(aggregator_program::feed_account_id(
+        &chain.program,
+        &feed_id,
+    ));
+    let price_id = price_account_id(chain.program, feed_account);
+
+    // Idempotence, the way every setup step above has it: a run that died partway
+    // leaves the feed registered, and `register` would then fail on an account
+    // that already exists. Retired first, ignoring the outcome -- if there was
+    // nothing to retire, that is the state this wanted anyway.
+    let _ = kanon(
+        &binary,
+        &url,
+        &program,
+        &["deregister", CLI_FEED, "--key-file", key],
+    );
+
+    let signers: Vec<String> = CLI_SIGNER_SEEDS
+        .iter()
+        .map(|seed| format!("0x{}", hex::encode(address_of(&signing_key(*seed)).0)))
+        .collect();
+
+    // 1. register
+    let (base, quote) = ("aa".repeat(32), "bb".repeat(32));
+    let mut register: Vec<&str> = vec![
+        "register",
+        CLI_FEED,
+        "--base",
+        base.as_str(),
+        "--quote",
+        quote.as_str(),
+        "--decimals",
+        "8",
+        "--max-age-ms",
+        "300000",
+        "--threshold",
+        "2",
+        "--key-file",
+        key,
+    ];
+    for signer in &signers {
+        register.push("--signer");
+        register.push(signer.as_str());
+    }
+    let (code, out, err) = kanon(&binary, &url, &program, &register);
+    assert_eq!(code, 0, "kanon register failed: {err}{out}");
+
+    // Read back from the chain, not from what it printed. This is the first
+    // assertion that the program accepted the instruction at all.
+    let registered: FeedAccount = account_when(
+        client,
+        feed_account,
+        "the CLI's registration is on the chain",
+        |account| decode(&account.data),
+    )
+    .await;
+    assert_eq!(registered.threshold, CLI_THRESHOLD);
+    assert_eq!(
+        registered.signers.len(),
+        CLI_SIGNER_SEEDS.len(),
+        "the roster the CLI sent is not the one the chain stored"
+    );
+    assert_eq!(registered.max_age_ms, 300_000);
+
+    // 2. submit, through a gateway serving packages this test signed
+    let round = chain_now_ms(client).await;
+    let keys: Vec<_> = CLI_SIGNER_SEEDS
+        .iter()
+        .map(|seed| signing_key(*seed))
+        .collect();
+    let packages: Vec<gateway::Package<'_>> = keys
+        .iter()
+        .map(|key| gateway::Package {
+            key,
+            value: u128::from(CLI_VALUE),
+        })
+        .collect();
+    let serving = gateway::serving(gateway::body(CLI_FEED, &packages, DECIMALS, round));
+
+    let (code, out, err) = kanon(
+        &binary,
+        &url,
+        &program,
+        &[
+            "submit",
+            CLI_FEED,
+            "--gateway",
+            &serving.url,
+            "--key-file",
+            key,
+        ],
+    );
+    assert_eq!(code, 0, "kanon submit failed: {err}{out}");
+    assert_eq!(
+        serving.paths(),
+        vec!["/data-packages/latest/redstone-primary-prod".to_owned()],
+        "the CLI asked the gateway for something other than the latest packages"
+    );
+
+    // The assertion the whole section exists for: a price the CLI put there.
+    let published: OraclePriceAccount = account_when(
+        client,
+        price_id,
+        "the CLI's submission is published",
+        |account| {
+            decode::<OraclePriceAccount>(&account.data).filter(|price| price.timestamp == round)
+        },
+    )
+    .await;
+    assert_eq!(
+        published.price,
+        expected_price(CLI_VALUE),
+        "the CLI's submission executed and wrote a price nobody sent"
+    );
+
+    // 3. query reads back what submit wrote
+    let (code, out, err) = kanon(&binary, &url, &program, &["query", CLI_FEED]);
+    assert_eq!(code, 0, "kanon query failed: {err}");
+    assert!(
+        out.contains(&published.price.to_string()),
+        "kanon query did not print the price the chain holds: {out}"
+    );
+    assert!(
+        out.contains(&round.to_string()),
+        "kanon query did not print the observation the chain holds: {out}"
+    );
+
+    // 4. dry-run, which is the pull half of the done gate: the same packages,
+    //    verified against the feed as registered and the chain's own clock.
+    let (code, out, err) = kanon(
+        &binary,
+        &url,
+        &program,
+        &["dry-run", CLI_FEED, "--gateway", &serving.url],
+    );
+    assert_eq!(code, 0, "kanon dry-run failed: {err}{out}");
+    assert!(out.contains("verified   yes"), "{out}");
+    assert!(
+        out.contains("2 of 2 authorised, threshold 2"),
+        "the quorum pull mode reports is not the one registered: {out}"
+    );
+
+    // 5. signers replaces the roster
+    let (code, out, err) = kanon(
+        &binary,
+        &url,
+        &program,
+        &[
+            "signers",
+            CLI_FEED,
+            "--signer",
+            signers[0].as_str(),
+            "--threshold",
+            "1",
+            "--key-file",
+            key,
+        ],
+    );
+    assert_eq!(code, 0, "kanon signers failed: {err}{out}");
+
+    let replaced: FeedAccount = account_when(
+        client,
+        feed_account,
+        "the CLI's new signer set is on the chain",
+        |account| decode::<FeedAccount>(&account.data).filter(|feed| feed.threshold == 1),
+    )
+    .await;
+    assert_eq!(
+        replaced.signers.len(),
+        1,
+        "the set was added to rather than replaced, which is the one thing `signers` \
+         promises it does not do"
+    );
+
+    // 6. deregister retires it, and leaves the chain as the next run expects
+    let (code, out, err) = kanon(
+        &binary,
+        &url,
+        &program,
+        &["deregister", CLI_FEED, "--key-file", key],
+    );
+    assert_eq!(code, 0, "kanon deregister failed: {err}{out}");
+
+    account_when(
+        client,
+        feed_account,
+        "the CLI's deregistration is on the chain",
+        |account| decode::<FeedAccount>(&account.data).is_none().then_some(()),
+    )
+    .await;
+
+    // And the CLI says so in the way a script reads: exit 3, the chain answered
+    // and there is nothing there.
+    let (code, _, _) = kanon(
+        &binary,
+        &url,
+        &program,
+        &["dry-run", CLI_FEED, "--gateway", &serving.url],
+    );
+    assert_eq!(
+        code, 3,
+        "a deregistered feed is not a verification failure, it is nothing to verify against"
     );
 }

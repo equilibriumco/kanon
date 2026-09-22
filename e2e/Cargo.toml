@@ -110,3 +110,11 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 # the account id of that suite's key, rather than a hex string that merely
 # matches the CI job's.
 hex = "0.4"
+
+# Encoding a signature the way a gateway publishes it, for the fixture that
+# serves packages this test signed. Already in the graph; this names it.
+base64 = "0.22"
+
+# Signing those packages, through `verifier-core`'s own builder -- the key type
+# is `k256`'s and a test that holds one has to name the crate.
+k256 = { version = "=0.13.3", default-features = false, features = ["ecdsa", "arithmetic"] }
