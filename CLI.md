@@ -1,8 +1,12 @@
 # `kanon`
 
 One tool for both of Kanon's audiences: an operator running a feed, and a
-consumer asking what a feed says. Five commands, one exit-code scheme, and a
+consumer asking what a feed says. Six commands, one exit-code scheme, and a
 `--json` mode for the caller that is a script rather than a person.
+
+One of them, `dry-run`, needs neither a key nor a chain write: it answers whether
+a payload *would* be accepted, and it is the one place the pull half of Kanon is
+reachable without writing a consumer program.
 
 Built from `kanon-cli/`, which is its own workspace. `cargo build --release
 --manifest-path kanon-cli/Cargo.toml` leaves the binary at
@@ -171,6 +175,64 @@ replacing  5 signers, threshold 3
            ...
 ```
 
+## Checking
+
+### `kanon dry-run <feed>`
+
+Verify a payload off chain, the way a pull consumer would — before spending a
+transaction to find out it would be rejected.
+
+```
+$ kanon dry-run BTC --gateway https://oracle-gateway-1.a.redstone.finance
+feed       BTC
+verified   yes
+price      77772.694999999999999999
+           1434653000587670476417925 (Q64.64)
+observed   1789384820000 ms
+signers    5 of 5 authorised, threshold 3
+```
+
+and when it would not:
+
+```
+$ kanon dry-run BTC --payload ./captured.bin ; echo "exit $?"
+kanon: the payload did not verify: ThresholdNotMet { met: 2, required: 3 } (chain code 602)
+exit 5
+```
+
+| flag | default | what it is |
+| --- | --- | --- |
+| `--gateway` (`KANON_GATEWAY`) | — | Fetch a fresh payload from this gateway. |
+| `--payload` | — | Check a payload already on disk instead. |
+| `--data-service` | `redstone-primary-prod` | The service the gateway serves. |
+| `--decimals` | `8` | The scale to reconstruct a fetched payload at. Ignored with `--payload`. |
+
+Exactly one of `--gateway` and `--payload`. Use the first to ask "would a fresh
+payload be accepted right now", and the second to ask "why was *this* one
+rejected".
+
+**The number in brackets is the chain's.** It comes from the aggregator's own
+`SubmitError::code`, not from a second table kept here — so a code means the same
+thing in a dry run and in a rejected submission. The blocks are by origin: 2xx
+the clock, 3xx the configuration, 4xx the decoder, 5xx the signature primitives,
+6xx verification's own answers. A malformed payload answers with the decoder's
+number and a bad signature with the primitives', exactly as a rejected submission
+would.
+
+Two things this does **not** take as arguments, on purpose:
+
+- **The feed's configuration** — the signer set, the threshold and `maxAge` are
+  read from the feed account as registered. A dry run against a configuration
+  nobody is enforcing answers a question nobody asked. A feed that is not
+  registered is exit 3, not a verification failure blamed on the payload.
+- **The time** — the clock account is read from the chain, not taken from this
+  machine. `pull-lib` refuses to verify without a trustworthy clock because
+  verifying without one means accepting a package of any age, and a dry run
+  against local wall-clock time would answer a different question from the one
+  the chain answers.
+
+Needs no key and signs nothing.
+
 ## What the exit codes mean
 
 Borrowed from the relayer's, because an operator running both should not have to
@@ -183,6 +245,7 @@ learn two schemes.
 | 2 | the arguments, the key, or what the endpoint answered were wrong; retrying will not help |
 | 3 | the chain answered and there is nothing there |
 | 4 | a bug in `kanon`: it produced an answer it could not render |
+| 5 | `kanon dry-run` only: the payload did not verify |
 
 3 is separate from 2 because the two are not alike to a caller. A feed that has
 never published is a true answer to the question asked — and a feed registered an
@@ -191,6 +254,12 @@ wrong. It is not 0 either: a script asking for a price must not read "no price" 
 success.
 
 4 exists so the other three stay true. No input reaches it.
+
+5 is not a failure of the command — the dry run ran, and the answer is no. It is
+a code of its own because the exit status is the machine-readable part: a script
+that only checks status must be able to tell "this would be accepted" from "this
+would be rejected", and 0 for both makes that impossible. Which of the twenty-odd
+reasons it was is the chain code beside it.
 
 ## `--json`
 
@@ -204,6 +273,17 @@ $ kanon query NOTAFEED --json ; echo "exit $?"
   "code": 3
 }
 exit 3
+```
+
+A rejected dry run carries the chain's code as a field of its own:
+
+```
+$ kanon dry-run BTC --payload ./captured.bin --json
+{
+  "error": "the payload did not verify: ThresholdNotMet { met: 2, required: 3 } (chain code 602)",
+  "code": 5,
+  "chain_code": 602
+}
 ```
 
 Answers go to stdout and failures to stderr, so a script redirecting stdout still

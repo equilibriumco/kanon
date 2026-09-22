@@ -22,19 +22,8 @@
 use clap::Args as ClapArgs;
 
 use crate::chain::{self, Endpoint, Key};
+use crate::gateway;
 use crate::Failure;
-
-/// The data service to fetch from when none is named.
-///
-/// What `FEEDS.md` records the signer roster against, and what the relayer's
-/// example configuration ships with.
-const DEFAULT_DATA_SERVICE: &str = "redstone-primary-prod";
-
-/// The most a gateway answer may weigh.
-///
-/// The live service serves about 1.8 MB for every feed it has. Eight megabytes
-/// is four times that and still nothing a one-shot command has to think about.
-const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, ClapArgs)]
 pub struct Args {
@@ -46,7 +35,7 @@ pub struct Args {
     pub gateway: String,
 
     /// The data service the gateway serves, e.g. `redstone-primary-prod`.
-    #[arg(long, default_value = DEFAULT_DATA_SERVICE)]
+    #[arg(long, default_value = gateway::DEFAULT_DATA_SERVICE)]
     pub data_service: String,
 
     #[command(flatten)]
@@ -71,18 +60,7 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
         ))
     })?;
 
-    // The gateway is held to the same rule as the sequencer. It is the weaker
-    // case of the two -- the packages are signed, so a tamperer cannot forge one
-    // this will submit -- but plaintext still lets anyone on the path *withhold*
-    // a feed, and a submission built from a stale body is one the chain accepts.
-    if !kanon_chain::is_transport_secure(&args.gateway) {
-        return Err(Failure::Refused(format!(
-            "the gateway {:?} is not one this will fetch from: https anywhere, or http on \
-             loopback only",
-            args.gateway
-        )));
-    }
-
+    gateway::check(&args.gateway)?;
     let key = args.key.read()?;
 
     // The scale comes from the feed account, not from a flag. `register` wrote it
@@ -98,7 +76,7 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
         chain::registered_feed(&client, sequencer, program, &feed_id, &args.feed).await?;
     let decimals = registered.decimals;
 
-    let body = fetch(&args.gateway, &args.data_service).await?;
+    let body = gateway::fetch(&args.gateway, &args.data_service).await?;
     let reconstructed = kanon_sdk::payload::parse_latest(&body, |id| id == args.feed, |_| decimals)
         .map_err(|error| {
             // Not `Chain`, which is exit 1 and promises a retry. A body that is
@@ -143,79 +121,4 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
         );
     }
     chain::report_accepted(&accepted, json, "submitted")
-}
-
-/// Which statuses a retry could clear, and which need a person.
-///
-/// The exit code is the machine-readable half of this interface and `1` says
-/// retrying may help, so routing every non-success status to it makes a 404 from
-/// a mistyped `--data-service` exit 1 forever. @diogofriggo on #86.
-///
-/// The table is `kanon-relayer`'s `classify_status`, deliberately rather than
-/// coincidentally: an operator running both should not find the daemon backing
-/// off where the CLI says their arguments are wrong. 5xx is a server having a
-/// bad day; most 4xx is asking for something that does not exist; 408 and 429 are
-/// the two that mean *later* rather than *never*; 1xx and 3xx reach here because
-/// anything that is not a success does, after `reqwest` has followed the
-/// redirects it is willing to.
-// Not merged, for the reason the relayer's is not: two pairs share a body, and
-// collapsing them would put 408 beside 5xx and a redirect beside a 404, which is
-// where the reasoning lives.
-#[allow(clippy::match_same_arms)]
-fn status_failure(url: &str, status: u16) -> Failure {
-    let said = format!("{url}: answered {status}");
-    match status {
-        408 | 429 => Failure::Chain(said),
-        400..=499 => Failure::Refused(format!(
-            "{said}. Check --gateway and --data-service; no retry changes a 4xx"
-        )),
-        500..=599 => Failure::Chain(said),
-        _ => Failure::Refused(format!(
-            "{said}, which is neither a success nor a server fault. Check --gateway"
-        )),
-    }
-}
-
-/// One GET, with a timeout and a bounded body.
-///
-/// Its own function rather than the relayer's `fetch_latest`, which carries a
-/// reject taxonomy and a disqualification rule that exist for racing several
-/// gateways over fifteen minutes. This races nothing.
-async fn fetch(gateway: &str, data_service: &str) -> Result<String, Failure> {
-    let url = kanon_sdk::payload::latest_url(gateway, data_service);
-    let client = kanon_chain::client().map_err(|error| Failure::Chain(error.to_string()))?;
-
-    let response = client
-        .get(&url)
-        .timeout(chain::TIMEOUT)
-        .send()
-        .await
-        .map_err(|error| Failure::Chain(format!("{url}: {error}")))?;
-
-    let status = response.status();
-    if !status.is_success() {
-        return Err(status_failure(&url, status.as_u16()));
-    }
-
-    // Bounded as it streams rather than after the fact, because after the fact is
-    // too late to be a bound: `text()` buffers whatever arrives, and the gateway
-    // is an operator-supplied endpoint.
-    let mut body: Vec<u8> = Vec::new();
-    let mut response = response;
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|error| Failure::Chain(format!("{url}: {error}")))?
-    {
-        if body.len() + chunk.len() > MAX_BODY_BYTES {
-            return Err(Failure::Refused(format!(
-                "{url}: the answer passed {MAX_BODY_BYTES} bytes, which no gateway response \
-                 needs; it was abandoned rather than buffered. Check that --gateway points \
-                 at a gateway"
-            )));
-        }
-        body.extend_from_slice(&chunk);
-    }
-
-    String::from_utf8(body).map_err(|error| Failure::Chain(format!("{url}: not UTF-8: {error}")))
 }

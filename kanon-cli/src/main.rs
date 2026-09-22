@@ -31,6 +31,14 @@
 //! | 2 | the arguments or the key were wrong; retrying will not help |
 //! | 3 | the chain answered and there is nothing there |
 //! | 4 | a bug in `kanon`: it produced an answer it could not render |
+//! | 5 | `kanon dry-run` only: the payload did not verify |
+//!
+//! 5 is not a failure of the command -- the dry run ran and the answer is no. It
+//! is a code of its own because the exit status is the machine-readable part: a
+//! script that only checks status must be able to tell "this payload would be
+//! accepted" from "this payload would be rejected", and 0 for both would make
+//! that impossible. The chain's own numeric code for *why* is on the line beside
+//! it, and in the JSON object under `--json`.
 //!
 //! 4 exists so the other three stay true. There was one reachable-in-principle
 //! path -- a `serde_json` failure on the `--json` rendering -- reported as 2,
@@ -51,6 +59,8 @@ use clap::{Parser, Subcommand};
 
 mod admin;
 mod chain;
+mod dry_run;
+mod gateway;
 mod query;
 mod submit;
 
@@ -85,6 +95,9 @@ enum Command {
 
     /// Replace a feed's signer set and threshold (M4-15). Admin only.
     Signers(admin::SignersArgs),
+
+    /// Verify a payload off chain, the way a pull consumer would (M4-16).
+    DryRun(dry_run::Args),
 }
 
 /// What went wrong, at the resolution the exit code turns on.
@@ -105,6 +118,10 @@ enum Failure {
     /// `kanon` itself. Not the caller's doing, and not retryable.
     #[error("{0}")]
     Bug(String),
+
+    /// A dry run that ran and answered no, with the chain's own code for why.
+    #[error("the payload did not verify: {0} (chain code {1})")]
+    Rejected(String, u32),
 }
 
 impl Failure {
@@ -114,6 +131,19 @@ impl Failure {
             Self::Refused(_) => 2,
             Self::Absent(_) => 3,
             Self::Bug(_) => 4,
+            Self::Rejected(..) => 5,
+        }
+    }
+
+    /// The aggregator's own numeric code, where there is one.
+    ///
+    /// Carried beside the exit code rather than folded into it: the exit status
+    /// says whether the answer was yes, and this says which of the twenty-odd
+    /// reasons it was no. A script branching on the second needs it as a field.
+    const fn chain_code(&self) -> Option<u32> {
+        match self {
+            Self::Rejected(_, code) => Some(*code),
+            _ => None,
         }
     }
 }
@@ -141,6 +171,7 @@ fn main() -> ExitCode {
             Command::Register(args) => admin::register(args, &cli.endpoint, cli.json).await,
             Command::Deregister(args) => admin::deregister(args, &cli.endpoint, cli.json).await,
             Command::Signers(args) => admin::signers(args, &cli.endpoint, cli.json).await,
+            Command::DryRun(args) => dry_run::run(args, &cli.endpoint, cli.json).await,
         }
     });
 
@@ -167,8 +198,11 @@ fn main() -> ExitCode {
 /// a newline is exactly what a diagnostic does carry.
 fn report(failure: &Failure, json: bool) {
     if json {
+        let chain = failure
+            .chain_code()
+            .map_or_else(String::new, |code| format!(",\n  \"chain_code\": {code}"));
         eprintln!(
-            "{{\n  \"error\": {},\n  \"code\": {}\n}}",
+            "{{\n  \"error\": {},\n  \"code\": {}{chain}\n}}",
             serde_json::Value::String(failure.to_string()),
             failure.code()
         );
