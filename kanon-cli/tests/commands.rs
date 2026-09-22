@@ -1,0 +1,466 @@
+//! The three commands that sign, run as a caller runs them (M4-13, M4-15).
+//!
+//! Same shape as `query.rs`: the built binary as a child process, a sequencer on
+//! loopback, and assertions on the exit code and on what the fixture was asked.
+//!
+//! # What these assert that counting requests would not
+//!
+//! Each signing test decodes the transaction the fixture recorded and compares it
+//! to one built here from the SDK call the command *should* have made, signed
+//! with the same key at the same nonce. That is what makes them tests of the
+//! argument plumbing rather than of "something was sent": `--base` and `--quote`
+//! are adjacent and identically typed, `--threshold` is a number beside another
+//! number, and swapping any of them still produces a transaction the sequencer
+//! accepts. It fails on chain later, as somebody else's problem.
+//!
+//! The comparison is on the transaction's **message** -- the program, the
+//! accounts, the nonce and the instruction data -- and not on the bytes around
+//! it. `lee` signs with a random nonce rather than RFC 6979, so two signatures
+//! over identical messages differ; comparing whole envelopes would pin that
+//! randomness and fail. Measured rather than assumed: the first version of these
+//! tests compared base64 and the two differed only in the last 96 bytes.
+
+#[path = "support/fake_gateway.rs"]
+mod fake_gateway;
+#[path = "support/fake_sequencer.rs"]
+mod fake_sequencer;
+
+use std::process::{Command, Output};
+
+use fake_sequencer::{Answer, HASH, NONCE};
+
+/// The aggregator `TESTNET.md` publishes.
+const PROGRAM: &str = "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7";
+
+/// A committed throwaway. It signs nothing that reaches a chain: the sequencer in
+/// these tests is a fixture that records rather than executes.
+const KEY: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+
+/// A real gateway response, borrowed rather than copied.
+///
+/// One capture, read from where it already lives. Copying it into this crate
+/// would give the repository two, and two captures of the same thing drift --
+/// which is the argument this whole branch is made of. A path that breaks is a
+/// compile error, which is loud.
+const SERVED: &str = include_str!("../../kanon-relayer/tests/fixtures/gateway-latest.json");
+
+/// Two addresses from `FEEDS.md`'s roster, and one that is not an address.
+const SIGNER_A: &str = "0xDD682daEC5A90dD295d14DA4b0bec9281017b5bE";
+const SIGNER_B: &str = "0x8BB8F32Df04c8b654987DAaeD53D6B6091e3B774";
+
+fn key_file(name: &str, contents: &str, mode: u32) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = std::env::temp_dir().join(format!(
+        "kanon-cli-{name}-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&dir).expect("a writable temporary directory");
+    let path = dir.join("kanon.key");
+    std::fs::write(&path, contents).expect("the key file is writable");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))
+        .expect("the mode is settable");
+    path
+}
+
+fn kanon(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_kanon"))
+        .env_clear()
+        .args(args)
+        .output()
+        .expect("the binary this test built runs")
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn code(output: &Output) -> i32 {
+    output.status.code().unwrap_or(-1)
+}
+
+fn key_bytes() -> [u8; 32] {
+    kanon_chain::account_bytes(KEY).expect("the fixture key is hex")
+}
+
+fn program() -> lee::ProgramId {
+    kanon_chain::submit::program_id(PROGRAM).expect("the published id is hex")
+}
+
+/// The message inside a transaction the fixture recorded.
+///
+/// The wire value is `borsh::to_vec` of the `LeeTransaction` enum behind a
+/// standard base64, and `Public` is variant zero -- one leading byte comes off
+/// and what is left is a `PublicTransaction`.
+fn message_of(envelope: &str) -> lee::public_transaction::Message {
+    use base64::Engine as _;
+
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(envelope)
+        .expect("the CLI sends standard base64");
+    let (variant, body) = bytes.split_first().expect("an envelope is not empty");
+    assert_eq!(*variant, 0, "LeeTransaction::Public is the first variant");
+    let transaction: lee::PublicTransaction =
+        borsh::from_slice(body).expect("the envelope is a borsh PublicTransaction");
+    transaction.message
+}
+
+/// The message the command should have sent, built from the SDK call.
+fn expected(call: &kanon_sdk::Call) -> lee::public_transaction::Message {
+    message_of(
+        &kanon_chain::submit::signed(
+            program(),
+            call,
+            vec![lee_core::account::Nonce(NONCE)],
+            &key_bytes(),
+        )
+        .expect("the fixture key signs"),
+    )
+}
+
+/// Every message the fixture was sent.
+fn sent(chain: &fake_sequencer::FakeSequencer) -> Vec<lee::public_transaction::Message> {
+    chain
+        .submissions()
+        .iter()
+        .map(|envelope| message_of(envelope))
+        .collect()
+}
+
+fn admin() -> lee_core::account::AccountId {
+    lee_core::account::AccountId::new(
+        kanon_chain::submit::signing_account(&key_bytes()).expect("the fixture key derives"),
+    )
+}
+
+fn signer(hex: &str) -> [u8; 20] {
+    let digits = hex.strip_prefix("0x").unwrap_or(hex);
+    let bytes = digits.as_bytes();
+    let mut out = [0_u8; 20];
+    for (index, byte) in out.iter_mut().enumerate() {
+        let high = char::from(bytes[index * 2]).to_digit(16).expect("hex");
+        let low = char::from(bytes[index * 2 + 1]).to_digit(16).expect("hex");
+        *byte = u8::try_from(high * 16 + low).expect("a byte");
+    }
+    out
+}
+
+/// Asserts the fixture read a nonce before it was sent anything.
+fn nonce_read_before_send(methods: &[String]) {
+    let nonce_at = methods
+        .iter()
+        .position(|method| method == "getAccountsNonces")
+        .unwrap_or_else(|| panic!("no nonce was read: {methods:?}"));
+    let send_at = methods
+        .iter()
+        .position(|method| method == "sendTransaction")
+        .unwrap_or_else(|| panic!("nothing was sent: {methods:?}"));
+    assert!(
+        nonce_at < send_at,
+        "the transaction was sent before a nonce was read, so it carries whatever was last \
+         known and the block builder drops it silently: {methods:?}"
+    );
+}
+
+#[test]
+fn submit_pushes_the_payload_the_gateway_served() {
+    let path = key_file("submit", KEY, 0o600);
+    let gateway = fake_gateway::serving(200, SERVED);
+    let chain = fake_sequencer::serving(Answer::Empty);
+
+    let output = kanon(&[
+        "submit",
+        "BTC",
+        "--gateway",
+        &gateway.url,
+        "--key-file",
+        path.to_str().expect("a utf-8 path"),
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ]);
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+
+    assert_eq!(
+        gateway.paths(),
+        vec!["/data-packages/latest/redstone-primary-prod".to_owned()],
+        "the default data service is what FEEDS.md records the roster against"
+    );
+    nonce_read_before_send(&chain.methods());
+
+    // The payload, rebuilt from the same capture through the same SDK path. A
+    // submission carrying the gateway's *rendered* values rather than the
+    // recovered integers is accepted here and rejected on chain with nothing
+    // said, so this is the assertion that matters.
+    let reconstructed = kanon_sdk::payload::parse_latest(SERVED, |id| id == "BTC", |_| 8)
+        .expect("the committed capture parses");
+    let packages = reconstructed.kept.get("BTC").expect("the capture has BTC");
+    let call = kanon_sdk::call::submit_price(
+        &program(),
+        &kanon_chain::padded_feed_id("BTC").expect("a short feed id"),
+        kanon_sdk::payload::payload(packages),
+    );
+    assert_eq!(sent(&chain), vec![expected(&call)]);
+
+    assert!(stdout(&output).contains(HASH), "{}", stdout(&output));
+}
+
+#[test]
+fn submit_of_a_feed_the_gateway_does_not_serve_exits_three() {
+    // A true answer to the question asked, not a fault: the gateway answered.
+    let path = key_file("submit-absent", KEY, 0o600);
+    let gateway = fake_gateway::serving(200, SERVED);
+    let chain = fake_sequencer::serving(Answer::Empty);
+
+    let output = kanon(&[
+        "submit",
+        "NOTAFEED",
+        "--gateway",
+        &gateway.url,
+        "--key-file",
+        path.to_str().expect("a utf-8 path"),
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ]);
+
+    assert_eq!(code(&output), 3, "stderr: {}", stderr(&output));
+    assert!(
+        chain.submissions().is_empty(),
+        "nothing was served and something was submitted anyway"
+    );
+}
+
+#[test]
+fn submit_refuses_a_gateway_it_will_not_fetch_from() {
+    let path = key_file("submit-plaintext", KEY, 0o600);
+    let chain = fake_sequencer::serving(Answer::Empty);
+
+    let output = kanon(&[
+        "submit",
+        "BTC",
+        "--gateway",
+        "http://gateway.example",
+        "--key-file",
+        path.to_str().expect("a utf-8 path"),
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ]);
+
+    assert_eq!(code(&output), 2, "stderr: {}", stderr(&output));
+    assert!(chain.methods().is_empty(), "the chain was touched anyway");
+}
+
+#[test]
+fn a_key_file_anybody_can_read_is_refused_before_anything_is_sent() {
+    // The check is worth more here than in the daemon: a CLI key file is created
+    // by hand, at a terminal, far more often than a daemon's is.
+    let path = key_file("exposed", KEY, 0o644);
+    let gateway = fake_gateway::serving(200, SERVED);
+    let chain = fake_sequencer::serving(Answer::Empty);
+
+    let output = kanon(&[
+        "submit",
+        "BTC",
+        "--gateway",
+        &gateway.url,
+        "--key-file",
+        path.to_str().expect("a utf-8 path"),
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ]);
+
+    assert_eq!(code(&output), 2, "stderr: {}", stderr(&output));
+    assert!(
+        stderr(&output).contains("chmod 600"),
+        "the refusal does not say how to fix it: {}",
+        stderr(&output)
+    );
+    assert!(gateway.paths().is_empty(), "the gateway was fetched anyway");
+    assert!(chain.methods().is_empty(), "the chain was touched anyway");
+}
+
+#[test]
+fn register_sends_the_feed_the_arguments_describe() {
+    let path = key_file("register", KEY, 0o600);
+    let chain = fake_sequencer::serving(Answer::Empty);
+    let base = "aa".repeat(32);
+    let quote = "bb".repeat(32);
+
+    let output = kanon(&[
+        "register",
+        "BTC",
+        "--base",
+        &base,
+        "--quote",
+        &quote,
+        "--decimals",
+        "8",
+        "--max-age-ms",
+        "180000",
+        "--signer",
+        SIGNER_A,
+        "--signer",
+        SIGNER_B,
+        "--threshold",
+        "2",
+        "--key-file",
+        path.to_str().expect("a utf-8 path"),
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ]);
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    nonce_read_before_send(&chain.methods());
+
+    let feed_id = kanon_chain::padded_feed_id("BTC").expect("a short feed id");
+    let signers = [
+        verifier_core::SignerAddress(signer(SIGNER_A)),
+        verifier_core::SignerAddress(signer(SIGNER_B)),
+    ];
+    let feed = kanon_sdk::Feed {
+        feed_id: &feed_id,
+        assets: verifier_core::AssetPair::new(
+            kanon_chain::account_bytes(&base).expect("hex"),
+            kanon_chain::account_bytes(&quote).expect("hex"),
+        ),
+        decimals: 8,
+        max_age_ms: 180_000,
+        signers: &signers,
+        threshold: 2,
+    };
+    let call = kanon_sdk::call::register_feed(&program(), admin(), &feed);
+
+    // Base and quote are adjacent and identically typed: swapping them compiles,
+    // registers, and fails much later in a consumer as `AssetMismatch`.
+    assert_eq!(sent(&chain), vec![expected(&call)]);
+}
+
+#[test]
+fn deregister_sends_the_retirement_for_the_feed_named() {
+    let path = key_file("deregister", KEY, 0o600);
+    let chain = fake_sequencer::serving(Answer::Empty);
+
+    let output = kanon(&[
+        "deregister",
+        "BTC",
+        "--key-file",
+        path.to_str().expect("a utf-8 path"),
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ]);
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+
+    let feed_id = kanon_chain::padded_feed_id("BTC").expect("a short feed id");
+    let call = kanon_sdk::call::deregister_feed(&program(), admin(), feed_id);
+    assert_eq!(sent(&chain), vec![expected(&call)]);
+}
+
+#[test]
+fn signers_replaces_the_set_rather_than_adding_to_it() {
+    let path = key_file("signers", KEY, 0o600);
+    let chain = fake_sequencer::serving(Answer::Empty);
+
+    let output = kanon(&[
+        "signers",
+        "BTC",
+        "--signer",
+        SIGNER_A,
+        "--threshold",
+        "1",
+        "--key-file",
+        path.to_str().expect("a utf-8 path"),
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ]);
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+
+    let feed_id = kanon_chain::padded_feed_id("BTC").expect("a short feed id");
+    let call =
+        kanon_sdk::call::update_signer_set(&program(), admin(), feed_id, vec![signer(SIGNER_A)], 1);
+    assert_eq!(
+        sent(&chain),
+        vec![expected(&call)],
+        "one address and threshold 1 must reach the chain as exactly that"
+    );
+}
+
+#[test]
+fn a_threshold_no_roster_can_meet_is_refused_before_anything_is_sent() {
+    // A feed whose threshold exceeds its roster accepts no price at all, and
+    // fails as "not enough signatures" on every submission afterwards -- which
+    // sends an operator looking at the gateway.
+    let path = key_file("threshold", KEY, 0o600);
+    let chain = fake_sequencer::serving(Answer::Empty);
+
+    for threshold in ["0", "3"] {
+        let output = kanon(&[
+            "signers",
+            "BTC",
+            "--signer",
+            SIGNER_A,
+            "--signer",
+            SIGNER_B,
+            "--threshold",
+            threshold,
+            "--key-file",
+            path.to_str().expect("a utf-8 path"),
+            "--sequencer",
+            &chain.url,
+            "--program",
+            PROGRAM,
+        ]);
+        assert_eq!(
+            code(&output),
+            2,
+            "--threshold {threshold} against two signers; stderr: {}",
+            stderr(&output)
+        );
+    }
+    assert!(chain.submissions().is_empty());
+}
+
+#[test]
+fn a_repeated_signer_is_refused_rather_than_deduplicated() {
+    // Deduplicating would silently turn `--threshold 2` with one address given
+    // twice into a quorum one signer can meet. Only the operator knows which they
+    // meant, so neither reading is taken.
+    let path = key_file("duplicate", KEY, 0o600);
+    let chain = fake_sequencer::serving(Answer::Empty);
+
+    let output = kanon(&[
+        "signers",
+        "BTC",
+        "--signer",
+        SIGNER_A,
+        "--signer",
+        SIGNER_A,
+        "--threshold",
+        "2",
+        "--key-file",
+        path.to_str().expect("a utf-8 path"),
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ]);
+
+    assert_eq!(code(&output), 2, "stderr: {}", stderr(&output));
+    assert!(chain.submissions().is_empty());
+}

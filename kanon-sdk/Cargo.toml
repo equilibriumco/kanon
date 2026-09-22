@@ -24,11 +24,20 @@ lee_core.workspace = true
 verifier-core.workspace = true
 borsh = { workspace = true, features = ["derive"] }
 
+# `payload`, and only `payload`. The gateway renders values as JSON numbers, so
+# the body is deserialised and the digits read as text -- never through an `f64`,
+# which is why `serde_json`'s `arbitrary_precision` matters here as it does in the
+# relayer. `base64` decodes the signatures. Neither adds a package to the
+# delivered lockfile: both were already resolved for it.
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+base64 = "0.22"
+thiserror = "2"
+
 # The IDL is the oracle for the account order, and it is JSON on disk rather than
 # a type: `tests/call_accounts.rs` reads the order out of the artefact the guest
 # generates instead of restating it.
 [dev-dependencies]
-serde_json = "1"
 # The committed RedStone capture, read through the same module `verifier-core`'s
 # own conformance suite reads it with, so the two cannot disagree about the
 # file's shape. Included by path, so each consumer declares its dependencies.

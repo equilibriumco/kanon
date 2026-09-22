@@ -1,0 +1,275 @@
+//! `kanon register`, `kanon deregister` and `kanon signers` -- the admin half of
+//! U3 (M4-15).
+//!
+//! Three commands rather than one with a mode flag, because they are three
+//! different decisions with three different blast radii: bringing a feed into
+//! existence, retiring one, and changing who is allowed to sign for it.
+//!
+//! # All three need the admin's key
+//!
+//! The aggregator's admin instructions name the admin account and require it to
+//! sign; the program checks the signature against the admin config it stores. A
+//! wrong key is refused on chain rather than here, and invisibly at the send --
+//! `Ok` from `sendTransaction` means queued -- so the one thing these commands
+//! do to help is print the account they signed as, which is what an operator
+//! compares against the admin config when nothing happens.
+//!
+//! # What is not here
+//!
+//! `pause_feed` and `unpause_feed` exist in the SDK and are not commands. The
+//! milestone asks for registration, deregistration and signer-set updates, and a
+//! surface is easier to add to than to take away.
+
+use clap::Args as ClapArgs;
+use verifier_core::{AssetPair, SignerAddress};
+
+use crate::chain::{self, Endpoint, Key};
+use crate::Failure;
+
+#[derive(Debug, ClapArgs)]
+pub struct RegisterArgs {
+    /// The RedStone feed id, e.g. `BTC`.
+    pub feed: String,
+
+    /// The base asset's account id, hex: the thing being priced.
+    #[arg(long)]
+    pub base: String,
+
+    /// The quote asset's account id, hex: what the price is denominated in.
+    #[arg(long)]
+    pub quote: String,
+
+    /// The power of ten the signers scale values by.
+    #[arg(long)]
+    pub decimals: u8,
+
+    /// How old the oldest package behind a price may be, in milliseconds.
+    #[arg(long)]
+    pub max_age_ms: u64,
+
+    /// An authorised signer's Ethereum address, hex. Repeat for each.
+    #[arg(long = "signer", required = true)]
+    pub signers: Vec<String>,
+
+    /// How many of them must agree.
+    #[arg(long)]
+    pub threshold: u8,
+
+    #[command(flatten)]
+    pub key: Key,
+}
+
+#[derive(Debug, ClapArgs)]
+pub struct FeedArgs {
+    /// The RedStone feed id, e.g. `BTC`.
+    pub feed: String,
+
+    #[command(flatten)]
+    pub key: Key,
+}
+
+#[derive(Debug, ClapArgs)]
+pub struct SignersArgs {
+    /// The RedStone feed id, e.g. `BTC`.
+    pub feed: String,
+
+    /// An authorised signer's Ethereum address, hex. Repeat for each.
+    ///
+    /// The set **replaces** the stored one; it is not added to. Passing one
+    /// address leaves that address as the only authorised signer.
+    #[arg(long = "signer", required = true)]
+    pub signers: Vec<String>,
+
+    /// How many of them must agree.
+    #[arg(long)]
+    pub threshold: u8,
+
+    #[command(flatten)]
+    pub key: Key,
+}
+
+/// Registers a feed.
+///
+/// # Errors
+///
+/// [`Failure::Refused`] for an argument that cannot be right, and
+/// [`Failure::Chain`] when the sequencer would not answer.
+pub async fn register(args: &RegisterArgs, endpoint: &Endpoint, json: bool) -> Result<(), Failure> {
+    let program = endpoint.program()?;
+    let sequencer = endpoint.sequencer()?;
+    let feed_id = feed_id(&args.feed)?;
+    let key = args.key.read()?;
+
+    let base = account("--base", &args.base)?;
+    let quote = account("--quote", &args.quote)?;
+    let signers = signer_set(&args.signers)?;
+    threshold_fits(args.threshold, signers.len())?;
+
+    let feed = kanon_sdk::Feed {
+        feed_id: &feed_id,
+        assets: AssetPair::new(base, quote),
+        decimals: args.decimals,
+        max_age_ms: args.max_age_ms,
+        signers: &signers,
+        threshold: args.threshold,
+    };
+
+    // Validated through the verifier's own rules before anything is sent, rather
+    // than left to the program to refuse. `Feed::config` is what a pull consumer
+    // validates with, so a feed this accepts is one a consumer can later use --
+    // and the alternative is a transaction that costs a round trip to be told
+    // `max_age_ms` is zero.
+    feed.config().map_err(|error| {
+        Failure::Refused(format!("this feed would not verify anything: {error:?}"))
+    })?;
+
+    let admin = lee_core::account::AccountId::new(signing_account(&key)?);
+    let call = kanon_sdk::call::register_feed(&program, admin, &feed);
+    let accepted = chain::sign_and_send(sequencer, program, &call, key).await?;
+
+    if !json {
+        println!(
+            "feed       {} ({} signers, threshold {})",
+            args.feed,
+            signers.len(),
+            args.threshold
+        );
+    }
+    chain::report_accepted(&accepted, json, "registered")
+}
+
+/// Retires a feed.
+///
+/// # Errors
+///
+/// As [`register`].
+pub async fn deregister(args: &FeedArgs, endpoint: &Endpoint, json: bool) -> Result<(), Failure> {
+    let program = endpoint.program()?;
+    let sequencer = endpoint.sequencer()?;
+    let feed_id = feed_id(&args.feed)?;
+    let key = args.key.read()?;
+
+    let admin = lee_core::account::AccountId::new(signing_account(&key)?);
+    let call = kanon_sdk::call::deregister_feed(&program, admin, feed_id);
+    let accepted = chain::sign_and_send(sequencer, program, &call, key).await?;
+
+    if !json {
+        println!("feed       {}", args.feed);
+    }
+    chain::report_accepted(&accepted, json, "deregistered")
+}
+
+/// Replaces a feed's signer set and threshold.
+///
+/// # Errors
+///
+/// As [`register`].
+pub async fn signers(args: &SignersArgs, endpoint: &Endpoint, json: bool) -> Result<(), Failure> {
+    let program = endpoint.program()?;
+    let sequencer = endpoint.sequencer()?;
+    let feed_id = feed_id(&args.feed)?;
+    let key = args.key.read()?;
+
+    let set = signer_set(&args.signers)?;
+    threshold_fits(args.threshold, set.len())?;
+
+    let admin = lee_core::account::AccountId::new(signing_account(&key)?);
+    let call = kanon_sdk::call::update_signer_set(
+        &program,
+        admin,
+        feed_id,
+        set.iter().map(|signer| signer.0).collect(),
+        args.threshold,
+    );
+    let accepted = chain::sign_and_send(sequencer, program, &call, key).await?;
+
+    if !json {
+        println!(
+            "feed       {} ({} signers, threshold {})",
+            args.feed,
+            set.len(),
+            args.threshold
+        );
+    }
+    chain::report_accepted(&accepted, json, "signer set replaced")
+}
+
+fn feed_id(feed: &str) -> Result<[u8; 32], Failure> {
+    kanon_chain::padded_feed_id(feed).ok_or_else(|| {
+        Failure::Refused(format!(
+            "the feed id {feed:?} is longer than the 32 bytes it is padded into on chain"
+        ))
+    })
+}
+
+fn signing_account(key: &[u8; 32]) -> Result<[u8; 32], Failure> {
+    kanon_chain::submit::signing_account(key).map_err(|error| Failure::Refused(error.to_string()))
+}
+
+fn account(flag: &str, hex: &str) -> Result<[u8; 32], Failure> {
+    kanon_chain::account_bytes(hex)
+        .ok_or_else(|| Failure::Refused(format!("{flag} {hex:?} is not 32 bytes of hex")))
+}
+
+/// The signer set, refusing a duplicate.
+///
+/// A repeated address is refused rather than deduplicated, because the two
+/// readings differ and only the operator knows which they meant: `--threshold 2`
+/// with one address given twice is either a typo or a belief that one signer can
+/// satisfy a quorum of two. Registering it would make the second true.
+fn signer_set(addresses: &[String]) -> Result<Vec<SignerAddress>, Failure> {
+    let mut set: Vec<SignerAddress> = Vec::with_capacity(addresses.len());
+    for address in addresses {
+        let bytes = ethereum_address(address)?;
+        if set.iter().any(|seen| seen.0 == bytes) {
+            return Err(Failure::Refused(format!(
+                "the signer {address:?} was given more than once; a repeated address does not \
+                 make a second signature, so a threshold counting it could never be met"
+            )));
+        }
+        set.push(SignerAddress(bytes));
+    }
+    Ok(set)
+}
+
+/// A threshold no set can satisfy is refused here rather than on chain.
+///
+/// A feed whose threshold exceeds its roster accepts no price at all, and it
+/// fails as "not enough signatures" on every submission afterwards -- which
+/// sends an operator looking at the gateway.
+fn threshold_fits(threshold: u8, signers: usize) -> Result<(), Failure> {
+    if threshold == 0 {
+        return Err(Failure::Refused(
+            "--threshold 0 would accept a price no signer vouched for".to_owned(),
+        ));
+    }
+    if usize::from(threshold) > signers {
+        return Err(Failure::Refused(format!(
+            "--threshold {threshold} against {signers} signers can never be met, so the feed \
+             would accept no price at all"
+        )));
+    }
+    Ok(())
+}
+
+/// A 20-byte Ethereum address, with or without `0x`.
+fn ethereum_address(text: &str) -> Result<[u8; SignerAddress::LEN], Failure> {
+    let digits = text.strip_prefix("0x").unwrap_or(text);
+    if digits.len() != SignerAddress::LEN * 2 {
+        return Err(Failure::Refused(format!(
+            "the signer {text:?} is not {} hex bytes",
+            SignerAddress::LEN
+        )));
+    }
+    let bytes = digits.as_bytes();
+    let mut out = [0_u8; SignerAddress::LEN];
+    for (index, byte) in out.iter_mut().enumerate() {
+        let high = char::from(bytes[index * 2]).to_digit(16);
+        let low = char::from(bytes[index * 2 + 1]).to_digit(16);
+        let (Some(high), Some(low)) = (high, low) else {
+            return Err(Failure::Refused(format!("the signer {text:?} is not hex")));
+        };
+        *byte = u8::try_from(high * 16 + low).unwrap_or(0);
+    }
+    Ok(out)
+}

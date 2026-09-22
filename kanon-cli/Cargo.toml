@@ -52,11 +52,24 @@ aggregator-program = { path = "../aggregator-program", version = "0.1.0" }
 # Decoding that account.
 borsh = "1.8.0"
 
-# No `lee` or `lee_core` here, though a submission will want `ProgramId` and
-# `Nonce`. `git grep lee -- kanon-cli/src/` was empty: `program_id()` returns
-# `lee::ProgramId` and the CLI never names the type, so inference covered it and
-# two git dependencies sat in this lockfile ahead of need with nothing to say so.
-# They come back with `submit`. @diogofriggo on #85.
+# `ProgramId` for the calls every command builds, and `Nonce` and `AccountId` for
+# the three that sign. Declared when they were first named, which is now: #85
+# removed them for sitting in this lockfile ahead of need, and `git grep lee --
+# kanon-cli/src/` is no longer empty.
+lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.0" }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.0" }
+
+# The feed configuration `register` builds and the verifier's own validation of
+# it, so a feed this accepts is one a pull consumer can use. Reached through the
+# SDK's own dependency rather than declared twice.
+verifier-core = { path = "../verifier-core", version = "0.1.0" }
+
+# `kanon submit` fetches a gateway, which is an HTTP GET this crate makes itself.
+# The sequencer transport is `kanon-chain`'s and stays there; a gateway is not a
+# sequencer, and the relayer's own fetch carries a reject taxonomy and a
+# disqualification rule that exist for racing several of them over fifteen
+# minutes.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 
 # Argument parsing. `derive` so the command surface is one type rather than a
 # match on strings, which is what keeps `--help` and the parser from drifting.
@@ -80,7 +93,10 @@ thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt", "net", "io-util", "sync", "time"] }
 
 # The wire spelling of an account id, so the fixture can tell which account is
-# being asked for. The only one the tests need that the binary does not --
-# everything else they use is already a dependency above, and `[dependencies]`
-# are in scope for integration tests too.
+# being asked for, and the two the tests need to look inside a transaction the
+# fixture recorded: the envelope is base64 over borsh. Everything else they use
+# is already a dependency above -- `[dependencies]` are in scope for integration
+# tests too.
 bs58 = "0.5"
+base64 = "0.22"
+borsh = "1.8.0"

@@ -49,7 +49,10 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
+mod admin;
+mod chain;
 mod query;
+mod submit;
 
 /// Kanon's operator and user CLI.
 #[derive(Debug, Parser)]
@@ -57,6 +60,9 @@ mod query;
 struct Cli {
     #[command(subcommand)]
     command: Command,
+
+    #[command(flatten)]
+    endpoint: chain::Endpoint,
 
     /// Print a JSON object rather than a human rendering.
     #[arg(long, global = true)]
@@ -67,6 +73,18 @@ struct Cli {
 enum Command {
     /// Read the canonical price account for a feed (M4-14).
     Query(query::Args),
+
+    /// Fetch a gateway and push one price onto the chain (M4-13).
+    Submit(submit::Args),
+
+    /// Bring a feed into existence (M4-15). Admin only.
+    Register(admin::RegisterArgs),
+
+    /// Retire a feed (M4-15). Admin only.
+    Deregister(admin::FeedArgs),
+
+    /// Replace a feed's signer set and threshold (M4-15). Admin only.
+    Signers(admin::SignersArgs),
 }
 
 /// What went wrong, at the resolution the exit code turns on.
@@ -118,7 +136,11 @@ fn main() -> ExitCode {
 
     let result = runtime.block_on(async {
         match &cli.command {
-            Command::Query(args) => query::run(args, cli.json).await,
+            Command::Query(args) => query::run(args, &cli.endpoint, cli.json).await,
+            Command::Submit(args) => submit::run(args, &cli.endpoint, cli.json).await,
+            Command::Register(args) => admin::register(args, &cli.endpoint, cli.json).await,
+            Command::Deregister(args) => admin::deregister(args, &cli.endpoint, cli.json).await,
+            Command::Signers(args) => admin::signers(args, &cli.endpoint, cli.json).await,
         }
     });
 

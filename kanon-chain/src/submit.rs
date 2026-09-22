@@ -62,6 +62,74 @@ impl SubmitError {
 /// variant index followed by the variant's fields.
 const PUBLIC_VARIANT: u8 = 0;
 
+/// Why a signing key could not be read from a file.
+///
+/// Its own type because both callers need the same three answers and the same
+/// refusals. It was `ConfigError`'s business while the relayer was the only
+/// thing that signed; `kanon submit`, `kanon register` and `kanon signers` all
+/// read a key the same way, and a second copy of the `0o077` check is the last
+/// copy anyone should make.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum KeyFileError {
+    #[error("the signing key file {path:?} cannot be read: {detail}")]
+    Unreadable { path: String, detail: String },
+
+    #[error(
+        "the signing key file {0:?} is readable or writable by somebody other than its owner; \
+         chmod 600 it, and assume the key has left the machine"
+    )]
+    Exposed(String),
+
+    #[error("the signing key file {0:?} does not hold 64 hex characters")]
+    Malformed(String),
+}
+
+impl KeyFileError {
+    /// The stable code, emitted as the `reason` field.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::Unreadable { .. } | Self::Exposed(_) | Self::Malformed(_) => {
+                "signer_key_unusable"
+            }
+        }
+    }
+}
+
+/// Reads a signing key from a file, refusing one anybody else can read.
+///
+/// Read on demand rather than held: a key kept in a long-lived struct is a key
+/// in every core dump and every `Debug` print of the struct.
+///
+/// The permission check is the reason this is a function rather than two lines
+/// at each call site. Group and other bits, both read and write: a key file is
+/// its owner's alone, and anything wider means the key must be assumed to have
+/// left the machine. `chmod 600` and a trailing newline -- which is how a key
+/// file written by `echo` arrives -- are both accepted.
+///
+/// # Errors
+///
+/// [`KeyFileError`] naming the file and what was wrong with it.
+pub fn key_from_file(path: &str) -> Result<[u8; 32], KeyFileError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let meta = std::fs::metadata(path).map_err(|error| KeyFileError::Unreadable {
+            path: path.to_owned(),
+            detail: error.to_string(),
+        })?;
+        if meta.permissions().mode() & 0o077 != 0 {
+            return Err(KeyFileError::Exposed(path.to_owned()));
+        }
+    }
+
+    let text = std::fs::read_to_string(path).map_err(|error| KeyFileError::Unreadable {
+        path: path.to_owned(),
+        detail: error.to_string(),
+    })?;
+    crate::account_bytes(text.trim()).ok_or_else(|| KeyFileError::Malformed(path.to_owned()))
+}
+
 /// The account a key signs as.
 ///
 /// Its own function because the relayer needs it twice: to ask for the signer's

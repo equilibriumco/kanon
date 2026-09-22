@@ -14,10 +14,18 @@
 //! [`feed`] is what makes that a switch rather than two APIs: one configuration
 //! and one price, so moving between modes changes which function a caller calls
 //! and not how it holds a payload or reads an answer.
+//!
+//! [`payload`] produces the bytes [`call::submit_price`] takes, from a `RedStone`
+//! DDL gateway's `latest` response. It is the half of push mode that has no
+//! alternative: the gateway renders each value as a JSON number and the signature
+//! covers an integer, so the integer must be *recovered* rather than read. That
+//! belongs here for the same reason `call` does -- it is what a caller needs and
+//! is not a transport.
 #![forbid(unsafe_code)]
 
 pub mod call;
 pub mod feed;
+pub mod payload;
 pub mod pull;
 pub mod push;
 
