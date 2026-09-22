@@ -1182,6 +1182,22 @@ async fn the_cli_registers_submits_reads_and_retires(chain: &Deployment) {
     // deliberately distinguishable so this can tell them apart, and it was the
     // one thing this test passed those values without ever checking.
     // @diogofriggo on #87.
+    //
+    // Checked against a running sequencer rather than argued: with
+    // `AssetPair::new` swapped in `kanon-cli`, this assertion is what fails, and
+    // it reports `bbbb...` against `aaaa...`.
+    //
+    // It is the *only* thing that fails on a clean chain, which is what CI gets.
+    // `register` does have a second guard -- `RegisterError::PairChanged`, which
+    // compares against the pair the price account already holds -- but the price
+    // account is written by the first *publication*, not by the registration, so
+    // on a feed id that has never published there is nothing to compare with. The
+    // same swap on this machine's chain, where an earlier run had already
+    // published `CLITEST`, was refused by that guard instead, before reaching
+    // here: a retirement does not touch the price account, so it outlives the
+    // registration that wrote it. Two different failures for one mistake,
+    // depending on whether the id has ever published. Only one of them is
+    // available the first time, which is when a feed is registered.
     assert_eq!(
         hex::encode(registered.base_asset),
         base,
