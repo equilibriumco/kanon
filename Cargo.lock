@@ -1863,13 +1863,16 @@ name = "kanon-sdk"
 version = "0.1.0"
 dependencies = [
  "aggregator-program",
+ "base64",
  "borsh",
  "hex",
  "kanon-clock",
  "lee_core",
  "pull-lib",
  "reference-consumer-aggregator-read",
+ "serde",
  "serde_json",
+ "thiserror 2.0.20",
  "verifier-core",
 ]
 

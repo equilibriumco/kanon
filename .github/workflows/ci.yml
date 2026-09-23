@@ -147,6 +147,14 @@ jobs:
       - name: cargo test
         run: cargo test --release --locked --workspace --exclude kanon-methods
 
+      # `kanon-sdk::payload` is behind a default-off feature, so the line above
+      # does not compile it -- which is the point: `arbitrary_precision` is
+      # unified across a workspace and this one delivers the guests. Its tests
+      # still have to run, so they run here, in a build of their own where the
+      # unification reaches nothing that ships.
+      - name: cargo test -p kanon-sdk --features payload
+        run: cargo test --release --locked -p kanon-sdk --features payload
+
       # Its own workspace, so `--workspace` above does not reach it. Built and
       # tested here rather than in a job of its own because it needs nothing the
       # product build does not already have: no guest toolchain, no sequencer.

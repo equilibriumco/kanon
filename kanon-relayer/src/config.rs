@@ -394,32 +394,25 @@ impl RelayerConfig {
         let Some(signer) = &self.signer else {
             return Ok(None);
         };
-        let path = &signer.key_file;
 
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let meta =
-                std::fs::metadata(path).map_err(|error| ConfigError::SignerKeyUnreadable {
-                    path: path.clone(),
-                    detail: error.to_string(),
-                })?;
-            // Group and other bits, both read and write. A key file is the
-            // operator's alone; anything wider and the key must be assumed to
-            // have left the machine.
-            if meta.permissions().mode() & 0o077 != 0 {
-                return Err(ConfigError::SignerKeyExposed(path.clone()));
-            }
-        }
-
-        let text =
-            std::fs::read_to_string(path).map_err(|error| ConfigError::SignerKeyUnreadable {
-                path: path.clone(),
-                detail: error.to_string(),
-            })?;
-        account_bytes(text.trim())
+        // The reading, the `0o077` check and the trailing-newline trim are
+        // `kanon_chain::key_from_file` now: `kanon submit`, `kanon register` and
+        // `kanon signers` all read a key the same way, and a second copy of a
+        // permission check is the last copy anyone should make.
+        //
+        // The variants stay this crate's. They are what `RELAYER.md` documents
+        // and what the configuration tests assert on, and a shared function
+        // cannot know it is being called about a `[signer]` section in a TOML
+        // file -- which is the whole of what these messages tell an operator.
+        kanon_chain::key_from_file(&signer.key_file)
             .map(Some)
-            .ok_or_else(|| ConfigError::SignerKeyMalformed(path.clone()))
+            .map_err(|error| match error {
+                kanon_chain::KeyFileError::Unreadable { path, detail } => {
+                    ConfigError::SignerKeyUnreadable { path, detail }
+                }
+                kanon_chain::KeyFileError::Exposed(path) => ConfigError::SignerKeyExposed(path),
+                kanon_chain::KeyFileError::Malformed(path) => ConfigError::SignerKeyMalformed(path),
+            })
     }
 
     /// How long a whole round gets: the gateways *and* the chain reads after them.

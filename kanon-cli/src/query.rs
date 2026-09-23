@@ -5,32 +5,16 @@
 //!
 //! Read-only. Nothing here signs anything or needs a key.
 
-use std::time::Duration;
-
 use borsh::BorshDeserialize as _;
 use clap::Args as ClapArgs;
 
+use crate::chain::{Endpoint, TIMEOUT};
 use crate::Failure;
-
-/// How long the sequencer gets to answer.
-///
-/// Fixed rather than configurable: a person waiting at a terminal has a much
-/// shorter patience than a daemon on a heartbeat, and a CLI that hangs is worse
-/// than one that says the sequencer is slow.
-const TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, ClapArgs)]
 pub struct Args {
     /// The RedStone feed id, e.g. `BTC`.
     pub feed: String,
-
-    /// The sequencer's JSON-RPC endpoint.
-    #[arg(long, env = "KANON_SEQUENCER_URL")]
-    pub sequencer: String,
-
-    /// The deployed aggregator's program id, hex, as `TESTNET.md` publishes it.
-    #[arg(long, env = "KANON_PROGRAM_ID")]
-    pub program: String,
 }
 
 /// What the account holds, rendered for a person or a script.
@@ -53,13 +37,8 @@ struct Published {
 /// [`Failure::Refused`] for an argument that cannot be read or an account that
 /// is not this program's, and [`Failure::Chain`] when the sequencer would not
 /// answer -- the distinction the exit code carries.
-pub async fn run(args: &Args, json: bool) -> Result<(), Failure> {
-    let program = kanon_chain::submit::program_id(&args.program).ok_or_else(|| {
-        Failure::Refused(format!(
-            "the program id {:?} is not 32 bytes of hex",
-            args.program
-        ))
-    })?;
+pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Failure> {
+    let program = endpoint.program()?;
 
     let feed_id = kanon_chain::padded_feed_id(&args.feed).ok_or_else(|| {
         Failure::Refused(format!(
@@ -68,19 +47,10 @@ pub async fn run(args: &Args, json: bool) -> Result<(), Failure> {
         ))
     })?;
 
-    // The same rule the daemon holds its sequencer to, and for the same reason:
-    // the account id on the wire says which feed is being asked about to whoever
-    // is on the path. A read-only command discloses that no less than a write
-    // does. Refused here rather than at the first request, because `--sequencer`
-    // also arrives from `KANON_SEQUENCER_URL`, where a typo is easy and invisible.
-    // @diogofriggo on #85.
-    if !kanon_chain::is_transport_secure(&args.sequencer) {
-        return Err(Failure::Refused(format!(
-            "the sequencer {:?} is not one this will talk to: https anywhere, or http on \
-             loopback only, and credentials in the URL are refused under either",
-            args.sequencer
-        )));
-    }
+    // The transport rule is `Endpoint::sequencer`'s now, since every command
+    // needs it -- including the three that write, where a plaintext endpoint is
+    // also somewhere to watch for a transaction before it lands.
+    let sequencer = endpoint.sequencer()?;
 
     let feed_account = kanon_sdk::feed_account_id(&program, &feed_id);
     let price_account = kanon_sdk::price_account_id(&program, &feed_account);
@@ -88,7 +58,7 @@ pub async fn run(args: &Args, json: bool) -> Result<(), Failure> {
     let client = kanon_chain::client()
         .map_err(|error| Failure::Chain(format!("cannot build an HTTPS client: {error}")))?;
 
-    let data = kanon_chain::account_data(&client, &args.sequencer, price_account.value(), TIMEOUT)
+    let data = kanon_chain::account_data(&client, sequencer, price_account.value(), TIMEOUT)
         .await
         .map_err(|error| Failure::Chain(error.to_string()))?
         .ok_or_else(|| {

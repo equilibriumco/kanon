@@ -40,7 +40,7 @@ publish = false
 # order, so the daemon builds a submission the way any other caller does rather
 # than restating it. A path dependency across the workspace boundary, which is
 # what `e2e` does for the same reason.
-kanon-sdk = { path = "../kanon-sdk", version = "0.1.0" }
+kanon-sdk = { path = "../kanon-sdk", version = "0.1.0", features = ["payload"] }
 
 # The published price account's type, so a trigger can compare against what is on
 # chain. Reached through the SDK's own dependency rather than added to the graph:

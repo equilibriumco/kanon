@@ -21,9 +21,19 @@ use std::sync::{Arc, Mutex};
 /// What the fixture was asked for: the base58 account id of each `getAccount`.
 pub type Asked = Arc<Mutex<Vec<String>>>;
 
+/// What the fixture saw, beyond the accounts it was asked about.
+#[derive(Debug, Default)]
+pub struct Seen {
+    /// Every method name, in order.
+    pub methods: Vec<String>,
+    /// Every `sendTransaction` parameter, base64 as it went on the wire.
+    pub submissions: Vec<String>,
+}
+
 pub struct FakeSequencer {
     pub url: String,
     asked: Asked,
+    seen: Arc<Mutex<Seen>>,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -35,6 +45,20 @@ impl FakeSequencer {
     /// every argument it is supposed to refuse before touching the network.
     pub fn asked(&self) -> Vec<String> {
         self.asked.lock().expect("no test panicked").clone()
+    }
+
+    /// Every method the fixture was called with, in order.
+    pub fn methods(&self) -> Vec<String> {
+        self.seen.lock().expect("no test panicked").methods.clone()
+    }
+
+    /// Every transaction the fixture was sent, base64 as it went on the wire.
+    pub fn submissions(&self) -> Vec<String> {
+        self.seen
+            .lock()
+            .expect("no test panicked")
+            .submissions
+            .clone()
     }
 }
 
@@ -60,12 +84,23 @@ pub enum Answer {
     Refusal,
 }
 
+/// The nonce the fixture answers `getAccountsNonces` with.
+///
+/// Not zero, so a transaction built at a default rather than at what was read
+/// does not pass by coincidence.
+pub const NONCE: u128 = 7;
+
+/// The transaction hash the fixture accepts a submission with.
+pub const HASH: &str = "0xaccepted";
+
 /// Serves `answer` to every `getAccount`, on loopback, until dropped.
 pub fn serving(answer: Answer) -> FakeSequencer {
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel();
     let asked: Asked = Arc::new(Mutex::new(Vec::new()));
     let record = Arc::clone(&asked);
+    let seen: Arc<Mutex<Seen>> = Arc::new(Mutex::new(Seen::default()));
+    let witness = Arc::clone(&seen);
 
     let thread = std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -88,7 +123,7 @@ pub fn serving(answer: Answer) -> FakeSequencer {
                     accepted = listener.accept() => accepted,
                 };
                 let Ok((socket, _)) = accepted else { return };
-                serve(socket, &answer, &record).await;
+                serve(socket, &answer, &record, &witness).await;
             }
         });
     });
@@ -97,35 +132,63 @@ pub fn serving(answer: Answer) -> FakeSequencer {
     FakeSequencer {
         url,
         asked,
+        seen,
         stop: Some(stop_tx),
         thread: Some(thread),
     }
 }
 
-async fn serve(mut socket: tokio::net::TcpStream, answer: &Answer, record: &Asked) {
+async fn serve(
+    mut socket: tokio::net::TcpStream,
+    answer: &Answer,
+    record: &Asked,
+    witness: &Arc<Mutex<Seen>>,
+) {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-    let mut scratch = vec![0_u8; 8192];
+    // A signed transaction is larger than an account id, so the buffer has to
+    // hold a whole `sendTransaction` body rather than the first eight kilobytes
+    // of one.
+    let mut scratch = vec![0_u8; 256 * 1024];
     let read = socket.read(&mut scratch).await.unwrap_or(0);
     let request = String::from_utf8_lossy(&scratch[..read]).into_owned();
 
-    if let Some(account) = between(&request, "\"params\":[\"", "\"") {
-        record.lock().expect("no test panicked").push(account);
+    let method = between(&request, "\"method\":\"", "\"").unwrap_or_default();
+    {
+        let mut seen = witness.lock().expect("no test panicked");
+        seen.methods.push(method.clone());
+        if method == "sendTransaction" {
+            if let Some(transaction) = between(&request, "\"params\":[\"", "\"") {
+                seen.submissions.push(transaction);
+            }
+        }
+    }
+    if method == "getAccount" {
+        if let Some(account) = between(&request, "\"params\":[\"", "\"") {
+            record.lock().expect("no test panicked").push(account);
+        }
     }
 
-    let body = match answer {
-        Answer::Refusal => {
-            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"no such account"}}"#
-                .to_owned()
-        }
-        Answer::Empty => format!(
-            r#"{{"jsonrpc":"2.0","id":1,"result":{}}}"#,
-            account_json(&[])
-        ),
-        Answer::Data(data) => format!(
-            r#"{{"jsonrpc":"2.0","id":1,"result":{}}}"#,
-            account_json(data)
-        ),
+    let body = match method.as_str() {
+        // Answered whatever `answer` is: these two are the signing path, and a
+        // test about a submission is not a test about what the price account
+        // holds.
+        "getAccountsNonces" => format!(r#"{{"jsonrpc":"2.0","id":1,"result":[{NONCE}]}}"#),
+        "sendTransaction" => format!(r#"{{"jsonrpc":"2.0","id":1,"result":"{HASH}"}}"#),
+        _ => match answer {
+            Answer::Refusal => {
+                r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"no such account"}}"#
+                    .to_owned()
+            }
+            Answer::Empty => format!(
+                r#"{{"jsonrpc":"2.0","id":1,"result":{}}}"#,
+                account_json(&[])
+            ),
+            Answer::Data(data) => format!(
+                r#"{{"jsonrpc":"2.0","id":1,"result":{}}}"#,
+                account_json(data)
+            ),
+        },
     };
     let response = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\

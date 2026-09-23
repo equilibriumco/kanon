@@ -1,0 +1,237 @@
+//! What every command that talks to a chain needs, and the one way to do it.
+//!
+//! Three commands sign a transaction and one only reads, but all four name a
+//! sequencer and a program, and the three that sign read a nonce, build an
+//! envelope and send it in the same order for the same reasons. Written once
+//! here: a second copy of a nonce read is a second place to get the
+//! one-per-signer rule wrong, and that rule fails invisibly at the block builder
+//! rather than at the send.
+
+use std::time::Duration;
+
+use clap::Args as ClapArgs;
+
+use crate::Failure;
+
+/// How long the sequencer gets to answer one call.
+///
+/// Fixed rather than configurable: a person waiting at a terminal has a much
+/// shorter patience than a daemon on a heartbeat, and a CLI that hangs is worse
+/// than one that says the sequencer is slow.
+pub const TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The sequencer and the program, which every command needs.
+#[derive(Debug, ClapArgs)]
+pub struct Endpoint {
+    /// The sequencer's JSON-RPC endpoint.
+    #[arg(long, env = "KANON_SEQUENCER_URL", global = true)]
+    pub sequencer: Option<String>,
+
+    /// The deployed aggregator's program id, hex, as `TESTNET.md` publishes it.
+    #[arg(long, env = "KANON_PROGRAM_ID", global = true)]
+    pub program: Option<String>,
+}
+
+impl Endpoint {
+    /// The sequencer URL, checked against the transport rule before it is used.
+    ///
+    /// The rule the daemon holds its own sequencer to. An account id on the wire
+    /// says which feed is being asked about, or written, to whoever is on the
+    /// path -- and for the three commands that sign, a plaintext endpoint is
+    /// also somewhere to watch for a transaction before it lands.
+    ///
+    /// # Errors
+    ///
+    /// [`Failure::Refused`] when it is absent or is not one we will talk to.
+    pub fn sequencer(&self) -> Result<&str, Failure> {
+        let url = self.sequencer.as_deref().ok_or_else(|| {
+            Failure::Refused("no sequencer: pass --sequencer or set KANON_SEQUENCER_URL".to_owned())
+        })?;
+        if !kanon_chain::is_transport_secure(url) {
+            return Err(Failure::Refused(format!(
+                "the sequencer {url:?} is not one this will talk to: https anywhere, or http \
+                 on loopback only, and credentials in the URL are refused under either"
+            )));
+        }
+        Ok(url)
+    }
+
+    /// The program id.
+    ///
+    /// # Errors
+    ///
+    /// [`Failure::Refused`] when it is absent or is not 32 bytes of hex.
+    pub fn program(&self) -> Result<lee::ProgramId, Failure> {
+        let hex = self.program.as_deref().ok_or_else(|| {
+            Failure::Refused("no program: pass --program or set KANON_PROGRAM_ID".to_owned())
+        })?;
+        kanon_chain::submit::program_id(hex).ok_or_else(|| {
+            Failure::Refused(format!("the program id {hex:?} is not 32 bytes of hex"))
+        })
+    }
+}
+
+/// The key a command signs with.
+#[derive(Debug, ClapArgs)]
+pub struct Key {
+    /// A file holding the signing key as 64 hex characters, readable only by you.
+    #[arg(long, env = "KANON_KEY_FILE")]
+    pub key_file: String,
+}
+
+impl Key {
+    /// Reads the key, refusing one anybody else can read.
+    ///
+    /// # Errors
+    ///
+    /// [`Failure::Refused`] -- the file is an argument, and no retry fixes a key
+    /// that is missing, exposed or not a key.
+    pub fn read(&self) -> Result<[u8; 32], Failure> {
+        kanon_chain::key_from_file(&self.key_file)
+            .map_err(|error| Failure::Refused(error.to_string()))
+    }
+}
+
+/// The feed as it is registered on chain.
+///
+/// Read rather than restated, wherever a command would otherwise take the same
+/// value as a flag. The scale a feed is published at is the case that prompted
+/// this: `submit` took `--decimals`, defaulted it to 8, and a feed registered at
+/// 6 then failed as "the gateway served no usable package" -- which is
+/// indistinguishable from the gateway being down until you read the hint.
+/// @diogofriggo on #86.
+///
+/// # Errors
+///
+/// [`Failure::Absent`] when the feed is not registered, which is a true answer
+/// rather than a fault; [`Failure::Chain`] when the sequencer would not answer;
+/// [`Failure::Refused`] when the account holds something that is not a feed.
+pub async fn registered_feed(
+    client: &reqwest::Client,
+    sequencer: &str,
+    program: lee::ProgramId,
+    feed_id: &[u8; 32],
+    named: &str,
+) -> Result<aggregator_program::FeedAccount, Failure> {
+    use borsh::BorshDeserialize as _;
+
+    let account = kanon_sdk::feed_account_id(&program, feed_id);
+    let data = kanon_chain::account_data(client, sequencer, account.value(), TIMEOUT)
+        .await
+        .map_err(|error| Failure::Chain(error.to_string()))?
+        .ok_or_else(|| {
+            Failure::Absent(format!(
+                "{named} is not registered: the feed account has no data. `kanon register` \
+                 first, or check --program"
+            ))
+        })?;
+
+    aggregator_program::FeedAccount::try_from_slice(&data).map_err(|error| {
+        Failure::Refused(format!(
+            "the account for {named} does not decode as a feed, so it is somebody else's: \
+             {error}"
+        ))
+    })
+}
+
+/// What a signed, accepted submission leaves behind.
+#[derive(Debug, serde::Serialize)]
+pub struct Accepted {
+    /// The transaction hash the sequencer answered with.
+    pub hash: String,
+    /// The account that signed, hex.
+    pub signer: String,
+    /// The nonce it signed at, as text.
+    ///
+    /// A string for the reason `query` renders the price as one: `serde_json`
+    /// carries numbers in a `u64` unless `arbitrary_precision` is on, so a `u128`
+    /// past that range fails to serialise. A nonce will not reach it -- and
+    /// "will not" is the claim this avoids having to make.
+    pub nonce: String,
+}
+
+/// Signs `call` with `key` and sends it, reading the nonce first.
+///
+/// The order is the whole of it. A nonce is read, the transaction is built at
+/// that nonce, and only then is anything sent -- because `Ok` from
+/// `sendTransaction` means *queued*, not executed, so a transaction built at a
+/// stale nonce is dropped by the block builder with nothing said. One nonce per
+/// **signer**, not one per account in the call: any other count is refused by the
+/// block builder with `InvalidInput`, invisibly, at the same place.
+///
+/// # Errors
+///
+/// [`Failure::Chain`] when the sequencer would not answer, and
+/// [`Failure::Refused`] when the key will not sign or the call will not encode.
+pub async fn sign_and_send(
+    endpoint: &str,
+    program: lee::ProgramId,
+    call: &kanon_sdk::Call,
+    key: [u8; 32],
+) -> Result<Accepted, Failure> {
+    let signer = kanon_chain::submit::signing_account(&key)
+        .map_err(|error| Failure::Refused(error.to_string()))?;
+
+    let client = kanon_chain::client().map_err(|error| Failure::Chain(error.to_string()))?;
+
+    let nonce =
+        kanon_chain::account_nonces(&client, endpoint, std::slice::from_ref(&signer), TIMEOUT)
+            .await
+            .map_err(|error| Failure::Chain(error.to_string()))?
+            .first()
+            .copied()
+            .ok_or_else(|| {
+                // The call was answered and the answer had no nonce in it, which is
+                // the sequencer's fault rather than nothing being there -- so this is
+                // not `Absent`, which means "the chain answered and there is nothing".
+                Failure::Chain(
+                    "the sequencer answered getAccountsNonces with no nonce for the signing \
+                 account"
+                        .to_owned(),
+                )
+            })?;
+
+    let transaction =
+        kanon_chain::submit::signed(program, call, vec![lee_core::account::Nonce(nonce)], &key)
+            .map_err(|error| Failure::Refused(error.to_string()))?;
+
+    let hash = kanon_chain::send_transaction(&client, endpoint, &transaction, TIMEOUT)
+        .await
+        .map_err(|error| Failure::Chain(error.to_string()))?;
+
+    Ok(Accepted {
+        hash,
+        signer: hex(&signer),
+        nonce: nonce.to_string(),
+    })
+}
+
+/// Prints what a signing command produced, for a person or a script.
+///
+/// # Errors
+///
+/// [`Failure::Bug`] when the answer will not render, which is exit 4 rather than
+/// 2: the caller's arguments were fine. No input reaches it.
+pub fn report_accepted(accepted: &Accepted, json: bool, what: &str) -> Result<(), Failure> {
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(accepted)
+                .map_err(|error| Failure::Bug(format!("the answer would not render: {error}")))?
+        );
+    } else {
+        println!("{what}");
+        println!("signer     {}", accepted.signer);
+        println!("nonce      {}", accepted.nonce);
+        println!("hash       {}", accepted.hash);
+        println!();
+        println!("Queued, not executed. `kanon query` after the next block to see the effect.");
+    }
+    Ok(())
+}
+
+/// 32 bytes as the hex `TESTNET.md` publishes.
+#[must_use]
+pub fn hex(bytes: &[u8; 32]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
