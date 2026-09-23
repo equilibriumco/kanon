@@ -117,7 +117,7 @@ fn hex(bytes: &[u8; 32]) -> String {
 /// taken digit by digit, so what is printed is the stored value and not the
 /// nearest `f64` to it. Eighteen digits, which is past what any feed's decimals
 /// carry.
-fn decimal(raw: u128) -> String {
+pub fn decimal(raw: u128) -> String {
     const DIGITS: u32 = 18;
     let whole = raw >> 64;
     let mut fraction = raw & ((1_u128 << 64) - 1);

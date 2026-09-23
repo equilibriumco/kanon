@@ -76,12 +76,19 @@ impl Drop for FakeSequencer {
 /// How the fixture answers a `getAccount`.
 #[derive(Debug, Clone)]
 pub enum Answer {
-    /// An account carrying these bytes as `data`.
+    /// An account carrying these bytes as `data`, whichever account is asked for.
     Data(Vec<u8>),
     /// An account with no data, which is what an unwritten one looks like.
     Empty,
     /// A JSON-RPC error, which is a sequencer that would not answer.
     Refusal,
+    /// Per account, by the base58 the wire spells it as.
+    ///
+    /// `dry-run` reads two different accounts in one run -- the feed as
+    /// registered and the clock -- and answering both with the same bytes would
+    /// make the test prove nothing. Anything not listed comes back empty, which
+    /// is what an unwritten account looks like.
+    PerAccount(Vec<(String, Vec<u8>)>),
 }
 
 /// The nonce the fixture answers `getAccountsNonces` with.
@@ -92,6 +99,17 @@ pub const NONCE: u128 = 7;
 
 /// The transaction hash the fixture accepts a submission with.
 pub const HASH: &str = "0xaccepted";
+
+/// Borsh bytes for a clock account reading `now_ms`.
+///
+/// A `u64` block id then a `u64` millisecond timestamp, built by hand so the
+/// fixture states the bytes it serves.
+pub fn clock_data(now_ms: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&1_u64.to_le_bytes());
+    out.extend_from_slice(&now_ms.to_le_bytes());
+    out
+}
 
 /// Serves `answer` to every `getAccount`, on loopback, until dropped.
 pub fn serving(answer: Answer) -> FakeSequencer {
@@ -188,6 +206,17 @@ async fn serve(
                 r#"{{"jsonrpc":"2.0","id":1,"result":{}}}"#,
                 account_json(data)
             ),
+            Answer::PerAccount(accounts) => {
+                let asked = between(&request, "\"params\":[\"", "\"").unwrap_or_default();
+                let data = accounts
+                    .iter()
+                    .find(|(account, _)| *account == asked)
+                    .map_or(&[][..], |(_, data)| data.as_slice());
+                format!(
+                    r#"{{"jsonrpc":"2.0","id":1,"result":{}}}"#,
+                    account_json(data)
+                )
+            }
         },
     };
     let response = format!(

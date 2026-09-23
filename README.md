@@ -40,7 +40,7 @@ that core into the two shipping modes and add deployment and operator-facing pie
 | `FEEDS.md` | the five feeds F7 names, who signs them, and how often a round lands |
 | `TESTNET.md` | what is deployed on the public LEZ testnet, and how to confirm it is ours |
 | `RELAYER.md` | running the daemon: configuration, every code it logs, and what to do about each |
-| `CLI.md` | the five `kanon` commands, the exit codes they use, and what `--json` promises |
+| `CLI.md` | the six `kanon` commands, the exit codes they use, and what `--json` promises |
 | `MANIPULATION-ANALYSIS.md` | the `maxAge` recommendation for both modes, and what signer compromise, replay and roster lag can and cannot do |
 | `deny.toml` | the licence gate: an allowlist, enforced in CI over every workspace |
 | `scaffold.toml` | what the `lgs` toolchain needs to see a project here; the pins are checked against `Cargo.lock` in CI |

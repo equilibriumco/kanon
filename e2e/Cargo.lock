@@ -3381,9 +3381,11 @@ name = "kanon-e2e"
 version = "0.1.0"
 dependencies = [
  "aggregator-program",
+ "base64 0.22.1",
  "borsh",
  "common",
  "hex",
+ "k256",
  "kanon-clock",
  "kanon-methods",
  "kanon-relayer",
