@@ -121,13 +121,15 @@ pub async fn registered_feed(
         .map_err(|error| Failure::Chain(error.to_string()))?
         .ok_or_else(|| {
             Failure::Absent(format!(
-                "{named} is not registered: the feed account has no data. `kanon register`                  first, or check --program"
+                "{named} is not registered: the feed account has no data. `kanon register` \
+                 first, or check --program"
             ))
         })?;
 
     aggregator_program::FeedAccount::try_from_slice(&data).map_err(|error| {
         Failure::Refused(format!(
-            "the account for {named} does not decode as a feed, so it is somebody else's:              {error}"
+            "the account for {named} does not decode as a feed, so it is somebody else's: \
+             {error}"
         ))
     })
 }

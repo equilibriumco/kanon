@@ -546,6 +546,22 @@ fn submit_of_an_unregistered_feed_stops_before_fetching_anything() {
         gateway.paths().is_empty(),
         "the gateway was fetched for a feed that does not exist"
     );
+
+    // The message itself, because it is what the operator reads. Its `\`
+    // continuation was once deleted in transit -- source generated through a
+    // non-raw Python string, where backslash-newline is Python's own
+    // continuation -- leaving eighteen spaces mid-sentence. Neither rustfmt nor
+    // clippy looks inside a string literal, so only the output can catch it.
+    // @diogofriggo on #86.
+    let said = stderr(&output);
+    assert!(
+        said.contains("`kanon register` first, or check --program"),
+        "the unregistered-feed message is not the sentence it should be: {said:?}"
+    );
+    assert!(
+        !said.contains("  "),
+        "the message carries a run of spaces, which is a lost line continuation: {said:?}"
+    );
 }
 
 #[test]
