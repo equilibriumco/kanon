@@ -22,7 +22,10 @@ module kanon_relayer {
     ; True between a successful `start` and the loop ending, whether by `stop`
     ; or by the relayer stopping itself.
     running: bool
-    ; Rounds completed since the last `start`, counting from one.
+    ; Rounds completed since the last `start`, counting from one. Like every
+    ; count here, it saturates at the largest `int` rather than wrapping, so a
+    ; value at that maximum means "at least this many". Unreachable in practice:
+    ; at one round a second it is nearly three hundred billion years away.
     ticks: int
     ; Consecutive failed rounds after the latest one. Zero after any success.
     failures: int

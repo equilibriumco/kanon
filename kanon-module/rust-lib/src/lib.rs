@@ -215,8 +215,24 @@ impl KanonRelayerModule for KanonRelayer {
                     state.stopped = Some(reason);
                 }
                 emit_stopped(reason, int(outcome.ticks));
-            })
-            .map_err(|error| format!("cannot start the relayer's thread: {error}"))?;
+            });
+
+        // `Shared` already says running, so a thread that never started has to
+        // take that back, or `status` reports a relayer that does not exist until
+        // the next successful `start` -- and a failed spawn is resource
+        // exhaustion, which is exactly when an operator reads `status`.
+        // `"failed"` is the contract's word for a run that could not run at all.
+        // @diogofriggo on #89.
+        let thread = match thread {
+            Ok(thread) => thread,
+            Err(error) => {
+                *self.shared() = Shared {
+                    stopped: Some("failed"),
+                    ..Shared::default()
+                };
+                return Err(format!("cannot start the relayer's thread: {error}"));
+            }
+        };
 
         self.running = Some(Running { stop, thread });
         Ok(serde_json::Value::Null)
@@ -252,6 +268,15 @@ impl KanonRelayerModule for KanonRelayer {
         // Stopped and joined before the host unloads the image the loop's code
         // lives in. Synchronous, because by the time this returns there is
         // nothing left running.
+        //
+        // The join cannot stall the host's unload, although a round can spend a
+        // full `timeout_ms` on a gateway: the loop races every round against the
+        // stop in one `select!`, so the stop abandons a round in flight rather
+        // than waiting it out, and the thread returns promptly. In
+        // `kanon-relayer` that is `a_stop_during_a_fetch_does_not_wait_for_the_gateway`
+        // mid-round and `a_stop_during_the_wait_is_honoured_without_waiting_out_the_heartbeat`
+        // between rounds; the host check's unload steps are the same property
+        // seen from a host.
         let _ = self.stop();
         logos_rust_sdk::Shutdown::Synchronous
     }
