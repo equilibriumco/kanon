@@ -44,6 +44,14 @@ use std::future::Future;
 
 pub use kanon_chain::{account_bytes, RpcError};
 
+/// This library's version, as its manifest declares it.
+///
+/// Public so a host embedding the relayer can say which one it embeds: the
+/// Logos Core module (`kanon-module/`) reports it through its contract, and a
+/// version that came from the embedder's own manifest would describe the
+/// wrapper rather than the relayer inside it.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub use config::{ConfigError, RelayerConfig};
 pub use gateway::{Answered, FetchError, PackageError, Reconstructed, RoundFailed, SignedPackage};
 /// The sequencer transport, shared with the CLI rather than written twice.
@@ -146,6 +154,21 @@ impl RoundOutcome {
     pub const fn failed(self) -> bool {
         self.fetch_failed || self.assessed == 0
     }
+}
+
+/// One round of [`Relayer::run_observed`], as it completes.
+///
+/// Borrowed rather than owned: an observer that wants to keep it copies what it
+/// needs, and one that only forwards it -- the Logos module turning it into an
+/// event -- costs the loop no allocation.
+#[derive(Debug, Clone, Copy)]
+pub struct Tick<'a> {
+    /// Which round this was, counting from one, as [`RunOutcome::ticks`] counts.
+    pub number: u64,
+    /// What the round did.
+    pub outcome: &'a RoundOutcome,
+    /// Consecutive failed rounds after this one: zero if it succeeded.
+    pub failures: u32,
 }
 
 /// How a run ended, and what it did.
@@ -1053,6 +1076,28 @@ impl Relayer {
     where
         S: Future<Output = ()> + Send,
     {
+        self.run_observed(shutdown, |_| {}).await
+    }
+
+    /// [`Self::run`], telling `observe` about every round as it completes.
+    ///
+    /// For a host that shows the loop as it runs rather than only how it ended:
+    /// the Logos Core module (`kanon-module/`) turns each [`Tick`] into an event a
+    /// UI subscribes to. The daemon passes nothing, through [`Self::run`].
+    ///
+    /// Every round is observed, the one that ends the run included. That is why
+    /// the streak is updated before the branch rather than inside it: the branch
+    /// that stops the daemon over repeated refusals returns early, and an
+    /// observer told about every round but the last would miss the one that
+    /// matters most.
+    ///
+    /// `observe` runs on the loop's own task, between rounds, so it is on the
+    /// critical path of the next one. Keep it to recording and handing off.
+    pub async fn run_observed<S, O>(&self, shutdown: S, mut observe: O) -> RunOutcome
+    where
+        S: Future<Output = ()> + Send,
+        O: FnMut(&Tick<'_>) + Send,
+    {
         let mut ticks = 0_u64;
         let mut refused_in_a_row = 0_u32;
         let mut streak = retry::Streak::new();
@@ -1178,8 +1223,21 @@ impl Relayer {
                     // not one that happened. Copilot on #81.
                     ticks = ticks.saturating_add(1);
 
+                    // Before the branch, so the observer sees every round -- see
+                    // `run_observed` for why the last one is the reason.
+                    let failures = if outcome.failed() {
+                        streak.record_failure()
+                    } else {
+                        streak.record_success();
+                        0
+                    };
+                    observe(&Tick {
+                        number: ticks,
+                        outcome: &outcome,
+                        failures,
+                    });
+
                     next_attempt = if outcome.failed() {
-                        let failures = streak.record_failure();
 
                         // Asked of the verdict rather than compared against one
                         // variant. The comparison and `Verdict::is_transient`
@@ -1226,8 +1284,7 @@ impl Relayer {
                         tokio::time::Instant::now() + delay
                     } else {
                         // R4's actual requirement: one good round and the daemon is
-                        // back where it started.
-                        streak.record_success();
+                        // back where it started. The streak was cleared above.
                         refused_in_a_row = 0;
                         // Anchored to the deadline that fired, not to now. Adding
                         // the heartbeat to the *completion* folds every round's

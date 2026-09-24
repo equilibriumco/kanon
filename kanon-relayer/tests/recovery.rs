@@ -740,3 +740,49 @@ async fn a_failure_no_retry_can_clear_stops_the_daemon() {
         outcome.failures
     );
 }
+
+#[tokio::test]
+async fn the_observer_sees_every_round_the_one_that_ends_the_run_included() {
+    // `run_observed` exists for a host that shows the loop as it runs -- the
+    // Logos Core module turns each round into an event. Its one promise that is
+    // easy to break is the last round: the branch that stops the daemon over
+    // repeated refusals returns early, so an observer placed inside the ordinary
+    // path would be told about every round except the one that matters most.
+    //
+    // A refusing gateway drives exactly that path: three refused rounds, then the
+    // run ends by itself.
+    let chain = fake_sequencer::at(1_800_000_000_000).await;
+    let refusing = fake_gateway::fixed(404, "no such service", Duration::ZERO).await;
+    let relayer = Relayer::new(config(std::slice::from_ref(&refusing.url), &chain.url));
+
+    let mut seen: Vec<(u64, bool, u32)> = Vec::new();
+    let outcome = relayer
+        .run_observed(
+            async { tokio::time::sleep(Duration::from_secs(5)).await },
+            |tick| seen.push((tick.number, tick.outcome.failed(), tick.failures)),
+        )
+        .await;
+
+    assert!(
+        outcome.endpoints_refused,
+        "the run should have ended over refusals"
+    );
+    assert_eq!(
+        seen.len() as u64,
+        outcome.ticks,
+        "the observer saw {} of {} rounds: {seen:?}",
+        seen.len(),
+        outcome.ticks
+    );
+    // Numbered from one, in order, with nothing skipped.
+    let numbers: Vec<u64> = seen.iter().map(|(number, _, _)| *number).collect();
+    assert_eq!(numbers, (1..=outcome.ticks).collect::<Vec<_>>());
+    // And the streak it reports is the streak after the round, so the last
+    // observed round carries the count the run ended with.
+    let last = seen.last().expect("at least one round");
+    assert!(last.1, "the last round failed");
+    assert_eq!(
+        last.2, outcome.failures,
+        "the last round reported a failure count the run did not end with"
+    );
+}
