@@ -17,6 +17,8 @@
 #   traceability  the requirement matrix resolves to real evidence
 #   sequencer     a standalone LEZ sequencer comes up, and the push path
 #                 verifies and publishes across it (`e2e/`, its own workspace)
+#   module        the relayer as a Logos Core module builds, passes its tests,
+#                 and runs in a headless `logoscore` (`kanon-module/`, nix)
 name: CI
 
 on:
@@ -623,3 +625,72 @@ jobs:
       - name: Stop
         if: always()
         run: scripts/lez-sequencer.sh stop || true
+
+  # F8's other half: the relayer as a Logos Core module, in a real host.
+  #
+  # Its own job because it needs nix and nothing else here does. The module is
+  # built by Logos's `logos-module-builder`, and the scaffold its crate compiles
+  # against is generated from `kanon_relayer.lidl` by their `logos-lidl-gen`, so
+  # neither the crate's tests nor its lints can run until nix has produced it.
+  # That is also why `lint` and `licenses` do not list `kanon-module/`: they
+  # would meet a manifest whose path dependency does not exist yet.
+  #
+  # The host check is the part only this job can show: that the `.lgx` the
+  # flake builds installs, that a headless `logoscore` loads it, and that a
+  # relayer running when its module goes away is stopped by the module rather
+  # than dying with its process. It found a crash the Rust tests had not.
+  module:
+    name: logos module
+    runs-on: ubuntu-24.04
+    # The first run builds the module's whole dependency graph in release,
+    # inside nix, with no cargo cache to lean on. Logos's binary cache supplies
+    # the host and the builder; the crate itself is always built.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: cachix/install-nix-action@v31
+        with:
+          # The flake's own `nixConfig`, set here rather than accepted from the
+          # flake, so a runner does not need to trust the flake to use the cache.
+          extra_nix_config: |
+            extra-substituters = https://cache.nix.logos.co/public
+            extra-trusted-public-keys = public:l4HrXgL4nw246+LBh2SOJyhz64BoGegOYLheT/iIAPU=
+
+      - uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: kanon-module/rust-lib
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.18.2
+
+      # The generated scaffold and the SDK source, both gitignored, at the
+      # revisions `flake.lock` pins. Everything below needs them.
+      - name: Generate the module scaffold
+        run: nix run ./kanon-module#generate
+
+      - name: fmt and clippy
+        run: |
+          cargo fmt --manifest-path kanon-module/rust-lib/Cargo.toml -- --check
+          cargo clippy --manifest-path kanon-module/rust-lib/Cargo.toml \
+            --all-targets --locked -- -D warnings
+
+      # The same gate `licenses` runs on every other workspace. The module adds
+      # a lockfile and one crate of its own graph, Logos's SDK.
+      - name: cargo deny
+        run: |
+          cargo deny --manifest-path kanon-module/rust-lib/Cargo.toml \
+            check --config "$PWD/deny.toml" licenses bans sources
+
+      # The module through the C ABI a host drives, events included, and the
+      # closed-stderr case the host check found.
+      - name: Module tests
+        run: cargo test --manifest-path kanon-module/rust-lib/Cargo.toml --locked
+
+      - name: Host check
+        run: nix run ./kanon-module#host-check
