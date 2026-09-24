@@ -1288,6 +1288,25 @@ async fn the_cli_registers_submits_reads_and_retires(chain: &Deployment) {
         "the quorum pull mode reports is not the one registered: {out}"
     );
 
+    // U1's property, on a chain: switching modes leaves payload handling
+    // unchanged. These are the packages `submit` pushed a moment ago, and push
+    // put a price on the account through the aggregator's own verification.
+    // `dry-run` reaches `kanon_sdk::pull::verify` -- the SDK's pull half, whose
+    // only caller this is -- against the same feed account and the same clock.
+    // One payload, two modes, so one price: a pull that scaled at a different
+    // exponent, or converted to `Q64.64` differently, would verify and disagree.
+    //
+    // Checked here rather than through reference consumer B, which settles
+    // through `pull-lib` directly and must: F9 requires a pull-only consumer to
+    // reach no aggregator crate, and `kanon-sdk` depends on `aggregator-program`.
+    let pulled = format!("{} (Q64.64)", published.price);
+    assert!(
+        out.contains(&pulled),
+        "pull verified a different price from the one push published for the same \
+         packages: push wrote {}, pull said {out}",
+        published.price
+    );
+
     // 5. signers replaces the roster
     let (code, out, err) = kanon(
         &binary,
