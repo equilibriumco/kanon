@@ -68,6 +68,17 @@ jobs:
           rzup install r0vm 3.0.5
           rzup install rust 1.97.0
 
+      # LEZ v0.2.4's `wallet`, which `lgs setup` builds along with `spel`, supports Keycard hardware
+      # wallets through `pcsc-sys`, and that links the system's PC/SC library. The
+      # runner image does not ship it, so the build fails in `pcsc-sys`'s build
+      # script with "Could not find a PCSC library". IPv4 for the reason
+      # `lez-sequencer-image.yml` gives: an unroutable IPv6 archive address cost
+      # one build sixteen minutes of retries.
+      - name: Install the PC/SC library
+        run: |
+          sudo apt-get -o Acquire::ForceIPv4=true update
+          sudo apt-get -o Acquire::ForceIPv4=true install -y --no-install-recommends libpcsclite-dev
+
       - name: Install lgs
         run: cargo install logos-scaffold --version 0.3.0 --locked
 
