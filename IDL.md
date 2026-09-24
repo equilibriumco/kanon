@@ -61,22 +61,43 @@ subcommand per instruction:
 ```
 $ spel --idl kanon-idl/aggregator-idl.json -- --help
 🔧 kanon_aggregator v0.1.0 — IDL-driven CLI
+...
+COMMANDS:
+  program-id <FILE> [--format hex|json]  Extract ProgramId from ELF binary(ies)
+  inspect <ACCOUNT-ID> --type <TYPE>     Decode account data
+  generate-idl [PATH]        Generate IDL JSON (auto-detects methods/guest/src/bin/ if no path given)
+  idl                        Print IDL information
   submit-price         --payload <LIST> --feed <BASE58|HEX> --clock <BASE58|HEX>
-  register-feed        --feed-id <HEX64|STR≤32> --base-asset <HEX64|STR≤32> ...
-  update-signer-set    --feed-id <HEX64|STR≤32> --signers <HEX40,...> ...
+  register-feed        --feed-id <HEX64|STR≤32> --base-asset <HEX64|STR≤32> --quote-asset <HEX64|STR≤32> --decimals <NUMBER> --max-age-ms <NUMBER> --signers <HEX40,...> --threshold <NUMBER> --admin <BASE58|HEX>
+  update-signer-set    --feed-id <HEX64|STR≤32> --signers <HEX40,...> --threshold <NUMBER> --admin <BASE58|HEX>
   deregister-feed      --feed-id <HEX64|STR≤32> --admin <BASE58|HEX>
-  ...
+  pause-feed           --feed-id <HEX64|STR≤32> --admin <BASE58|HEX>
+  unpause-feed         --feed-id <HEX64|STR≤32> --admin <BASE58|HEX>
+  initialise-admin     --admin <BASE58|HEX>
+  nominate-admin       --new-admin <HEX64|STR≤32> --admin <BASE58|HEX>
+  accept-admin         --admin <BASE58|HEX>
+  revoke-admin         --admin <BASE58|HEX>
 ```
+
+The first four commands are `spel`'s own; the ten after them are the ten
+instructions the IDL declares, one each. Only the usage and option sections
+are cut above. The command list is `spel`'s own output, complete, and
+`aggregator-program/tests/idl.rs` fails if it and the IDL ever disagree about
+which instructions exist.
 
 `--dry-run=json` resolves a call and prints the instruction data and accounts
 without sending anything, which is the quickest way to see exactly what a call
 will carry.
 
-This is the "CLI generated from the IDL" that M4-12 names, and it works against
-the committed artefact with the SPEL version Kanon pins (v0.6.0). Its resolved
-accounts were compared by hand against `kanon-sdk`'s derivation before
-`every_address_the_idl_derives_is_the_one_the_program_derives` made that
-comparison permanent.
+This is the "CLI generated from the IDL" that M4-12 names, and CI runs it. The
+`idl-cli` job builds `spel` at the tag the root manifest pins SPEL to (v0.6.0)
+and runs `scripts/spel-cli-check.sh` against the committed artefact. The script
+checks that every instruction is a command, and that a dry run of
+`deregister-feed BTC` derives, from the IDL alone, the feed and admin config
+addresses the public testnet deployment really uses, as `TESTNET.md` records
+them from the chain. Separately,
+`every_address_the_idl_derives_is_the_one_the_program_derives` checks every
+address the IDL derives against the program's own derivation.
 
 ### `kanon` — the operator CLI
 
