@@ -372,6 +372,88 @@ async fn an_outage_is_retried_and_a_recovery_clears_the_streak() {
 }
 
 #[tokio::test]
+async fn after_an_outage_the_daemon_pushes_again() {
+    // R4's own words are "able to push again once feeds return", and the test
+    // above stops one step short of them: its configuration has no `[signer]`,
+    // so the daemon it recovers could not have pushed anything whatever it did.
+    // What it proves is that the fetch-and-decide half comes back. This proves
+    // the half that puts state somewhere.
+    //
+    // Two things have to be true for the assertion below to pass, and each is
+    // load-bearing. The outage has to end -- a round that never fetches never
+    // reaches the chain, so a daemon stuck in its back-off submits nothing. And
+    // submission has to work -- a daemon that recovers and then cannot sign
+    // clears its streak and leaves the chain untouched. Either failing leaves
+    // `submissions()` empty.
+    let chain = fake_sequencer::at(1_800_000_000_000).await;
+    let gateway = fake_gateway::recovering(2, SERVED).await;
+
+    let key = key_file("pushes-again");
+    let mut config = config(std::slice::from_ref(&gateway.url), &chain.url);
+    config.signer = Some(kanon_relayer::config::Signer {
+        key_file: key.display().to_string(),
+    });
+
+    let outcome = Relayer::new(config)
+        .run(async {
+            tokio::time::sleep(Duration::from_millis(1_500)).await;
+        })
+        .await;
+
+    assert!(outcome.stopped_on_request);
+    assert!(
+        gateway.served() >= 3,
+        "the outage was not retried through: {} gateway requests",
+        gateway.served()
+    );
+    assert_eq!(
+        outcome.failures, 0,
+        "a recovered round must clear the streak"
+    );
+
+    // The push. Every round that fails fails at the fetch, before the chain is
+    // touched at all -- so a submission here can only have come from a round
+    // after the gateway came back.
+    let submissions = chain.submissions();
+    assert!(
+        !submissions.is_empty(),
+        "the daemon recovered and never pushed: the gateway served {} times, the \
+         sequencer saw {:?}",
+        gateway.served(),
+        chain.methods()
+    );
+    // And no more than the rounds that could have produced one: the first two
+    // requests were the outage.
+    assert!(
+        submissions.len() <= gateway.served() - 2,
+        "{} submissions from {} successful fetches -- something was sent during the \
+         outage",
+        submissions.len(),
+        gateway.served() - 2
+    );
+}
+
+/// A signing key, owner-only, in a directory of its own.
+///
+/// A committed throwaway: the sequencer here is a fixture that records rather
+/// than executes, so it signs nothing that reaches a chain.
+fn key_file(name: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = std::env::temp_dir().join(format!(
+        "kanon-relayer-recovery-{name}-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&dir).expect("a writable temporary directory");
+    let path = dir.join("relayer.key");
+    std::fs::write(&path, "11".repeat(32)).expect("the key file is writable");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+        .expect("the mode is settable");
+    path
+}
+
+#[tokio::test]
 async fn a_restart_inherits_nothing_from_the_run_before_it() {
     let chain = fake_sequencer::at(1_800_000_000_000).await;
     // The crash-recovery claim, stated as a property: nothing is persisted, so a

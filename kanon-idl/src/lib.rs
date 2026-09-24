@@ -19,12 +19,14 @@
 //! current, and that the instruction discriminants and argument order it
 //! publishes are the ones the wire codec produces.
 //!
-//! # Not yet implemented
+//! # Published, and how to use it
 //!
-//! What this crate re-exports is settled, and so is the adaptor's IDL. Still to
-//! come: publishing that artefact as a standalone deliverable and generating the
-//! CLI from it (M4-12), and the write path into the account described here.
-//! `TRACEABILITY.md` maps each to its task.
+//! `IDL.md` at the repository root is the adaptor IDL's standalone deliverable
+//! (M4-12): where it comes from, what keeps it true, and how to use it --
+//! through `spel-cli`, which reads it and becomes a command line for the program,
+//! and through `kanon`, the operator CLI built on the same instruction enum.
+//! SPEL's typed-client generator is the part that does not work here yet; that
+//! document says why and what would change it.
 #![forbid(unsafe_code)]
 
 /// The canonical LEZ oracle price account, re-exported from the crate that

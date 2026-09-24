@@ -168,3 +168,179 @@ fn the_feeds_owner_constraint_is_deliberately_absent_from_the_idl() {
         );
     }
 }
+
+#[test]
+fn every_address_the_idl_derives_is_the_one_the_program_derives() {
+    // Two declarations of every program-derived account, and nothing tying them
+    // together until this. The IDL carries each PDA as seeds, from the
+    // `#[lez_program]` attributes; `address.rs` derives the same accounts by
+    // hand, and `kanon-sdk`, `kanon-cli` and the relayer all call it. A client
+    // generated from the IDL -- `spel-cli` is one, and resolves exactly these
+    // seeds -- derives from the first; everything in this repository from the
+    // second.
+    //
+    // If they drifted, the IDL-driven CLI would register a feed at one address
+    // and `kanon` would read it at another, and both would be internally
+    // consistent. Seed *order* matters as much as seed content, because the
+    // seeds are hashed in order, so the test derives rather than comparing
+    // declarations: `the_idl_declares_the_seeds_and_writability_the_program_relies_on`
+    // checks one account's seed list against a constant, which cannot see a
+    // reordering or a derivation that uses the constant differently.
+    //
+    // Measured by hand before it was a test: `spel --dry-run=json` against this
+    // IDL resolved `deregister_feed`'s feed and config accounts to the same bytes
+    // `kanon_sdk` derives, for BTC on the testnet program.
+    use spel_framework::pda::{compute_pda, seed_from_str};
+
+    let program: lee_core::program::ProgramId = [1, 2, 3, 4, 5, 6, 7, 8];
+    let mut feed_id = [0_u8; 32];
+    feed_id[..3].copy_from_slice(b"BTC");
+
+    // What the program derives, by account name. An account the IDL derives and
+    // this map does not know fails the test, so a new PDA cannot arrive
+    // unchecked.
+    let feed = aggregator_program::feed_account_id(&program, &feed_id);
+    let expected = |name: &str| -> Option<[u8; 32]> {
+        match name {
+            "feed" => Some(*feed.value()),
+            "price_account" => Some(*aggregator_program::price_account_id(&program, &feed).value()),
+            "config" => Some(*aggregator_program::admin_config_id(&program).value()),
+            _ => None,
+        }
+    };
+
+    let mut checked = 0;
+    for ix in committed_idl()["instructions"]
+        .as_array()
+        .expect("instructions")
+    {
+        let name = ix["name"].as_str().expect("an instruction name");
+        let accounts = ix["accounts"].as_array().expect("accounts");
+
+        // Accounts resolve in declaration order, so a seed naming an earlier
+        // account uses the address that account resolved to.
+        let mut resolved: std::collections::BTreeMap<String, [u8; 32]> = Default::default();
+        for account in accounts {
+            let account_name = account["name"].as_str().expect("an account name");
+            let Some(seeds) = account["pda"]["seeds"].as_array() else {
+                // Not derived here: the caller supplies it. `submit_price` takes
+                // the feed account this way -- it has no `feed_id` argument to
+                // derive from -- and seeds the price account from it, so an
+                // account the caller supplies still has to resolve to the
+                // address the caller would supply. That is the registered feed.
+                if let Some(address) = expected(account_name) {
+                    resolved.insert(account_name.to_owned(), address);
+                }
+                continue;
+            };
+
+            let bytes: Vec<[u8; 32]> = seeds
+                .iter()
+                .map(|seed| match seed["kind"].as_str() {
+                    Some("const") => seed_from_str(seed["value"].as_str().expect("a const seed")),
+                    Some("arg") => {
+                        assert_eq!(
+                            seed["path"], "feed_id",
+                            "{name}.{account_name}: an argument seed other than feed_id; \
+                             give it a sample value here"
+                        );
+                        feed_id
+                    }
+                    Some("account") => {
+                        let path = seed["path"].as_str().expect("an account seed path");
+                        *resolved.get(path).unwrap_or_else(|| {
+                            panic!("{name}.{account_name}: seeded by {path}, which is not resolved yet")
+                        })
+                    }
+                    other => panic!("{name}.{account_name}: unknown seed kind {other:?}"),
+                })
+                .collect();
+            let refs: Vec<&[u8; 32]> = bytes.iter().collect();
+            let derived = *compute_pda(&program, &refs).value();
+
+            let wanted = expected(account_name).unwrap_or_else(|| {
+                panic!(
+                    "{name}.{account_name}: the IDL derives this account and the program \
+                     derivation it should match is not in this test"
+                )
+            });
+            assert_eq!(
+                derived, wanted,
+                "{name}.{account_name}: the IDL's seeds derive a different address from \
+                 `address.rs`, so an IDL-generated client and `kanon` would disagree about \
+                 which account this is"
+            );
+            resolved.insert(account_name.to_owned(), derived);
+            checked += 1;
+        }
+    }
+
+    // Sixteen today: `feed` in five instructions, `config` in nine and
+    // `price_account` in two. Asserted so that an IDL which stopped declaring its
+    // seeds could not pass by checking nothing.
+    assert!(
+        checked >= 16,
+        "only {checked} derived accounts were checked; the IDL has stopped declaring \
+         seeds it used to"
+    );
+}
+
+#[test]
+fn the_idl_document_lists_exactly_the_instructions_the_artefact_declares() {
+    // `IDL.md` is a deliverable (M4-12), and its `spel` transcript is the one
+    // place a reader sees the generated CLI's commands. A transcript nothing
+    // checks drifts silently when an instruction is added or renamed, and the
+    // first version of it elided most of the list with `...`, so the claim that
+    // it listed all ten could not be checked against the document at all.
+    // @diogofriggo on #88.
+    //
+    // Both directions. A documented command the IDL does not declare is a
+    // command that does not exist; an IDL instruction the document omits is the
+    // elision again. `spel` names a command after its instruction, snake case
+    // to kebab case.
+    let doc = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("IDL.md"),
+    )
+    .expect("IDL.md is committed");
+
+    let transcript = doc
+        .split("$ spel --idl kanon-idl/aggregator-idl.json -- --help")
+        .nth(1)
+        .and_then(|rest| rest.split("```").next())
+        .expect("IDL.md carries the `spel --help` transcript");
+
+    // An instruction's command takes flags, and `spel`'s own commands take
+    // positional arguments or none, which is what tells the two apart.
+    let documented: BTreeSet<String> = transcript
+        .lines()
+        .filter_map(|line| {
+            let rest = line.strip_prefix("  ")?;
+            let (name, args) = rest.split_once(char::is_whitespace)?;
+            args.trim_start().starts_with("--").then(|| name.to_owned())
+        })
+        .collect();
+
+    let declared: BTreeSet<String> = committed_idl()["instructions"]
+        .as_array()
+        .expect("an instructions array")
+        .iter()
+        .map(|ix| {
+            ix["name"]
+                .as_str()
+                .expect("an instruction has a name")
+                .replace('_', "-")
+        })
+        .collect();
+
+    assert_eq!(
+        documented, declared,
+        "IDL.md's `spel --help` transcript and kanon-idl/aggregator-idl.json disagree \
+         about which instructions exist. Rerun `spel --idl kanon-idl/aggregator-idl.json \
+         -- --help` and paste its COMMANDS section"
+    );
+    // Ten today. Asserted so a transcript that lost its command lines, and an
+    // artefact that lost its instructions, cannot agree by both being empty.
+    assert_eq!(declared.len(), 10, "{declared:?}");
+}
