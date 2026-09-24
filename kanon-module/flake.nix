@@ -20,7 +20,7 @@
     lgpm.url = "github:logos-co/logos-package-manager/d3af2972f51d9c542537d80d60ad8d20282ddcd1";
 
     lez-src = {
-      url = "github:logos-blockchain/logos-execution-zone/a58fbce2ff48c58b7bb5001b1a27e64b9596ee3a";
+      url = "github:logos-blockchain/logos-execution-zone/47eba256479f6f785acbd138834340703cd03401";
       flake = false;
     };
   };

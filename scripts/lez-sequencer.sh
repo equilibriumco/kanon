@@ -161,7 +161,7 @@ remove_state_subpath() {
 #
 # Every product lockfile, and deliberately not `m0/`'s. This sequencer exists to
 # integration-test the product, so it has to match the product, and the two are no
-# longer the same answer: the product tracks LEZ v0.2.0, because that is what
+# longer the same answer: the product tracks LEZ v0.2.4, because that is what
 # `twap_oracle_core` pins and therefore what the canonical price account is built
 # against, while `m0/` stays at v0.2.1 because that is what its published figures
 # were measured against. Neither is wrong, and the workspace split is what lets

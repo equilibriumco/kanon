@@ -771,7 +771,7 @@ mod precompile {
     pub const PULL_READ_REMAINS: [u64; 3] = [31_115, 41_115, 131_115];
     pub const PULL_READ_REDUCTION_TENTHS: [u64; 3] = [977, 740, 232];
 
-    /// The same for the whole `settle` body. It lands 199 cycles from what
+    /// The same for the whole `settle` body. It lands 198 cycles from what
     /// `cost.rs` computes for a push update, which is not a finding: those are
     /// residuals from different guests, disagreeing by 42 and 722 cycles on
     /// identical verification, and a settlement is not a submission. Both being

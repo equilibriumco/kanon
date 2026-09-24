@@ -49,14 +49,14 @@ write the price, and that is the other half of what a push transaction spends
 | | first write | update |
 | --- | ---: | ---: |
 | verification | 3,039,832 | 3,039,832 |
-| **the write** | **7,386** | **8,582** |
-| whole `submit_price` body | 3,047,218 | 3,048,414 |
+| **the write** | **7,376** | **8,583** |
+| whole `submit_price` body | 3,047,208 | 3,048,415 |
 | _the write, as a share of the body_ | _0.242%_ | _0.282%_ |
 | _harness floor, subtracted out_ | 138,475 | 153,882 |
 | _the write, against LEZ's per-transaction budget_ | _0.0220%_ | _0.0256%_ |
 
 **The write is a rounding error against verifying.** Under three tenths of one
-percent of the body, and 8,582 cycles is 0.0256% of the 33,554,432-cycle
+percent of the body, and 8,583 cycles is 0.0256% of the 33,554,432-cycle
 per-transaction budget. The cost of a push submission is the cost of recovering
 signatures; no optimisation on the write side is worth looking for.
 
@@ -93,7 +93,7 @@ figure called "the instruction" that excluded a validator would be wrong.
   checks the pair it carries. Every heartbeat and every deviation trigger after
   that.
 
-So the recurring cost is the update's. The 1,196-cycle difference between them is
+So the recurring cost is the update's. The 1,207-cycle difference between them is
 a **net between two paths, not a component**: an update pays for a read and for
 `publish`'s three checks, while a first write pays for a claim in `post_states`
 and for building the account. Each of those was measured on its own:
@@ -102,13 +102,13 @@ and for building the account. Each of those was measured on its own:
 | --- | ---: |
 | published-account read, update only | 1,442 |
 | `publish`'s checks, update only (includes the read above) | 2,381 |
-| `AutoClaim::pda_from_seeds`, first write only | 1,304 |
+| `AutoClaim::pda_from_seeds`, first write only | 1,305 |
 | `publish::price_account` and encoding the result, first write only | 422 |
 
-**These do not sum to 1,196, and that is not a discrepancy to chase.** Isolated
+**These do not sum to 1,207, and that is not a discrepancy to chase.** Isolated
 calls do not cost what inlined ones do. `read - claim` is 138 cycles. Taking all
 four — what only an update does, less what only a first write does — gives
-2,381 − (1,304 + 422) = 655: about half way, and still not it. Two attempts to
+2,381 − (1,305 + 422) = 654: about half way, and still not it. Two attempts to
 make the terms add up failed, and that is recorded here so a third is not
 attempted. Each figure above is real, pinned by exact equality, and useful for
 knowing what an operation costs; none is a component of the write.
@@ -392,11 +392,11 @@ Push mode's saving is real, but it lands on the aggregator's update:
 
 | a push update | cycles |
 | --- | ---: |
-| today | 3,048,414 |
+| today | 3,048,415 |
 | removable | 3,010,270 |
-| with a precompile, `c = 0` | 38,144 (**79.9x**) |
-| with a precompile, `c = 1,000` | 48,144 (**63.3x**) |
-| with a precompile, `c = 10,000` | 138,144 (**22.1x**) |
+| with a precompile, `c = 0` | 38,145 (**79.9x**) |
+| with a precompile, `c = 1,000` | 48,145 (**63.3x**) |
+| with a precompile, `c = 10,000` | 138,145 (**22.1x**) |
 
 So for a feed updated once and read `R` times before its next update, a
 precompile is worth `3,010,270 - 10c` per read in pull mode and the same figure
@@ -404,9 +404,9 @@ divided by `R` in push mode. **It is worth `R` times more to a pull consumer**,
 and that is P3's per-mode answer: one number, two frequencies.
 
 With the cryptography gone, a pull settlement leaves 38,343 and a push update
-38,144. Read that as "about the same size" and no further:
+38,145. Read that as "about the same size" and no further:
 `the_precompile_read_table_is_reproducible` prints both so they can be checked, but
-the 199 between them is smaller than the 722 cycles those guests disagree by on
+the 198 between them is smaller than the 722 cycles those guests disagree by on
 identical verification, and the two are different operations besides — a settlement
 against a submission. What it supports is that neither mode's remaining work is
 large, not that the modes converge or why. What is
@@ -415,7 +415,7 @@ left in both cases is the framework and each program's own domain.
 ### These are bodies, and a settlement is several times its body
 
 A settlement is not a `settle` body. M3-10 measures the whole transaction by
-running the product ELF over the inputs LEZ would hand it: **3,525,809 cycles**,
+running the product ELF over the inputs LEZ would hand it: **3,525,784 cycles**,
 against the 3,048,613 the body costs. The difference is what LEZ spends reading
 the inputs and what the dispatcher, the generated validator and the `SpelOutput`
 wrapping spend around the body — and a precompile touches none of it.
@@ -425,10 +425,10 @@ figures suggest:
 
 | a pull settlement, whole | cycles | reduction |
 | --- | ---: | ---: |
-| today | 3,525,809 | |
-| with a precompile, `c = 0` | 515,539 | **6.8x** |
-| with a precompile, `c = 1,000` | 525,539 | 6.7x |
-| with a precompile, `c = 10,000` | 615,539 | 5.7x |
+| today | 3,525,784 | |
+| with a precompile, `c = 0` | 515,514 | **6.8x** |
+| with a precompile, `c = 1,000` | 525,514 | 6.7x |
+| with a precompile, `c = 10,000` | 615,514 | 5.7x |
 
 **About 6x to 7x on a transaction, against 22x to 80x on the body.** An earlier
 draft of this section put it at 14x to 25x by adding an estimate of the
@@ -506,7 +506,7 @@ pull side, so each residual inherits whatever those guests disagree by. That is
 `both_harnesses_agree_about_what_verification_costs` pins, and 722 between
 `verify_cost` and `pull_cost` for the same payload. Both residuals are therefore
 good to a few tens or hundreds of cycles rather than to one — enough for a
-reduction factor, and not enough to read the 199 cycles between the two residuals
+reduction factor, and not enough to read the 198 cycles between the two residuals
 as more than "about the same size".
 
 Assumed: `c`, and one thing about the precompile's shape. Ten calls assumes it
@@ -556,9 +556,9 @@ addresses.
 
 | | to be read | body | the rest | **transaction** | of budget |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| pull settlement | 188,072 | 3,048,613 | 289,124 | **3,525,809** | 10.51% |
-| push update | 175,826 | 3,048,414 | 259,469 | **3,483,709** | 10.38% |
-| push read | 122,783 | 13,404 | 188,480 | **324,667** | 0.97% |
+| pull settlement | 188,072 | 3,048,613 | 289,099 | **3,525,784** | 10.51% |
+| push update | 175,826 | 3,048,415 | 259,508 | **3,483,749** | 10.38% |
+| push read | 122,783 | 13,404 | 188,500 | **324,687** | 0.97% |
 
 Every body here is a `settle` or `submit_price` body, because every transaction
 here executes one. The push read's is 13,404 — the whole settlement, not the 6,803
@@ -568,7 +568,7 @@ read inside it, which is what `read_cost.rs` compares against a pull read.
 instruction's decode and the wrapping **plus whatever the three harnesses disagree
 by**: the transaction comes from the product program, the body from a cost guest
 and the read from `input_cost`, and this file already records two of those
-differing by 42 and 722 cycles on identical verification. At 188,480 to 289,124
+differing by 42 and 722 cycles on identical verification. At 188,500 to 289,099
 that variance is a rounding error inside it, and the column is still a difference
 between measurements rather than a measurement of its own. Only a product ELF that
 bracketed its own body would make it one.
@@ -584,7 +584,7 @@ checked across them.
 
 A pull settlement's body is **227 times** a push settlement's. As executed
 transactions the two are **ten times apart**. A push settlement is 13,404 cycles
-of body inside a 324,667-cycle transaction — **four percent of it** — because
+of body inside a 324,687-cycle transaction — **four percent of it** — because
 everything else is being read and being dispatched, and neither scales with what
 the body does.
 

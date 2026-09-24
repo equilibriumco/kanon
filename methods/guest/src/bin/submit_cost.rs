@@ -35,7 +35,7 @@
 //! called the gap "the account read" when a first write does create-only work of
 //! its own, so stages 4 to 7 were added to account for it. They do not. The
 //! two-term estimate `read - claim` is 138 cycles; the four-term
-//! `publish - (claim + build)` is 655; the gap is 1,196. Isolated calls do not
+//! `publish - (claim + build)` is 654; the gap is 1,207. Isolated calls do not
 //! cost what inlined ones do, so the terms are under no obligation to sum.
 //!
 //! What each figure is good for is knowing what one operation costs. What none of

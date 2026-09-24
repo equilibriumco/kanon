@@ -34,3 +34,34 @@ fn the_guests_were_built_in_a_container() {
         kanon_methods::GUEST_BUILD_MODE
     );
 }
+
+/// Prints the three image ids, so a pin bump can be compared against
+/// `TESTNET.md` without deploying anything.
+///
+/// Ignored because it asserts nothing. It exists to be run by name after a
+/// dependency pin moves, when the published program id has to be re-derived: an
+/// image id is a hash of the compiled ELF, so a SPEL or LEZ bump changes it and
+/// every account in `TESTNET.md` is a PDA of it.
+///
+/// Both byte orders are printed because a `ProgramId` is `[u32; 8]` and the hex
+/// in `TESTNET.md` is a rendering of it; whichever line matches the currently
+/// published id is the convention, and the other is there so a mismatch reads as
+/// "different id" rather than "maybe I rendered it wrong".
+///
+/// Only meaningful on a container build. `the_guests_were_built_in_a_container`
+/// beside it is what enforces that.
+#[test]
+#[ignore = "prints rather than asserts; run with --nocapture after a pin bump"]
+fn print_the_image_ids() {
+    fn render(name: &str, id: [u32; 8]) {
+        let le: Vec<u8> = id.iter().flat_map(|word| word.to_le_bytes()).collect();
+        let be: Vec<u8> = id.iter().flat_map(|word| word.to_be_bytes()).collect();
+        println!("{name:<12} words {id:?}");
+        println!("{name:<12} le    {}", hex::encode(&le));
+        println!("{name:<12} be    {}", hex::encode(&be));
+    }
+
+    render("aggregator", kanon_methods::AGGREGATOR_ID);
+    render("pull", kanon_methods::PULL_CONSUMER_ID);
+    render("read", kanon_methods::AGGREGATOR_READ_CONSUMER_ID);
+}

@@ -70,20 +70,20 @@ kanon-relayer = { path = "../kanon-relayer" }
 
 # The address derivations the generated validators check against, so the tests
 # derive the accounts a caller would rather than being told them.
-spel-framework = { git = "https://github.com/logos-co/spel.git", tag = "v0.6.0" }
+spel-framework = { git = "https://github.com/logos-co/spel.git", tag = "v0.7.0" }
 
 # LEZ's account types, under the name the product spells them. Same tag,
 # character for character, for the reason the root manifest gives: cargo does not
 # unify a `tag` source with a `rev` source even when both name one commit.
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.0" }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.4" }
 
 # The client half of LEZ. `lee` carries the transaction and message types,
 # `common` the envelope `sendTransaction` takes, and `sequencer_service_rpc` the
 # typed client. Hand-rolling the JSON-RPC would mean hand-rolling a transaction
 # envelope, which is exactly the thing these tests exist to stop guessing about.
-lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.0" }
-common = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.0" }
-sequencer_service_rpc = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.0", features = ["client"] }
+lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.4" }
+common = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.4" }
+sequencer_service_rpc = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.4", features = ["client"] }
 
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 

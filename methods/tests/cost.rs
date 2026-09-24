@@ -836,15 +836,18 @@ fn the_push_write_costs_what_is_published() {
     let floor_create = push_cycles(&vector, push_stage::FLOOR, Case::Create);
     let floor_update = push_cycles(&vector, push_stage::FLOOR, Case::Update);
 
+    // One assertion for both paths, so a pin bump that moves them reports both in
+    // one run rather than hiding the update behind the first write.
     assert_eq!(
-        [floor_create, verify_create, write_create, body_create],
-        [138_475, 3_039_832, 7_386, 3_047_218],
-        "the first-write figures moved"
-    );
-    assert_eq!(
-        [floor_update, verify_update, write_update, body_update],
-        [153_882, 3_039_832, 8_582, 3_048_414],
-        "the update figures moved"
+        [
+            [floor_create, verify_create, write_create, body_create],
+            [floor_update, verify_update, write_update, body_update],
+        ],
+        [
+            [138_475, 3_039_832, 7_376, 3_047_208],
+            [153_882, 3_039_832, 8_583, 3_048_415],
+        ],
+        "[first write, update] as [floor, verify, write, body] moved"
     );
 }
 
@@ -918,7 +921,7 @@ fn the_push_write_cost_table_is_reproducible() {
         thousands(create.0),
         thousands(update.0)
     );
-    // No padding inside the emphasis markers: `**    7,386**` would render the
+    // No padding inside the emphasis markers: `**    7,376**` would render the
     // spaces literally.
     println!(
         "| **the write** | **{}** | **{}** |",
@@ -989,7 +992,7 @@ fn the_isolated_components_are_reproducible() {
     // alongside the deeper problem that build was measuring nothing at all.
     assert_eq!(
         [validator, read, claim, build, publish],
-        [1_722, 1_442, 1_304, 422, 2_381],
+        [1_722, 1_442, 1_305, 422, 2_381],
         "an isolated figure moved"
     );
 }
@@ -1007,8 +1010,8 @@ fn the_isolated_components_are_reproducible() {
 ///
 /// Two attempts to decompose it into isolated pieces both failed, and the reason
 /// is worth recording rather than retrying. `read - claim` is 138 cycles against
-/// a gap of 1,196. Taking all four operations -- what only an update does, less
-/// what only a first write does -- gives `2,381 - (1,304 + 422)` = 655, about half
+/// a gap of 1,207. Taking all four operations -- what only an update does, less
+/// what only a first write does -- gives `2,381 - (1,305 + 422)` = 655, about half
 /// way and still not it. Isolated calls do not cost what inlined ones do, so the
 /// terms are under no obligation to sum.
 ///
@@ -1036,7 +1039,7 @@ fn an_update_costs_more_than_a_first_write() {
     );
     assert_eq!(
         update - create,
-        1_196,
+        1_207,
         "the gap between the two paths moved"
     );
 }
@@ -1296,7 +1299,7 @@ mod precompile {
 
     /// What a precompile would leave of a push update, at each end of the band,
     /// and with a free syscall.
-    pub const PUSH_UPDATE_REMAINS: [u64; 3] = [38_144, 48_144, 138_144];
+    pub const PUSH_UPDATE_REMAINS: [u64; 3] = [38_145, 48_145, 138_145];
 
     /// The same, as a reduction factor in tenths: 79.9x, 63.3x, 22.1x. Rounded
     /// rather than floored, for the reason `read_cost.rs` gives where it pins the
