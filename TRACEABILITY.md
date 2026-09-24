@@ -25,7 +25,7 @@ Not tracked here: the Servicing obligations from the proposal's *Servicing
 and SLA* section. They are contractual rather than code and have no test to
 name; monthly operating reports are their evidence.
 
-Right now: **15 verified, 13 partial, 8 planned**, of 36 requirements.
+Right now: **16 verified, 12 partial, 8 planned**, of 36 requirements.
 
 ## Functionality
 
