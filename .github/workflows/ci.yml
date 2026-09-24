@@ -14,6 +14,7 @@
 #   pull-independence  pull reaches no aggregator crate, so pull-only needs no feed
 #   guest         product code cross-compiles to riscv32
 #   licenses      cargo deny, every workspace: product, m0, guests
+#   idl-cli       SPEL's IDL-driven CLI, run against the committed IDL (M4-12)
 #   traceability  the requirement matrix resolves to real evidence
 #   sequencer     a standalone LEZ sequencer comes up, and the push path
 #                 verifies and publishes across it (`e2e/`, its own workspace)
@@ -477,6 +478,37 @@ jobs:
       - name: cargo deny advisories (informational)
         continue-on-error: true
         run: cargo deny check advisories
+
+  # M4-12's "a CLI generated from" the IDL is SPEL's own `spel`: it reads an IDL
+  # and becomes a command line for the program. `IDL.md` shows it working; this
+  # is what keeps that true. `scripts/spel-cli-check.sh` says what it checks:
+  # a command for every instruction, and a dry run that derives, from the IDL
+  # alone, the addresses the public testnet deployment really uses.
+  #
+  # Built at the tag the root manifest pins SPEL to, read from the manifest, so
+  # the CLI checked is the one the program is built against and the two cannot
+  # drift apart.
+  idl-cli:
+    name: IDL-driven CLI
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@1.97.1
+
+      - name: Build spel at the pinned tag
+        env:
+          RISC0_SKIP_BUILD: 1
+        run: |
+          set -euo pipefail
+          tag=$(sed -n 's/^spel-framework = .*tag = "\(v[^"]*\)".*/\1/p' Cargo.toml)
+          test -n "$tag" || { echo "no spel-framework tag in Cargo.toml" >&2; exit 1; }
+          echo "spel $tag"
+          cargo install --locked --git https://github.com/logos-co/spel.git \
+            --tag "$tag" --root "$RUNNER_TEMP/spel" spel
+
+      - name: spel against the committed IDL
+        run: SPEL="$RUNNER_TEMP/spel/bin/spel" scripts/spel-cli-check.sh
 
   traceability:
     name: traceability matrix

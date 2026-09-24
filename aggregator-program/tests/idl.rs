@@ -284,3 +284,63 @@ fn every_address_the_idl_derives_is_the_one_the_program_derives() {
          seeds it used to"
     );
 }
+
+#[test]
+fn the_idl_document_lists_exactly_the_instructions_the_artefact_declares() {
+    // `IDL.md` is a deliverable (M4-12), and its `spel` transcript is the one
+    // place a reader sees the generated CLI's commands. A transcript nothing
+    // checks drifts silently when an instruction is added or renamed, and the
+    // first version of it elided most of the list with `...`, so the claim that
+    // it listed all ten could not be checked against the document at all.
+    // @diogofriggo on #88.
+    //
+    // Both directions. A documented command the IDL does not declare is a
+    // command that does not exist; an IDL instruction the document omits is the
+    // elision again. `spel` names a command after its instruction, snake case
+    // to kebab case.
+    let doc = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("IDL.md"),
+    )
+    .expect("IDL.md is committed");
+
+    let transcript = doc
+        .split("$ spel --idl kanon-idl/aggregator-idl.json -- --help")
+        .nth(1)
+        .and_then(|rest| rest.split("```").next())
+        .expect("IDL.md carries the `spel --help` transcript");
+
+    // An instruction's command takes flags, and `spel`'s own commands take
+    // positional arguments or none, which is what tells the two apart.
+    let documented: BTreeSet<String> = transcript
+        .lines()
+        .filter_map(|line| {
+            let rest = line.strip_prefix("  ")?;
+            let (name, args) = rest.split_once(char::is_whitespace)?;
+            args.trim_start().starts_with("--").then(|| name.to_owned())
+        })
+        .collect();
+
+    let declared: BTreeSet<String> = committed_idl()["instructions"]
+        .as_array()
+        .expect("an instructions array")
+        .iter()
+        .map(|ix| {
+            ix["name"]
+                .as_str()
+                .expect("an instruction has a name")
+                .replace('_', "-")
+        })
+        .collect();
+
+    assert_eq!(
+        documented, declared,
+        "IDL.md's `spel --help` transcript and kanon-idl/aggregator-idl.json disagree \
+         about which instructions exist. Rerun `spel --idl kanon-idl/aggregator-idl.json \
+         -- --help` and paste its COMMANDS section"
+    );
+    // Ten today. Asserted so a transcript that lost its command lines, and an
+    // artefact that lost its instructions, cannot agree by both being empty.
+    assert_eq!(declared.len(), 10, "{declared:?}");
+}

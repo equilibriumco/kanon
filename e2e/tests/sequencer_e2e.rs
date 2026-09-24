@@ -1299,12 +1299,27 @@ async fn the_cli_registers_submits_reads_and_retires(chain: &Deployment) {
     // Checked here rather than through reference consumer B, which settles
     // through `pull-lib` directly and must: F9 requires a pull-only consumer to
     // reach no aggregator crate, and `kanon-sdk` depends on `aggregator-program`.
-    let pulled = format!("{} (Q64.64)", published.price);
-    assert!(
-        out.contains(&pulled),
+    //
+    // Compared as integers, from `--json`, rather than by finding the number in
+    // the text: a substring match would pass for a pulled price whose digits
+    // merely ended with the published ones. @diogofriggo on #88.
+    let (code, json, err) = kanon(
+        &binary,
+        &url,
+        &program,
+        &["dry-run", CLI_FEED, "--gateway", &serving.url, "--json"],
+    );
+    assert_eq!(code, 0, "kanon dry-run --json failed: {err}{json}");
+    let parsed: serde_json::Value = serde_json::from_str(&json)
+        .unwrap_or_else(|error| panic!("dry-run --json did not print JSON ({error}): {json}"));
+    let pulled: u128 = parsed["price_q64_64"]
+        .as_str()
+        .and_then(|text| text.parse().ok())
+        .unwrap_or_else(|| panic!("dry-run --json carried no Q64.64 price: {json}"));
+    assert_eq!(
+        pulled, published.price,
         "pull verified a different price from the one push published for the same \
-         packages: push wrote {}, pull said {out}",
-        published.price
+         packages"
     );
 
     // 5. signers replaces the roster
