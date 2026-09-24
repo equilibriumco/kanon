@@ -1,0 +1,60 @@
+[package]
+name = "kanon_relayer_module"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# A staticlib, which the builder's CMake glue links into the module's plugin --
+# the shape `logos-chat-module` has, and what `metadata.json#interface` "cdylib"
+# means at the module level rather than at the crate's.
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+# Standalone, for the reason every other workspace here is: this reaches a
+# sequencer and an HTTP stack through `kanon-relayer`, and nothing Kanon ships on
+# chain may. The table also stops cargo adopting the repository root's workspace
+# from a parent directory.
+#
+# `repo` is excluded for the nix build, where the flake places a copy of the
+# repository inside this directory. Cargo makes a path dependency that sits inside
+# a workspace's directory a member of that workspace, so without this the
+# relayer's crates were adopted here and failed to inherit `edition` from an
+# empty table instead of from their own workspace roots. Locally `repo/` does not
+# exist and the entry is inert.
+[workspace]
+exclude = ["repo"]
+
+# Unwinding across the FFI boundary into the Qt host is undefined behaviour.
+# Honoured only at the resolution root, which this crate is.
+[profile.release]
+panic = "abort"
+
+[dependencies]
+# The whole of the module's behaviour. This crate is the shell: the contract's
+# methods and events on one side, `kanon_relayer::Relayer` on the other.
+#
+# A relative path, deliberately. Locally it is the real checkout; in the nix
+# build the flake hands the builder a copy of the repository inside this
+# directory and rewrites `../../` to point there, because the builder stages only
+# this directory and a path out of it would not exist in the sandbox.
+kanon-relayer = { path = "../../kanon-relayer" }
+
+# The generated provider scaffold calls into this, and it must be the revision
+# the generator came from: the builder places it at `../logos-rust-sdk-src`, and
+# `nix run ./kanon-module#generate` does the same locally.
+logos-rust-sdk = { path = "../logos-rust-sdk-src" }
+
+# The generated scaffold parses each call's arguments and renders each answer as
+# JSON, naming `serde_json` directly, so the crate that includes it has to depend
+# on it.
+serde_json = "1"
+
+# The relayer's loop is async and runs on a thread of its own, so the module owns
+# a runtime for it and a one-shot channel to stop it with. The relayer's own
+# version and features, so the lockfile gains nothing.
+tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+
+# Where the relayer's structured logs go once it runs inside a host rather than
+# as the daemon, which installs its own subscriber in `main`.
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

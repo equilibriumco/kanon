@@ -1,0 +1,292 @@
+//! Kanon's relayer as a Logos Core module (F8).
+//!
+//! The shell, and only the shell. The relaying itself is `kanon_relayer`, a plain
+//! library, which is how `logos-chat-module` is arranged and why the relayer was
+//! written as a library rather than a `main` in the first place (M4-01): this
+//! module and the headless daemon are two thin wrappers over one implementation,
+//! so there is exactly one relayer to review.
+//!
+//! The contract is `kanon_relayer.lidl`. `logos-lidl-gen` turns it into a trait,
+//! [`KanonRelayerModule`], plus the C ABI the builder's Qt glue drives; this crate
+//! implements the trait and registers the implementation.
+//!
+//! # Threads
+//!
+//! The host calls every method on its dispatch thread, and the relayer's loop
+//! runs until it is told to stop, so it cannot run there. `start` hands the loop
+//! a thread and a tokio runtime of its own; `stop` signals it and joins. What the
+//! loop reports -- each round, and how it ended -- goes into [`Shared`] for
+//! `status` and out as an event, both from the loop's thread. The generated
+//! emitters take a lock and call the host's callback, so they are safe to call
+//! from there; `logos-chat-module` emits from its worker threads the same way.
+
+use std::sync::{Arc, Mutex, Once, PoisonError};
+use std::thread::JoinHandle;
+
+use kanon_relayer::{Relayer, RelayerConfig, RunOutcome, Tick};
+
+// The module-impl C ABI scaffold generated from `kanon_relayer.lidl`: the trait,
+// `install`, dispatch, the event emitters, and the `#[no_mangle] logos_module_*`
+// exports. Machine output rather than hand-maintained, so it opts out of the
+// lints the rest of this crate is held to -- the arrangement `logos-chat-module`
+// uses.
+mod generated {
+    #![allow(warnings)]
+    #![allow(clippy::all)]
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/generated/provider_gen.rs"
+    ));
+}
+pub use generated::*;
+
+/// Why a run ended, in the vocabulary `Status.stopped` and the `stopped` event use.
+fn stop_reason(outcome: &RunOutcome) -> &'static str {
+    if outcome.stopped_on_request {
+        "requested"
+    } else if outcome.endpoints_refused {
+        "endpoints_refused"
+    } else {
+        // The loop ended without being asked and without a refusal: it could not
+        // run at all. Today that is a TLS stack that would not build.
+        "failed"
+    }
+}
+
+/// A count as the contract's `int`, which the generated code carries as `i64`.
+fn int(value: impl TryInto<i64>) -> i64 {
+    value.try_into().unwrap_or(i64::MAX)
+}
+
+/// What the loop has reported, read by `status` and written from the loop's thread.
+#[derive(Debug, Default)]
+struct Shared {
+    running: bool,
+    ticks: u64,
+    failures: u32,
+    last_verdict: Option<&'static str>,
+    stopped: Option<&'static str>,
+}
+
+/// A relayer that `start` launched and `stop` has not yet joined.
+struct Running {
+    stop: tokio::sync::oneshot::Sender<()>,
+    thread: JoinHandle<()>,
+}
+
+/// The contract's implementation.
+#[derive(Default)]
+pub struct KanonRelayer {
+    running: Option<Running>,
+    shared: Arc<Mutex<Shared>>,
+}
+
+impl KanonRelayer {
+    /// The shared state, whatever a panicking writer left it as.
+    ///
+    /// Recovered rather than propagated: the crate builds with `panic = "abort"`
+    /// in release, so a poisoned lock is only reachable in a debug build, and a
+    /// `status` that answers is more use than one that fails.
+    fn shared(&self) -> std::sync::MutexGuard<'_, Shared> {
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Joins a loop that has already ended on its own, so `start` can run again.
+    ///
+    /// A relayer that stopped itself -- its gateways refused, or it could not run
+    /// -- leaves its thread finished but not joined. Without this, `start` would
+    /// refuse forever with "already running" for a relayer that is not.
+    fn reap(&mut self) {
+        if self
+            .running
+            .as_ref()
+            .is_some_and(|running| running.thread.is_finished())
+        {
+            if let Some(running) = self.running.take() {
+                let _ = running.thread.join();
+            }
+        }
+    }
+}
+
+/// Installs a log subscriber once per process, so the relayer's logs go somewhere.
+///
+/// The daemon installs its own in `main`; inside a host nothing does. `try_init`
+/// rather than `init`, because another module in the same process may already
+/// have installed one, and refusing to start a relayer over logging would be the
+/// wrong way round. `KANON_RELAYER_LOG` filters, as it does for the daemon.
+fn logging() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let filter = tracing_subscriber::EnvFilter::try_from_env("KANON_RELAYER_LOG")
+            .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+        // No colour: the host captures stderr into its own log file, where
+        // escape codes are noise. Seen in a headless `logoscore`'s log before
+        // this was set.
+        //
+        // No internal-error reports: on a failed write the subscriber falls
+        // back to `eprintln!`, which panics when stderr is broken -- and a host
+        // closes the module's stderr on unload, before the relayer has logged
+        // its own stop. Under `panic = "abort"` that killed the host process
+        // mid-shutdown, every time (`tests/closed_stderr.rs`). A log line
+        // nobody is reading is not worth a crash.
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_writer(std::io::stderr)
+            .with_ansi(false)
+            .log_internal_errors(false)
+            .try_init();
+    });
+}
+
+impl KanonRelayerModule for KanonRelayer {
+    fn version(&mut self) -> String {
+        // The relayer library's version rather than this crate's: the question a
+        // host asks is which relayer it has loaded.
+        kanon_relayer::VERSION.to_owned()
+    }
+
+    fn validate_config(&mut self, config_toml: String) -> Result<serde_json::Value, String> {
+        // The daemon's own validation, so a configuration this accepts is one the
+        // daemon would start with, and the refusal is word for word the daemon's.
+        RelayerConfig::parse(&config_toml)
+            .map(|_| serde_json::Value::Null)
+            .map_err(|error| error.to_string())
+    }
+
+    fn start(&mut self, config_toml: String) -> Result<serde_json::Value, String> {
+        let config = RelayerConfig::parse(&config_toml).map_err(|error| error.to_string())?;
+
+        self.reap();
+        if self.running.is_some() {
+            return Err("a relayer is already running; stop it first".to_owned());
+        }
+
+        // Built here rather than on the new thread, so a runtime that cannot be
+        // built is an error `start` returns rather than a thread that dies with
+        // nobody to tell.
+        let runtime = tokio::runtime::Runtime::new()
+            .map_err(|error| format!("cannot start the async runtime: {error}"))?;
+
+        logging();
+        *self.shared() = Shared {
+            running: true,
+            ..Shared::default()
+        };
+
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let shared = Arc::clone(&self.shared);
+        let thread = std::thread::Builder::new()
+            .name("kanon-relayer".to_owned())
+            .spawn(move || {
+                let relayer = Relayer::new(config);
+                let observed = Arc::clone(&shared);
+                let outcome = runtime.block_on(relayer.run_observed(
+                    // A dropped sender means the module is going away, which is a
+                    // stop too.
+                    async {
+                        let _ = stopped.await;
+                    },
+                    move |tick: &Tick<'_>| {
+                        let verdict = tick.outcome.verdict.code();
+                        {
+                            let mut state = observed.lock().unwrap_or_else(PoisonError::into_inner);
+                            state.ticks = tick.number;
+                            state.failures = tick.failures;
+                            state.last_verdict = Some(verdict);
+                        }
+                        emit_round_completed(
+                            int(tick.number),
+                            int(tick.outcome.assessed),
+                            int(tick.outcome.due),
+                            tick.outcome.failed(),
+                            verdict,
+                            int(tick.failures),
+                        );
+                    },
+                ));
+
+                let reason = stop_reason(&outcome);
+                {
+                    let mut state = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                    state.running = false;
+                    state.ticks = outcome.ticks;
+                    state.failures = outcome.failures;
+                    state.stopped = Some(reason);
+                }
+                emit_stopped(reason, int(outcome.ticks));
+            });
+
+        // `Shared` already says running, so a thread that never started has to
+        // take that back, or `status` reports a relayer that does not exist until
+        // the next successful `start` -- and a failed spawn is resource
+        // exhaustion, which is exactly when an operator reads `status`.
+        // `"failed"` is the contract's word for a run that could not run at all.
+        // @diogofriggo on #89.
+        let thread = match thread {
+            Ok(thread) => thread,
+            Err(error) => {
+                *self.shared() = Shared {
+                    stopped: Some("failed"),
+                    ..Shared::default()
+                };
+                return Err(format!("cannot start the relayer's thread: {error}"));
+            }
+        };
+
+        self.running = Some(Running { stop, thread });
+        Ok(serde_json::Value::Null)
+    }
+
+    fn stop(&mut self) -> Result<serde_json::Value, String> {
+        let Some(running) = self.running.take() else {
+            return Ok(serde_json::Value::Null);
+        };
+        // Refused only if the loop has already ended, in which case there is
+        // nothing to signal and the join below returns at once.
+        let _ = running.stop.send(());
+        running
+            .thread
+            .join()
+            .map_err(|_| "the relayer's thread panicked".to_owned())?;
+        Ok(serde_json::Value::Null)
+    }
+
+    fn status(&mut self) -> Status {
+        self.reap();
+        let state = self.shared();
+        Status {
+            running: state.running,
+            ticks: int(state.ticks),
+            failures: int(state.failures),
+            last_verdict: state.last_verdict.map(str::to_owned),
+            stopped: state.stopped.map(str::to_owned),
+        }
+    }
+
+    fn about_to_unload(&mut self) -> logos_rust_sdk::Shutdown {
+        // Stopped and joined before the host unloads the image the loop's code
+        // lives in. Synchronous, because by the time this returns there is
+        // nothing left running.
+        //
+        // The join cannot stall the host's unload, although a round can spend a
+        // full `timeout_ms` on a gateway: the loop races every round against the
+        // stop in one `select!`, so the stop abandons a round in flight rather
+        // than waiting it out, and the thread returns promptly. In
+        // `kanon-relayer` that is `a_stop_during_a_fetch_does_not_wait_for_the_gateway`
+        // mid-round and `a_stop_during_the_wait_is_honoured_without_waiting_out_the_heartbeat`
+        // between rounds; the host check's unload steps are the same property
+        // seen from a host.
+        let _ = self.stop();
+        logos_rust_sdk::Shutdown::Synchronous
+    }
+}
+
+/// Registers [`KanonRelayer`] as this module's implementation.
+///
+/// Called by the generated scaffold through a declared-but-undefined symbol,
+/// which is how static linking guarantees this object is pulled in.
+#[no_mangle]
+pub extern "Rust" fn logos_module_install() {
+    install::<KanonRelayer>();
+}

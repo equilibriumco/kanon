@@ -1,0 +1,73 @@
+; kanon_relayer — Kanon's RedStone push relayer as a Logos Core module (F8).
+;
+; The daemon `kanon-relayer` and this module are two thin shells over one
+; library, `kanon_relayer`. This contract is the module's half: a host starts
+; the relayer with an operator's configuration, watches it through events and
+; `status`, and stops it. Everything the relayer does between those -- fetching
+; gateways, deciding, signing and submitting -- is the library's, and is
+; documented in RELAYER.md rather than restated here.
+;
+; `result`-bearing methods answer `{success, value, error}`. Events push over the
+; lp_* IPC channel; a UI subscribes with on_<event>() rather than polling.
+;
+; The comments on each declaration are the published API reference, so they
+; have to stay true of the implementation.
+module kanon_relayer {
+  version "0.1.0"
+  description "Kanon's RedStone push relayer: fetch, decide, sign and submit prices to a LEZ aggregator."
+  category "oracle"
+
+  ; What the relayer is doing, as `status` answers it.
+  type Status {
+    ; True between a successful `start` and the loop ending, whether by `stop`
+    ; or by the relayer stopping itself.
+    running: bool
+    ; Rounds completed since the last `start`, counting from one. Like every
+    ; count here, it saturates at the largest `int` rather than wrapping, so a
+    ; value at that maximum means "at least this many". Unreachable in practice:
+    ; at one round a second it is nearly three hundred billion years away.
+    ticks: int
+    ; Consecutive failed rounds after the latest one. Zero after any success.
+    failures: int
+    ; The latest round's verdict code -- "weather", "data_unusable" or
+    ; "endpoint_refused". Absent before the first round.
+    ? last_verdict: tstr
+    ; Why the last run ended: "requested" for a `stop`; "endpoints_refused" when
+    ; the relayer stopped itself because its gateways refused for a reason no
+    ; retry can clear; "failed" when it could not run at all, such as a TLS
+    ; stack that would not build. Absent while running and before the first run.
+    ? stopped: tstr
+  }
+
+  ; The version of the relayer library this module was built against.
+  method version() -> tstr
+
+  ; Parse and validate a relayer configuration without starting anything.
+  ; `config_toml` is the same TOML the daemon reads; RELAYER.md documents it.
+  ; On failure, `error` is the refusal the daemon would have given at start-up.
+  ; Validation reads the signing key file if one is configured, as the daemon's
+  ; does, so a key that cannot be read is refused here rather than on first use.
+  method validate_config(config_toml: tstr) -> result
+
+  ; Validate `config_toml` and start the relayer's loop on a thread of its own.
+  ; Refused if a relayer is already running: stop it first.
+  method start(config_toml: tstr) -> result
+
+  ; Ask the running relayer to stop, and wait for it to. The loop checks for a
+  ; stop in the same select! as its wait, so this is prompt even mid-back-off.
+  ; Succeeds with nothing to do when nothing is running.
+  method stop() -> result
+
+  ; What the relayer is doing now.
+  method status() -> Status
+
+  ; A round completed. `tick` counts from one per run. `failed` is whether the
+  ; round produced nothing; `failures` is the streak after it; `verdict` is the
+  ; round's verdict code, as in Status.
+  event round_completed(tick: int, assessed: int, due: int, failed: bool, verdict: tstr, failures: int)
+
+  ; The loop ended. `reason` is "requested", "endpoints_refused" or "failed", as
+  ; in Status.
+  ; `ticks` is how many rounds the run completed.
+  event stopped(reason: tstr, ticks: int)
+}
