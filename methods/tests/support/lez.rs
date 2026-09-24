@@ -12,9 +12,10 @@
 ///
 /// `MAX_NUM_CYCLES_PUBLIC_EXECUTION`, which is a private `const` in LEZ and so
 /// cannot be imported — this is a transcription, and nothing here compares it
-/// against the pin. It was `1024 * 1024 * 32` at v0.2.0 and v0.2.1, and the file
-/// holding it moved between those two releases, so the number has been stable
-/// while its location has not.
+/// against the pin. It was `1024 * 1024 * 32` at v0.2.0, v0.2.1 and v0.2.4 (in
+/// `lee/state_machine/src/program/mod.rs` there), and the file holding it moved
+/// between v0.2.0 and v0.2.1, so the number has been stable while its location
+/// has not.
 ///
 /// P1 claims a transaction fits "the budget in force at delivery", so re-reading
 /// this out of LEZ is part of moving the pin rather than something to do

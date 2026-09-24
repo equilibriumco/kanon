@@ -5,7 +5,7 @@
 //! F8 asks for wallet-balance monitoring, and the honest starting point is that
 //! **at the pinned LEZ nothing spends the balance**. `FeeDeclaration` -- payer,
 //! gas limit, tip, maximum fee -- exists in `lee/state_machine/src/fees.rs` at
-//! v0.2.5-rc1 and in no released version; there is no fee field at v0.2.0, and
+//! v0.2.5-rc1 and in no released version; there is no fee field at v0.2.4, and
 //! the public testnet answers no `getFeeState`. A transaction costs nothing, so
 //! the number this module watches does not move because of anything the relayer
 //! does.
