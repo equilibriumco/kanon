@@ -23,13 +23,24 @@ fn main() -> ExitCode {
     let json_logs = std::env::var("KANON_RELAYER_LOG_JSON").is_ok();
     let filter = tracing_subscriber::EnvFilter::try_from_env("KANON_RELAYER_LOG")
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    //
+    // No internal-error reports, in either format: on a failed write the
+    // subscriber falls back to `eprintln!`, which panics when stderr is broken
+    // too. A daemon whose log reader died then panicked on its next line, and on
+    // a SIGTERM that line is "stop requested" -- exit 101 for an operator's
+    // stop, which a supervisor restarts (`tests/closed_output.rs`). A log line
+    // nobody is reading is not worth the exit code.
     if json_logs {
         tracing_subscriber::fmt()
             .json()
             .with_env_filter(filter)
+            .log_internal_errors(false)
             .init();
     } else {
-        tracing_subscriber::fmt().with_env_filter(filter).init();
+        tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .log_internal_errors(false)
+            .init();
     }
 
     let Some(path) = std::env::args().nth(1) else {
