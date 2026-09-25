@@ -1,0 +1,13 @@
+[package]
+name = "kanon-spel-pull"
+description = "SPEL extension: verify a RedStone payload inline, against a signer set the program's own authority registered"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[package.metadata.spel]
+extension_attr = "kanon_pull"
+
+[dependencies]
+reference-consumer-pull.workspace = true
+spel-framework.workspace = true
