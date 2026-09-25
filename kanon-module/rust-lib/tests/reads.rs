@@ -1,0 +1,400 @@
+//! The dashboard's reads, through the C ABI a host drives, against a chain and a
+//! gateway on loopback.
+//!
+//! What is served is built the way the real ones build it. Accounts are LEZ's own
+//! `Account`, serialised as the sequencer serialises it; the price account is
+//! whatever the aggregator's own `submit_price` writes for the payload; and the
+//! gateway body is signed through `verifier-core`'s payload builder and rendered
+//! as a gateway renders it, by the fixture `e2e/` drives `kanon submit` with. So
+//! a test here that passes is the module reading what a chain would hold, not a
+//! shape this file invented.
+
+use std::collections::BTreeMap;
+use std::ffi::CString;
+use std::sync::{Arc, Mutex};
+
+use aggregator_program::FeedAccount;
+use k256::ecdsa::SigningKey;
+use kanon_relayer_module::logos_module_dispatch;
+use lee_core::account::{Account, AccountId, AccountWithMetadata, Data, Nonce};
+use verifier_core::test_support::address_of;
+
+#[path = "../../../e2e/tests/support/gateway.rs"]
+mod gateway;
+
+/// The aggregator these reads address.
+const AGG: [u32; 8] = [11u32; 8];
+const CLOCK_PROGRAM: [u32; 8] = [88u32; 8];
+const FEED: &str = "BTC";
+const DECIMALS: u8 = 8;
+const MAX_AGE_MS: u64 = 60_000;
+/// When the served packages were signed.
+const SIGNED_AT: u64 = 1_800_000_000_000;
+/// 60,000 at eight decimals.
+const VALUE: u128 = 6_000_000_000_000;
+
+/// Lowercase hex, as the module renders account bytes.
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::new(), |mut out, byte| {
+        let _ = write!(out, "{byte:02x}");
+        out
+    })
+}
+
+fn program_hex() -> String {
+    let bytes: Vec<u8> = AGG.iter().flat_map(|word| word.to_le_bytes()).collect();
+    hex(&bytes)
+}
+
+fn feed_id() -> [u8; 32] {
+    let mut id = [0u8; 32];
+    id[..FEED.len()].copy_from_slice(FEED.as_bytes());
+    id
+}
+
+fn keys() -> Vec<SigningKey> {
+    (1..=3u8)
+        .map(|i| SigningKey::from_bytes(&[i; 32].into()).expect("a valid scalar"))
+        .collect()
+}
+
+/// Calls `method` with JSON `args` through the host-facing dispatch.
+fn call(method: &str, args: &serde_json::Value) -> serde_json::Value {
+    let method = CString::new(method).expect("no interior NUL");
+    let args = CString::new(args.to_string()).expect("no interior NUL");
+    let raw = logos_module_dispatch(method.as_ptr(), args.as_ptr());
+    assert!(!raw.is_null(), "dispatch answered nothing");
+    let text = unsafe { CString::from_raw(raw) };
+    serde_json::from_str(text.to_str().expect("UTF-8")).expect("JSON")
+}
+
+// ---------------------------------------------------------------------------
+// A sequencer on loopback that answers `getAccount` from a table.
+// ---------------------------------------------------------------------------
+
+struct Sequencer {
+    url: String,
+    _thread: std::thread::JoinHandle<()>,
+}
+
+/// Serves `accounts`, by base58 id, until the process ends. An id not in the
+/// table answers LEZ's default account, as the sequencer does for an address
+/// nothing has written.
+fn sequencer(accounts: BTreeMap<[u8; 32], Account>) -> Sequencer {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let table: Arc<Mutex<BTreeMap<String, serde_json::Value>>> = Arc::new(Mutex::new(
+        accounts
+            .into_iter()
+            .map(|(id, account)| {
+                (
+                    bs58::encode(id).into_string(),
+                    serde_json::to_value(&account).expect("an account serialises"),
+                )
+            })
+            .collect(),
+    ));
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        runtime.block_on(async move {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+            ready_tx
+                .send(format!("http://{}", listener.local_addr().expect("an address")))
+                .expect("the test is waiting");
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else { continue };
+                let table = Arc::clone(&table);
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    // Headers, then as much body as Content-Length says.
+                    let body = loop {
+                        let n = stream.read(&mut chunk).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                        let text = String::from_utf8_lossy(&buf).to_string();
+                        if let Some(split) = text.find("\r\n\r\n") {
+                            let length = text[..split]
+                                .lines()
+                                .find_map(|l| {
+                                    l.to_ascii_lowercase()
+                                        .strip_prefix("content-length:")
+                                        .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                                })
+                                .unwrap_or(0);
+                            if buf.len() >= split + 4 + length {
+                                break buf[split + 4..split + 4 + length].to_vec();
+                            }
+                        }
+                    };
+                    let request: serde_json::Value =
+                        serde_json::from_slice(&body).expect("a JSON-RPC request");
+                    assert_eq!(request["method"], "getAccount", "{request}");
+                    let id = request["params"][0].as_str().expect("a base58 id").to_owned();
+                    let account = table.lock().expect("no test panicked").get(&id).cloned();
+                    let result = account.unwrap_or_else(|| {
+                        serde_json::to_value(Account::default()).expect("serialises")
+                    });
+                    let answer = serde_json::json!({
+                        "jsonrpc": "2.0", "id": request["id"], "result": result
+                    })
+                    .to_string();
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                        answer.len()
+                    );
+                    let _ = stream.write_all(response.as_bytes()).await;
+                });
+            }
+        });
+    });
+    Sequencer {
+        url: ready_rx.recv().expect("the sequencer starts"),
+        _thread: thread,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// What the chain holds.
+// ---------------------------------------------------------------------------
+
+fn clock_account(now_ms: u64) -> Account {
+    let mut data = [0u8; 16];
+    data[8..].copy_from_slice(&now_ms.to_le_bytes());
+    Account {
+        program_owner: CLOCK_PROGRAM,
+        balance: 0,
+        data: Data::try_from(data.to_vec()).expect("fits"),
+        nonce: Nonce(0),
+    }
+}
+
+fn registration(roster: &[SigningKey], threshold: u8) -> FeedAccount {
+    FeedAccount {
+        feed_id: feed_id(),
+        base_asset: [1u8; 32],
+        quote_asset: [2u8; 32],
+        decimals: DECIMALS,
+        max_age_ms: MAX_AGE_MS,
+        signers: roster
+            .iter()
+            .map(|key| *address_of(key).as_bytes())
+            .collect(),
+        threshold,
+        paused: false,
+    }
+}
+
+fn owned(owner: [u32; 8], data: Vec<u8>) -> Account {
+    Account {
+        program_owner: owner,
+        balance: 0,
+        data: Data::try_from(data).expect("fits"),
+        nonce: Nonce(0),
+    }
+}
+
+/// The gateway body for `FEED`, signed by `signers` at `VALUE`.
+fn signed_body(signers: &[SigningKey]) -> String {
+    let packages: Vec<gateway::Package<'_>> = signers
+        .iter()
+        .map(|key| gateway::Package { key, value: VALUE })
+        .collect();
+    gateway::body(FEED, &packages, DECIMALS, SIGNED_AT)
+}
+
+/// The chain after the aggregator has published `VALUE`, with its clock at
+/// `now_ms`: the feed account, the price account `submit_price` wrote, the clock.
+fn published_chain(now_ms: u64) -> BTreeMap<[u8; 32], Account> {
+    let roster = keys();
+    let stored = registration(&roster, 3);
+    let feed_id = feed_id();
+    let feed_at = aggregator_program::feed_account_id(&AGG, &feed_id);
+    let price_at = aggregator_program::price_account_id_for_feed(&AGG, &feed_id);
+    let clock_at = kanon_sdk::clock_account_id();
+
+    let reconstructed =
+        kanon_sdk::payload::parse_latest(&signed_body(&roster), |id| id == FEED, |_| DECIMALS)
+            .expect("the body parses");
+    let payload = kanon_sdk::payload::payload(&reconstructed.kept[FEED]);
+
+    let with = |id: AccountId, account: Account| AccountWithMetadata {
+        account,
+        is_authorized: false,
+        account_id: id,
+    };
+    let feed_account = owned(AGG, borsh::to_vec(&stored).expect("serialises"));
+    let posts = aggregator_program::submit_price(
+        with(feed_at, feed_account.clone()),
+        with(price_at, Account::default()),
+        with(clock_at, clock_account(SIGNED_AT + 1_000)),
+        &payload,
+        AGG,
+    )
+    .expect("the aggregator publishes the served payload");
+    let mut price = posts[1].account().clone();
+    // The claim is what LEZ turns into ownership once it applies the post-state.
+    price.program_owner = AGG;
+
+    BTreeMap::from([
+        (*feed_at.value(), feed_account),
+        (*price_at.value(), price),
+        (*clock_at.value(), clock_account(now_ms)),
+    ])
+}
+
+fn status(sequencer: &str) -> serde_json::Value {
+    call(
+        "feed_status",
+        &serde_json::json!([sequencer, program_hex(), FEED]),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// feed_status
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_published_feed_reads_as_its_registration_and_its_price() {
+    let chain = sequencer(published_chain(SIGNED_AT + 5_000));
+    let s = status(&chain.url);
+
+    assert_eq!(s["registered"], true, "{s}");
+    assert_eq!(s["threshold"], 3, "{s}");
+    assert_eq!(s["decimals"], i64::from(DECIMALS), "{s}");
+    let roster: Vec<String> = keys()
+        .iter()
+        .map(|key| hex(address_of(key).as_bytes()))
+        .collect();
+    assert_eq!(s["signers"], serde_json::json!(roster), "{s}");
+
+    // The price as the account stores it, rendered: 60,000 exactly.
+    assert_eq!(s["price"], "60000", "{s}");
+    assert_eq!(s["timestamp_ms"], SIGNED_AT, "{s}");
+    assert_eq!(s["now_ms"], SIGNED_AT + 5_000, "{s}");
+    assert_eq!(s["age_ms"], 5_000, "{s}");
+    assert_eq!(s["verdict"], "fresh", "{s}");
+    assert!(s.get("error").is_none(), "{s}");
+}
+
+#[test]
+fn a_stale_price_is_still_shown_and_called_stale() {
+    // Past the registered `max_age_ms`. A consumer's read would refuse it; the
+    // dashboard still shows it, because a stale price is what an operator opens
+    // the dashboard to find.
+    let chain = sequencer(published_chain(SIGNED_AT + MAX_AGE_MS + 1_000));
+    let s = status(&chain.url);
+    assert_eq!(s["verdict"], "stale", "{s}");
+    assert_eq!(s["price"], "60000", "{s}");
+    assert_eq!(s["age_ms"], MAX_AGE_MS + 1_000, "{s}");
+}
+
+#[test]
+fn a_registered_feed_that_never_published_reads_as_unpublished() {
+    let mut accounts = published_chain(SIGNED_AT);
+    let price_at = aggregator_program::price_account_id_for_feed(&AGG, &feed_id());
+    accounts.remove(price_at.value());
+    let chain = sequencer(accounts);
+    let s = status(&chain.url);
+    assert_eq!(s["registered"], true, "{s}");
+    assert_eq!(s["verdict"], "unpublished", "{s}");
+    assert!(s.get("price").is_none(), "{s}");
+}
+
+#[test]
+fn a_feed_nobody_registered_reads_as_unregistered() {
+    let chain = sequencer(BTreeMap::new());
+    let s = status(&chain.url);
+    assert_eq!(s["registered"], false, "{s}");
+    assert_eq!(s["verdict"], "unregistered", "{s}");
+    assert_eq!(s["signers"], serde_json::json!([]), "{s}");
+}
+
+#[test]
+fn a_plaintext_sequencer_that_is_not_loopback_is_refused_before_anything_is_sent() {
+    let s = status("http://sequencer.example:3040");
+    assert_eq!(s["verdict"], "unavailable", "{s}");
+    assert!(
+        s["error"].as_str().is_some_and(|e| e.contains("plaintext")),
+        "{s}"
+    );
+}
+
+#[test]
+fn a_sequencer_that_does_not_answer_reads_as_unavailable_with_the_reason() {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("a port")
+        .local_addr()
+        .expect("an address")
+        .port();
+    let s = status(&format!("http://127.0.0.1:{port}"));
+    assert_eq!(s["verdict"], "unavailable", "{s}");
+    assert!(s["error"].as_str().is_some_and(|e| !e.is_empty()), "{s}");
+}
+
+// ---------------------------------------------------------------------------
+// dry_run
+// ---------------------------------------------------------------------------
+
+fn dry(sequencer: &str, gateway: &str) -> serde_json::Value {
+    call(
+        "dry_run",
+        &serde_json::json!([
+            sequencer,
+            program_hex(),
+            FEED,
+            gateway,
+            "redstone-primary-prod"
+        ]),
+    )
+}
+
+#[test]
+fn a_payload_the_registered_roster_signed_verifies_to_its_price() {
+    let chain = sequencer(published_chain(SIGNED_AT + 5_000));
+    let served = gateway::serving(signed_body(&keys()));
+    let d = dry(&chain.url, &served.url);
+    assert_eq!(d["verified"], true, "{d}");
+    assert_eq!(d["price"], "60000", "{d}");
+    assert_eq!(d["signers"], 3, "{d}");
+    assert!(d.get("code").is_none(), "{d}");
+}
+
+#[test]
+fn a_payload_signed_by_strangers_is_refused_with_the_aggregators_code() {
+    // Three keys the registration has never heard of. The dry run must refuse it
+    // with the number the aggregator itself answers for the same cause, so a
+    // dashboard and a failed submission say the same thing.
+    let chain = sequencer(published_chain(SIGNED_AT + 5_000));
+    let strangers: Vec<SigningKey> = (7..=9u8)
+        .map(|i| SigningKey::from_bytes(&[i; 32].into()).expect("a valid scalar"))
+        .collect();
+    let served = gateway::serving(signed_body(&strangers));
+    let d = dry(&chain.url, &served.url);
+    assert_eq!(d["verified"], false, "{d}");
+    // The first package from a signer outside the roster ends verification, so
+    // this is `UnauthorisedSigner` and nothing else.
+    let expected = aggregator_program::SubmitError::Verify(
+        aggregator_program::verifier_core::error::VerifyError::UnauthorisedSigner,
+    )
+    .code();
+    assert_eq!(d["code"], i64::from(expected), "{d}");
+}
+
+#[test]
+fn a_plaintext_gateway_that_is_not_loopback_is_refused() {
+    let chain = sequencer(published_chain(SIGNED_AT + 5_000));
+    let d = dry(&chain.url, "http://gateway.example");
+    assert_eq!(d["verified"], false, "{d}");
+    assert!(
+        d["error"].as_str().is_some_and(|e| e.contains("plaintext")),
+        "{d}"
+    );
+}

@@ -39,6 +39,62 @@ module kanon_relayer {
     ? stopped: tstr
   }
 
+  ; A feed as the chain holds it now, for a dashboard (U2). Read-only: nothing
+  ; here needs the relayer running, a key, or a transaction.
+  type FeedStatus {
+    ; The feed id as asked, e.g. "BTC".
+    feed: tstr
+    ; Whether the aggregator holds a registration for the feed.
+    registered: bool
+    ; The registration, present when `registered`. Assets are 32-byte hex.
+    ? base_asset: tstr
+    ? quote_asset: tstr
+    ? decimals: int
+    ? max_age_ms: int
+    ? threshold: int
+    ? paused: bool
+    ; The registered signer set, as 20-byte hex addresses. Empty when not
+    ; registered.
+    signers: [tstr]
+    ; The last published price, present once the feed has published, whether
+    ; or not it is still fresh. The Q64.64 integer as decimal digits, because it
+    ; is wider than an `int`; and the same value rendered as a decimal number.
+    ? price_q64: tstr
+    ? price: tstr
+    ; When the observation behind the price was taken, the chain's clock now, and
+    ; the difference.
+    ? timestamp_ms: int
+    ? now_ms: int
+    ? age_ms: int
+    ; The push-mode read's answer, as a consumer program would get it:
+    ; "fresh", "stale", "ahead_of_clock", "unpublished", "unregistered", or the
+    ; code of a refusal ("wrong_account", "not_the_aggregators", "undecodable",
+    ; "not_redstone", "asset_mismatch"). "unavailable" when the chain could not
+    ; be read, with `error` saying why.
+    verdict: tstr
+    ? error: tstr
+  }
+
+  ; What a pull-mode consumer would get for a payload fetched now (U2's dry-run
+  ; panel). Nothing is submitted.
+  type DryRun {
+    feed: tstr
+    ; Whether the payload verified against the registration and the chain's clock.
+    verified: bool
+    ; Present when verified, as in FeedStatus.
+    ? price_q64: tstr
+    ? price: tstr
+    ? timestamp_ms: int
+    ; How many authorised signers stood behind the price.
+    ? signers: int
+    ; For a payload that did not verify: the typed code the aggregator itself
+    ; answers with for the same cause, the number `kanon dry-run --json` reports
+    ; as `chain_code`.
+    ? code: int
+    ; Why it did not verify, or why nothing could be checked.
+    ? error: tstr
+  }
+
   ; The version of the relayer library this module was built against.
   method version() -> tstr
 
@@ -60,6 +116,18 @@ module kanon_relayer {
 
   ; What the relayer is doing now.
   method status() -> Status
+
+  ; What the chain holds for `feed` now: the registration, the last published
+  ; price and how old it is. `sequencer_url` and `program_id` (64 hex) name the
+  ; chain and the aggregator; a plaintext endpoint other than loopback is
+  ; refused, as the CLI refuses it.
+  method feed_status(sequencer_url: tstr, program_id: tstr, feed: tstr) -> FeedStatus
+
+  ; Fetches the latest signed payload for `feed` from `gateway` and verifies it as
+  ; pull mode would, against the feed's registration and the chain's clock,
+  ; without sending anything. `data_service` is the RedStone service, e.g.
+  ; "redstone-primary-prod".
+  method dry_run(sequencer_url: tstr, program_id: tstr, feed: tstr, gateway: tstr, data_service: tstr) -> DryRun
 
   ; A round completed. `tick` counts from one per run. `failed` is whether the
   ; round produced nothing; `failures` is the streak after it; `verdict` is the

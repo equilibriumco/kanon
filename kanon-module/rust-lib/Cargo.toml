@@ -40,6 +40,16 @@ panic = "abort"
 # this directory and a path out of it would not exist in the sandbox.
 kanon-relayer = { path = "../../kanon-relayer" }
 
+# The dashboard's reads (U2): the chain transport and the account read, the
+# aggregator's account types and its error codes, and the SDK's push read and
+# pull verification, which are what a consumer program runs. All three are in the
+# graph already through `kanon-relayer`, so the lockfile gains nothing. Relative
+# paths for the reason `kanon-relayer`'s is.
+kanon-chain = { path = "../../kanon-chain" }
+kanon-sdk = { path = "../../kanon-sdk", features = ["payload"] }
+aggregator-program = { path = "../../aggregator-program" }
+borsh = "1.8.0"
+
 # The generated provider scaffold calls into this, and it must be the revision
 # the generator came from: the builder places it at `../logos-rust-sdk-src`, and
 # `nix run ./kanon-module#generate` does the same locally.
@@ -58,3 +68,17 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
 # Where the relayer's structured logs go once it runs inside a host rather than
 # as the daemon, which installs its own subscriber in `main`.
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+# `tests/reads.rs` serves a sequencer and a gateway on loopback, and builds what
+# they answer the way the chain and RedStone would: accounts as LEZ's own type,
+# a price account through the aggregator's own `submit_price`, and a gateway body
+# signed through `verifier-core`'s payload builder, via the fixture `e2e/` uses.
+# Every version here is already in the graph, so the lockfile gains nothing.
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.4" }
+verifier-core = { path = "../../verifier-core", features = ["test-fixtures"] }
+k256 = { version = "=0.13.3", default-features = false, features = ["ecdsa", "arithmetic"] }
+base64 = "0.22"
+bs58 = "0.5"
+hex = "0.4"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "net", "io-util", "macros", "time"] }
