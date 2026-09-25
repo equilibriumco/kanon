@@ -65,9 +65,11 @@ aggregator's first-write claim:
 | `AutoClaim::pda_from_seeds`, isolated | 1,304 | 1,305 | +1 |
 
 Every rounded figure `COSTS.md` publishes from these — the budget shares, the precompile
-reduction factors, the write's share of the body — rounds the same. Two small differences
-did move: `publish - (claim + build)` is 654 rather than 655, and the gap between the two
-modes' precompile residuals is 198 rather than 199.
+reduction factors, the write's share of the body — rounds the same. Three small differences
+did move: `read - claim` is 137 rather than 138, `publish - (claim + build)` is 654
+rather than 655, and the gap between the two modes' precompile residuals is 198 rather
+than 199. The first was missed when the bump was first written up and caught in review
+on #90, along with one line in `cost.rs` that showed the new operands and the old 655.
 
 While re-measuring, two tests were reshaped to report everything that moved in one run:
 `what_each_mode_costs_as_a_transaction_is_what_is_published` and
