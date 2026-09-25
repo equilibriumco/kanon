@@ -577,9 +577,9 @@ jobs:
           cargo install --locked --git https://github.com/logos-co/spel.git \
             --tag "$tag" --root "$RUNNER_TEMP/spel" spel
 
-      # The guest ELF is built the way `spel init`'s own Makefile builds it, with
-      # `cargo risczero build`, which the scaffold's README tells a developer to
-      # use. 3.0.5 and guest Rust 1.97.0, as the product's guests.
+      # For the guest ELF, built for the zkVM target with the toolchain
+      # `cargo risczero build` uses; `check.sh` says why not through its
+      # container. 3.0.5 and guest Rust 1.97.0, as the product's guests.
       - name: Install RISC Zero toolchain
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

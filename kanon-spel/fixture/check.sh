@@ -15,8 +15,7 @@
 # Then it checks the program compiles, and that SPEL's own IDL generator,
 # `spel generate-idl`, publishes the twelve instructions the extensions
 # contribute next to the scaffold's own. With BUILD_GUEST=1 it also builds the
-# real guest ELF with `cargo risczero build`, which needs Docker and the RISC Zero
-# toolchain.
+# guest ELF for the zkVM target, which needs the RISC Zero toolchain (`rzup`).
 #
 # Usage:
 #   SPEL=/path/to/spel kanon-spel/fixture/check.sh
@@ -150,13 +149,34 @@ print(f"ok ({len(names)} instructions)")
 PY
 
 if [ -n "${BUILD_GUEST:-}" ]; then
-  step "cargo risczero build builds the guest ELF"
-  cargo risczero build --manifest-path "$guest/Cargo.toml" >"$work/build.log" 2>&1 \
+  # Through `risc0-build`, from the scaffold's `methods` crate, rather than with
+  # `cargo risczero build`. That builds in a container, which fetches the guest's
+  # dependencies from inside, where neither the `file://` checkout this script
+  # uses nor a private repository's URL resolves. A developer taking the
+  # extensions from a public URL can use it as the scaffold's Makefile does.
+  #
+  # Not with a bare `cargo build --target` either: SPEL turns on LEZ's `host`
+  # feature, whose `getrandom` has no backend for the zkVM target unless
+  # `risc0-build` supplies one (ADR 31). `risc0-build` is how this repository
+  # builds its own guests, and all the scaffold's `methods` crate lacks for it is
+  # the table naming the guest.
+  step "the guest builds for the zkVM target, through risc0-build"
+  printf '\n[package.metadata.risc0]\nmethods = ["guest"]\n' >> hook_fixture/methods/Cargo.toml
+  (unset RISC0_SKIP_BUILD; cargo build --release --manifest-path hook_fixture/methods/Cargo.toml) \
+    >"$work/build.log" 2>&1 \
     || { echo FAILED; tail -40 "$work/build.log"; exit 1; }
-  # Where the scaffold's own Makefile expects it (`PROGRAM_BIN`).
-  elf="$guest/target/riscv32im-risc0-zkvm-elf/docker/hook_fixture.bin"
-  [ -s "$elf" ] || { echo FAILED; echo "no guest ELF at $elf" >&2; exit 1; }
-  ok "$(du -h "$elf" | cut -f1)"
+  elf=$(find hook_fixture/target -path '*riscv32im-risc0-zkvm-elf/release/hook_fixture' -type f | head -1)
+  [ -n "$elf" ] && [ -s "$elf" ] || { echo FAILED; echo "no guest ELF under hook_fixture/target" >&2; exit 1; }
+  # An ELF for 32-bit RISC-V, read from its header rather than trusted from the
+  # directory it was found in: the magic, ELFCLASS32, and e_machine 243.
+  python3 - "$elf" <<'PY2' || { echo FAILED; exit 1; }
+import struct, sys
+head = open(sys.argv[1], "rb").read(20)
+machine = struct.unpack_from("<H", head, 18)[0]
+if head[:4] != b"\x7fELF" or head[4] != 1 or machine != 243:
+    sys.exit(f"not a 32-bit RISC-V ELF: class {head[4]}, machine {machine}")
+PY2
+  ok "$(du -h "$elf" | cut -f1), RV32 ELF"
 fi
 
 echo "fixture check passed"
