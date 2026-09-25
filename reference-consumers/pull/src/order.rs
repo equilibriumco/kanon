@@ -49,7 +49,7 @@
 use borsh::{BorshDeserialize, BorshSerialize};
 use core::fmt;
 use lee_core::account::{Account, AccountWithMetadata, Data};
-use lee_core::program::{AccountPostState, ProgramId};
+use lee_core::program::{AccountPostState, ProgramId, DEFAULT_PROGRAM_ID};
 use pull_lib::{verify_price, AssetPair, InProgramBackend, VerifiedFeed, VerifyError};
 use serde::{Deserialize, Serialize};
 use spel_framework::pda::seed_from_str;
@@ -104,6 +104,19 @@ pub struct OrderAccount {
 pub enum OpenError {
     /// The owner did not sign.
     OwnerDidNotSign,
+    /// The owner is an account no program owns yet, so this program could never
+    /// honour it.
+    ///
+    /// LEZ rule 7 refuses a post-state owned by the default program unless the
+    /// pre-state was the default account too. An owner that has a balance but no
+    /// owning program would therefore fail on chain with LEZ's rule-7 error,
+    /// which says nothing of the cause; an owner that has nothing at all would pass
+    /// once and then appear in no program's valid post-state again, the wallet
+    /// stranded by opening an order. The authority keys have been refused this way
+    /// since M3 (`KeyUnowned`); an order's owner is the same case, and more likely,
+    /// since an order may well be a wallet's first transaction. Receiving a
+    /// transfer, or `wallet auth-transfer init`, gives an account an owner.
+    OwnerUnowned,
     /// An order is already open at this id's address.
     AlreadyOpen,
     /// The account at this id's address is not one this program can write.
@@ -152,6 +165,7 @@ impl OpenError {
     pub const fn code(&self) -> u32 {
         match self {
             Self::OwnerDidNotSign => 1301,
+            Self::OwnerUnowned => 1306,
             Self::AlreadyOpen => 1302,
             Self::OrderAccountUnusable => 1303,
             Self::PairMismatch => 1304,
@@ -165,6 +179,9 @@ impl fmt::Display for OpenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::OwnerDidNotSign => f.write_str("the owner of this order did not sign"),
+            Self::OwnerUnowned => f.write_str(
+                "the owner is an account no program owns yet, which this program could never honour; initialise it first",
+            ),
             Self::AlreadyOpen => f.write_str("an order is already open at this id's address"),
             Self::OrderAccountUnusable => {
                 f.write_str("the account at this id's address is not one this program can write")
@@ -357,6 +374,11 @@ pub fn open_order(
 ) -> Result<Vec<AccountPostState>, OpenError> {
     if !owner.is_authorized {
         return Err(OpenError::OwnerDidNotSign);
+    }
+    // Before anything is read: nothing else about the order matters if its owner
+    // can never be honoured. See [`OpenError::OwnerUnowned`].
+    if owner.account.program_owner == DEFAULT_PROGRAM_ID {
+        return Err(OpenError::OwnerUnowned);
     }
     if order.account != Account::default() {
         return Err(if order.account.program_owner == self_program_id {
@@ -712,6 +734,59 @@ mod tests {
         );
     }
 
+    /// An owner no program owns: first with a balance, then with nothing at all.
+    fn unowned_owners() -> [AccountWithMetadata; 2] {
+        let mut funded = key([0xA0; 32], true);
+        funded.account.program_owner = DEFAULT_PROGRAM_ID;
+        let pristine = AccountWithMetadata {
+            account: Account::default(),
+            is_authorized: true,
+            account_id: lee_core::account::AccountId::new([0xA0; 32]),
+        };
+        [funded, pristine]
+    }
+
+    #[test]
+    fn an_owner_no_program_owns_cannot_open_an_order() {
+        for owner in unowned_owners() {
+            assert_eq!(
+                open_order(
+                    untouched(order_address()),
+                    owner.clone(),
+                    registered(BTC),
+                    BTC,
+                    BTC,
+                    crate::padded(b"USD"),
+                    1,
+                    ORDER_ID,
+                    OURS
+                ),
+                Err(OpenError::OwnerUnowned),
+                "{owner:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn without_the_guard_lez_itself_refuses_a_funded_unowned_owner() {
+        // Why the refusal is typed rather than left to the chain: returning a
+        // funded owner that no program owns breaks LEZ rule 7, so LEZ would refuse
+        // the transaction anyway, with an error that names a rule rather than the
+        // owner. `validate_execution` is LEZ's own check.
+        let [funded, _] = unowned_owners();
+        let order = untouched(order_address());
+        let trust = registered(BTC);
+        let posts = vec![
+            AccountPostState::new(order.account.clone()),
+            AccountPostState::new(funded.account.clone()),
+            AccountPostState::new(trust.account.clone()),
+        ];
+        assert!(
+            validate_execution(&[order, funded, trust], &posts, OURS).is_err(),
+            "LEZ accepted a funded owner no program owns"
+        );
+    }
+
     #[test]
     fn an_order_id_is_spent_once() {
         assert_eq!(
@@ -1020,6 +1095,7 @@ mod tests {
     fn every_open_cause() -> Vec<OpenError> {
         vec![
             OpenError::OwnerDidNotSign,
+            OpenError::OwnerUnowned,
             OpenError::AlreadyOpen,
             OpenError::OrderAccountUnusable,
             OpenError::PairMismatch,

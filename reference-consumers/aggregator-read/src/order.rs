@@ -26,7 +26,7 @@ use borsh::{BorshDeserialize, BorshSerialize};
 use core::fmt;
 use kanon_clock::LezClock;
 use lee_core::account::{Account, AccountWithMetadata, Data};
-use lee_core::program::{AccountPostState, ProgramId};
+use lee_core::program::{AccountPostState, ProgramId, DEFAULT_PROGRAM_ID};
 use serde::{Deserialize, Serialize};
 use spel_framework::pda::seed_from_str;
 use spel_framework::spel_output::AutoClaim;
@@ -77,6 +77,19 @@ pub struct OrderAccount {
 pub enum OpenError {
     /// The owner did not sign.
     OwnerDidNotSign,
+    /// The owner is an account no program owns yet, so this program could never
+    /// honour it.
+    ///
+    /// LEZ rule 7 refuses a post-state owned by the default program unless the
+    /// pre-state was the default account too. An owner that has a balance but no
+    /// owning program would therefore fail on chain with LEZ's rule-7 error,
+    /// which says nothing of the cause; an owner that has nothing at all would pass
+    /// once and then appear in no program's valid post-state again, the wallet
+    /// stranded by opening an order. The authority keys have been refused this way
+    /// since M3 (`KeyUnowned`); an order's owner is the same case, and more likely,
+    /// since an order may well be a wallet's first transaction. Receiving a
+    /// transfer, or `wallet auth-transfer init`, gives an account an owner.
+    OwnerUnowned,
     /// An order is already open at this id's address.
     AlreadyOpen,
     /// The account at this id's address is not one this program can write.
@@ -95,6 +108,7 @@ impl OpenError {
     pub const fn code(&self) -> u32 {
         match self {
             Self::OwnerDidNotSign => 1301,
+            Self::OwnerUnowned => 1306,
             Self::AlreadyOpen => 1302,
             Self::OrderAccountUnusable => 1303,
             Self::PairMismatch => 1304,
@@ -108,6 +122,9 @@ impl fmt::Display for OpenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::OwnerDidNotSign => f.write_str("the order's owner did not sign"),
+            Self::OwnerUnowned => f.write_str(
+                "the order's owner is an account no program owns yet, which this program could never honour; initialise it first",
+            ),
             Self::AlreadyOpen => f.write_str("an order is already open at that id"),
             Self::OrderAccountUnusable => {
                 f.write_str("that order id's address holds an account no program can write")
@@ -264,6 +281,11 @@ pub fn open_order(
 ) -> Result<Vec<AccountPostState>, OpenError> {
     if !owner.is_authorized {
         return Err(OpenError::OwnerDidNotSign);
+    }
+    // Before anything is read: nothing else about the order matters if its owner
+    // can never be honoured. See [`OpenError::OwnerUnowned`].
+    if owner.account.program_owner == DEFAULT_PROGRAM_ID {
+        return Err(OpenError::OwnerUnowned);
     }
     if order.account != Account::default() {
         return Err(if order.account.program_owner == self_program_id {
@@ -533,6 +555,31 @@ mod tests {
             "the pair and the window an order stores are the owner's claim, so an \
              unsigned open would record somebody else's expectation as theirs"
         );
+    }
+
+    #[test]
+    fn an_owner_no_program_owns_cannot_open_an_order() {
+        // With a balance and with nothing at all: see `OpenError::OwnerUnowned`.
+        let btc = feed(b"BTC");
+        let mut funded = key(OWNER, true);
+        funded.account.program_owner = DEFAULT_PROGRAM_ID;
+        let pristine = AccountWithMetadata {
+            account: Account::default(),
+            is_authorized: true,
+            account_id: AccountId::new(OWNER),
+        };
+        for owner in [funded, pristine] {
+            assert_eq!(
+                open(
+                    at(order_address(), DEFAULT, Vec::new()),
+                    owner.clone(),
+                    registered(btc),
+                    btc,
+                ),
+                Err(OpenError::OwnerUnowned),
+                "{owner:?}"
+            );
+        }
     }
 
     /// The occupied-address branch, and the reason it cannot be left to the
