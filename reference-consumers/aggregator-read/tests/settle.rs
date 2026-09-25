@@ -742,7 +742,8 @@ fn no_refusal_returns_a_post_state() {
 /// `settle`'s `order` account carries no `pda` constraint, because the order id
 /// is not one of the instruction's arguments: the account is identified by being
 /// this program's and decoding as an `OrderAccount`. `#[account_type]` expands to
-/// nothing in spel-framework v0.6.0, so none of the three types carries a
+/// nothing in spel-framework v0.6.0 or v0.7.0 (v0.7.0 adds offset constants for
+/// `*_slot` fields only, and these types have none), so none of the three types carries a
 /// discriminator, and the only thing that makes that identification sound is
 /// that borsh refuses trailing bytes and the three encodings have different
 /// lengths.

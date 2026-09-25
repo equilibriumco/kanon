@@ -1,6 +1,7 @@
 # 31. The aggregator pins SPEL and LEZ as one decision, spelled the way the graph already resolves them
 
-- **Status**: accepted
+- **Status**: accepted; amended by `unnumbered-M4-17-spel-v0-7-0-and-lez-v0-2-4.md`, which
+  moves the pins to SPEL v0.7.0 and LEZ v0.2.4 and finds the decision is three pins, not two
 - **Milestone**: M2 (`M2-01`)
 - **Requirements**: F1
 - **Artefacts**: `Cargo.toml`, `aggregator-program/Cargo.toml`, `methods/guest/Cargo.toml`, `scaffold.toml`

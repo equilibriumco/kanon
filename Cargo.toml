@@ -108,17 +108,17 @@ reference-consumer-pull = { path = "reference-consumers/pull", version = "0.1.0"
 reference-consumer-aggregator-read = { path = "reference-consumers/aggregator-read", version = "0.1.0" }
 
 # LEZ, and the canonical price account the aggregator is required to populate. Both come from Logos, and the two pins are one decision
-# rather than two: `twap_oracle_core` pins `lee_core` by tag v0.2.0, and cargo does
+# rather than two: `twap_oracle_core` pins `lee_core` by tag v0.2.4, and cargo does
 # not unify a `tag` source with a `rev` source even when both name the same commit,
 # so the pin here has to be spelled identically or the guest links two incompatible
 # `AccountId` types.
 #
-# That is why the product is on LEZ v0.2.0 while `m0/` stays at v0.2.1: the product
+# That is why the product is on LEZ v0.2.4 while `m0/` stays at v0.2.1: the product
 # tracks the LEZ that the programs it interoperates with are built against, and m0
 # tracks the LEZ its published figures were measured against. The workspace split is
 # what lets those be different answers.
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.0" }
-clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.0" }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.4" }
+clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.4" }
 
 # Only for `kanon-clock`'s conformance test, which encodes a clock account the
 # way upstream does and checks that the declared layout reads it. Pinned to what
@@ -133,10 +133,10 @@ borsh = "1.8.0"
 # Spelled by the same tag the graph already resolves through `twap_oracle_core`,
 # which is what keeps one SPEL in the tree: a second revision would give the
 # guest two `AccountId` types, the hazard the `lee_core` note above describes.
-spel-framework-macros = { git = "https://github.com/logos-co/spel.git", tag = "v0.6.0" }
-spel-framework = { git = "https://github.com/logos-co/spel.git", tag = "v0.6.0" }
+spel-framework-macros = { git = "https://github.com/logos-co/spel.git", tag = "v0.7.0" }
+spel-framework = { git = "https://github.com/logos-co/spel.git", tag = "v0.7.0" }
 serde = { version = "1", features = ["derive"] }
-twap_oracle_core = { git = "https://github.com/logos-blockchain/lez-programs", rev = "4363f13912e0ba8627e70575161862ab337c1169" }
+twap_oracle_core = { git = "https://github.com/logos-blockchain/lez-programs", rev = "f3dfe819004b29868d8f1c7f73cfdbccd967df3b" }
 
 # Exact, not a caret range, and deliberately 3.0.5 where `m0/Cargo.toml` says 3.0.6.
 # Two pins because they answer two questions. The measurement pin is frozen to

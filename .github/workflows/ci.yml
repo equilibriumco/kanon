@@ -496,6 +496,17 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@1.97.1
 
+      # LEZ v0.2.4's `wallet`, which `spel` depends on, supports Keycard hardware
+      # wallets through `pcsc-sys`, and that links the system's PC/SC library. The
+      # runner image does not ship it, so the build fails in `pcsc-sys`'s build
+      # script with "Could not find a PCSC library". IPv4 for the reason
+      # `lez-sequencer-image.yml` gives: an unroutable IPv6 archive address cost
+      # one build sixteen minutes of retries.
+      - name: Install the PC/SC library
+        run: |
+          sudo apt-get -o Acquire::ForceIPv4=true update
+          sudo apt-get -o Acquire::ForceIPv4=true install -y --no-install-recommends libpcsclite-dev
+
       - name: Build spel at the pinned tag
         env:
           RISC0_SKIP_BUILD: 1

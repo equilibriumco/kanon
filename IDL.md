@@ -90,7 +90,7 @@ without sending anything, which is the quickest way to see exactly what a call
 will carry.
 
 This is the "CLI generated from the IDL" that M4-12 names, and CI runs it. The
-`idl-cli` job builds `spel` at the tag the root manifest pins SPEL to (v0.6.0)
+`idl-cli` job builds `spel` at the tag the root manifest pins SPEL to (v0.7.0)
 and runs `scripts/spel-cli-check.sh` against the committed artefact. The script
 checks that every instruction is a command, and that a dry run of
 `deregister-feed BTC` derives, from the IDL alone, the feed and admin config

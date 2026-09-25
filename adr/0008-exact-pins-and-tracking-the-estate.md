@@ -1,6 +1,6 @@
 # 8. Exact version pins, and the product tracks the estate rather than the newest release
 
-- **Status**: accepted
+- **Status**: accepted; the product's pins have since moved to LEZ v0.2.4 under the same rule (`unnumbered-M4-17-spel-v0-7-0-and-lez-v0-2-4.md`)
 - **Milestone**: M0 (exact pins), M1 (product realignment to risc0 3.0.5 / LEZ v0.2.0)
 - **Requirements**: P1, P2
 - **Artefacts**: `Cargo.toml`, `m0/Cargo.toml`, `m0/versions.md`, `methods/guest/Cargo.toml`

@@ -126,14 +126,14 @@ mod expected {
     /// A difference across harnesses rather than a measurement of its own — the
     /// transaction comes from the product ELF, the body from a cost guest and the
     /// read from `input_cost` — so it carries whatever those three disagree by.
-    pub const PULL_SETTLE_REST: u64 = 289_124;
-    pub const PUSH_UPDATE_REST: u64 = 259_469;
-    pub const PUSH_READ_REST: u64 = 188_480;
+    pub const PULL_SETTLE_REST: u64 = 289_099;
+    pub const PUSH_UPDATE_REST: u64 = 259_508;
+    pub const PUSH_READ_REST: u64 = 188_500;
 
     /// The push update's body, which `cost.rs` owns and asserts. `submit_cost`
     /// brackets it differently and this file does not re-execute it, so this one
     /// row is carried between files rather than checked across them.
-    pub const PUSH_UPDATE_BODY_FROM_COST_RS: u64 = 3_048_414;
+    pub const PUSH_UPDATE_BODY_FROM_COST_RS: u64 = 3_048_415;
 
     pub use super::lez::CYCLE_BUDGET as BUDGET;
 
@@ -154,7 +154,7 @@ mod expected {
     /// What a whole pull settlement would cost with one, and the reduction in
     /// tenths: 6.8x, 6.7x, 5.7x. Rounded rather than floored, as `read_cost.rs`
     /// rounds the body-level equivalents.
-    pub const SETTLEMENT_WITH_PRECOMPILE: [u64; 3] = [515_539, 525_539, 615_539];
+    pub const SETTLEMENT_WITH_PRECOMPILE: [u64; 3] = [515_514, 525_514, 615_514];
     pub const SETTLEMENT_REDUCTION_TENTHS: [u64; 3] = [68, 67, 57];
 
     /// What a byte of an account's `data` costs, measured by varying that data
@@ -176,10 +176,10 @@ mod expected {
     /// real enum and the `SpelOutput` wrapping are all inside the figure.
     ///
     /// The difference between these and body-plus-read is that wrapping, and it is
-    /// not small: 289,124 on a pull settlement, 188,480 on a push read.
-    pub const PULL_SETTLE_TRANSACTION: u64 = 3_525_809;
-    pub const PUSH_UPDATE_TRANSACTION: u64 = 3_483_709;
-    pub const PUSH_READ_TRANSACTION: u64 = 324_667;
+    /// not small: 289,099 on a pull settlement, 188,500 on a push read.
+    pub const PULL_SETTLE_TRANSACTION: u64 = 3_525_784;
+    pub const PUSH_UPDATE_TRANSACTION: u64 = 3_483_749;
+    pub const PUSH_READ_TRANSACTION: u64 = 324_687;
 
     /// What counting the whole transaction does to the per-mode headline: a pull
     /// settlement is 227 times a push settlement as bodies, and 10 times as
@@ -462,36 +462,40 @@ fn aggregator_transaction(accounts: &[AccountWithMetadata], instruction: &[u32])
 ///
 /// The figure P1 is actually about. Body-plus-read is not it: the dispatcher, the
 /// validator, the instruction's decode and the `SpelOutput` wrapping are between
-/// 188,480 and 289,124 cycles depending on the mode, and none of them is reachable
+/// 188,500 and 289,099 cycles depending on the mode, and none of them is reachable
 /// by calling a function — only by running the program.
+///
+/// One assertion over all three rather than one each, so a pin bump that moves
+/// them reports every figure that moved in one run. With three assertions the
+/// first failure hid the other two, and re-measuring a bump took a run per
+/// mode.
 #[test]
 fn what_each_mode_costs_as_a_transaction_is_what_is_published() {
     let f = fixtures();
-    assert_eq!(
+    let measured = [
         transaction(
             PULL_CONSUMER_ELF,
             &f.pull_accounts,
             &risc0_zkvm::serde::to_vec(&f.settle).expect("encodes"),
         ),
-        expected::PULL_SETTLE_TRANSACTION,
-        "a pull settlement moved"
-    );
-    assert_eq!(
         aggregator_transaction(
             &f.submit_accounts,
             &risc0_zkvm::serde::to_vec(&f.submit).expect("encodes"),
         ),
-        expected::PUSH_UPDATE_TRANSACTION,
-        "a push update moved"
-    );
-    assert_eq!(
         transaction(
             AGGREGATOR_READ_CONSUMER_ELF,
             &f.read_accounts,
             &risc0_zkvm::serde::to_vec(&(7u32, f.feed_id)).expect("encodes"),
         ),
-        expected::PUSH_READ_TRANSACTION,
-        "a push consumer's read moved"
+    ];
+    assert_eq!(
+        measured,
+        [
+            expected::PULL_SETTLE_TRANSACTION,
+            expected::PUSH_UPDATE_TRANSACTION,
+            expected::PUSH_READ_TRANSACTION,
+        ],
+        "[pull settlement, push update, push consumer's read] moved"
     );
 }
 
@@ -644,7 +648,7 @@ fn execute<T: serde_crate::Serialize>(elf: &[u8], input: &T, stage: u8) -> u64 {
 ///
 /// A pull settlement's body is 227 times a push settlement's. As executed
 /// transactions the two are ten times apart, because a push settlement is 13,404
-/// cycles of body inside a 324,667-cycle transaction — everything else is being
+/// cycles of body inside a 324,687-cycle transaction — everything else is being
 /// read and being dispatched, and neither scales with what the body does. That is
 /// the difference between "the body fits" and "the transaction fits", and it is
 /// what P1 asks for.

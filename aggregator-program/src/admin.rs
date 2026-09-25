@@ -94,6 +94,16 @@ pub enum AdminError {
     /// balance is itself appearing in a post-state. The key still signs; it is
     /// the account that is finished.
     ///
+    /// SPEL v0.7.0 answers the same rule differently for programs that use
+    /// `SpelOutput::execute_with_claims`: `#[account(signer)]` claims a
+    /// still-unowned signer for the program, which keeps it valid but makes the
+    /// program its permanent owner, so it can receive native tokens and never
+    /// send them. This program does not take that path -- its handlers return the
+    /// post-states built here, through `SpelOutput::execute`, which adds no claim
+    /// -- and the refusal is the right answer under either: an authority key that
+    /// is stranded, or owned by the oracle it administers, is a mistake to stop at
+    /// the door.
+    ///
     /// **Both entry points are terminal**, not only [`accept`].
     /// [`initialise_admin`] writes the config and claims it before the key is
     /// stranded, so [`initialise`] afterwards answers
