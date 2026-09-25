@@ -57,8 +57,11 @@ module kanon_relayer {
     ; registered.
     signers: [tstr]
     ; The last published price, present once the feed has published, whether
-    ; or not it is still fresh. The Q64.64 integer as decimal digits, because it
-    ; is wider than an `int`; and the same value rendered as a decimal number.
+    ; or not it is still fresh. `price_q64` is the stored Q64.64 integer as
+    ; decimal digits, because it is wider than an `int`. `price` is the value a
+    ; person reads: rounded to the feed's registered decimals, which is the number
+    ; that was signed (the stored value is not, since a tenth has no exact binary
+    ; form).
     ? price_q64: tstr
     ? price: tstr
     ; When the observation behind the price was taken, the chain's clock now, and
@@ -81,7 +84,7 @@ module kanon_relayer {
     feed: tstr
     ; Whether the payload verified against the registration and the chain's clock.
     verified: bool
-    ; Present when verified, as in FeedStatus.
+    ; Present when verified, as in FeedStatus: `price` at the feed's decimals.
     ? price_q64: tstr
     ? price: tstr
     ? timestamp_ms: int

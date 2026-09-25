@@ -146,6 +146,38 @@ pub fn decimal(raw: u128) -> String {
     }
 }
 
+/// A `Q64.64` price in decimal, rounded to `decimals` places, trailing zeros
+/// dropped.
+///
+/// What a person reads a price as. [`decimal`] renders the stored value exactly,
+/// which for a RedStone value is not the number that was signed: `62818.95637347`
+/// at eight decimals is stored as `62818.956373469999999999...`, because a tenth
+/// has no exact binary form. Rounded to the feed's own decimals it is the signed
+/// number again. Rounded to nearest, halves up, and not truncated: truncating
+/// would read `...346`, one unit short.
+///
+/// Only the fractional part is scaled, so nothing overflows for any `decimals` a
+/// feed can register (up to 18: the fraction is below 2^64 and 10^18 below 2^60).
+#[must_use]
+pub fn decimal_at(raw: u128, decimals: u8) -> String {
+    let scale = 10_u128.pow(u32::from(decimals.min(18)));
+    let mut whole = raw >> 64;
+    let fraction = raw & ((1_u128 << 64) - 1);
+    // Round to nearest: add half a unit of 2^64 before shifting back down.
+    let mut digits = (fraction * scale + (1_u128 << 63)) >> 64;
+    if digits == scale {
+        // The fraction rounded up to a whole unit.
+        whole += 1;
+        digits = 0;
+    }
+    if decimals == 0 || digits == 0 {
+        return whole.to_string();
+    }
+    let places = usize::from(decimals.min(18));
+    let text = format!("{digits:0places$}");
+    format!("{whole}.{}", text.trim_end_matches('0'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::decimal;
@@ -169,5 +201,40 @@ mod tests {
             "0.1",
             "rounding to the nearest float is what this renderer exists to avoid"
         );
+    }
+
+    #[test]
+    fn a_price_rounded_to_its_feeds_decimals_is_the_number_that_was_signed() {
+        // Expected values computed in Python's `decimal` at 80 digits, rounding
+        // half up, not with this function.
+        use super::decimal_at;
+        // The committed RedStone capture's medians, at eight decimals.
+        assert_eq!(
+            decimal_at(1_158_805_211_198_926_588_953_539, 8),
+            "62818.95637347"
+        );
+        assert_eq!(decimal_at(34_613_043_685_357_248_865_818, 8), "1876.376858");
+        assert_eq!(decimal_at(1_391_991_331_598_422_620_028, 8), "75.46000129");
+        // A tenth comes back as a tenth, which `decimal` cannot give.
+        assert_eq!(decimal_at((1_u128 << 64) / 10, 8), "0.1");
+        // Rounding that carries into the whole part.
+        assert_eq!(decimal_at((1_u128 << 64) - 1, 8), "1");
+        // Halves round up, at no decimals too.
+        assert_eq!(decimal_at(3_u128 << 63, 0), "2");
+        assert_eq!(decimal_at(0, 8), "0");
+        assert_eq!(decimal_at(1_u128 << 64, 8), "1");
+    }
+
+    #[test]
+    fn rounding_is_not_truncation() {
+        // Truncating BTC's stored value at eight places reads one unit short.
+        use super::{decimal, decimal_at};
+        let btc = 1_158_805_211_198_926_588_953_539_u128;
+        assert!(
+            decimal(btc).starts_with("62818.95637346"),
+            "{}",
+            decimal(btc)
+        );
+        assert_eq!(decimal_at(btc, 8), "62818.95637347");
     }
 }

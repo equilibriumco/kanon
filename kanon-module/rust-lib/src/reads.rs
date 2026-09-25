@@ -182,7 +182,10 @@ async fn read_status(
     // what an operator opens the dashboard to see.
     if let Ok(published) = OraclePriceAccount::try_from_slice(price_account.data.as_ref()) {
         status.price_q64 = Some(published.price.to_string());
-        status.price = Some(kanon_sdk::feed::decimal(published.price));
+        status.price = Some(kanon_sdk::feed::decimal_at(
+            published.price,
+            registered.decimals,
+        ));
         status.timestamp_ms = Some(int(published.timestamp));
         status.age_ms = Some(int(clock
             .timestamp_ms()
@@ -312,7 +315,10 @@ async fn run_dry(
                 feed: feed.to_owned(),
                 verified: true,
                 price_q64: Some(price.price_q64.to_string()),
-                price: Some(kanon_sdk::feed::decimal(price.price_q64)),
+                price: Some(kanon_sdk::feed::decimal_at(
+                    price.price_q64,
+                    registered.decimals,
+                )),
                 timestamp_ms: Some(int(price.timestamp_ms)),
                 signers: price.signers.map(i64::from),
                 code: None,

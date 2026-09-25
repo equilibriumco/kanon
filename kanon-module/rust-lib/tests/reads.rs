@@ -30,8 +30,12 @@ const DECIMALS: u8 = 8;
 const MAX_AGE_MS: u64 = 60_000;
 /// When the served packages were signed.
 const SIGNED_AT: u64 = 1_800_000_000_000;
-/// 60,000 at eight decimals.
-const VALUE: u128 = 6_000_000_000_000;
+/// BTC's median in the committed RedStone capture, at eight decimals. Real, and
+/// chosen because it has no exact binary form: stored as Q64.64 it reads
+/// `62818.956373469999999999`, so a dashboard that rendered the stored value
+/// rather than the feed's precision would fail here.
+const VALUE: u128 = 6_281_895_637_347;
+const PRICE: &str = "62818.95637347";
 
 /// Lowercase hex, as the module renders account bytes.
 fn hex(bytes: &[u8]) -> String {
@@ -275,8 +279,8 @@ fn a_published_feed_reads_as_its_registration_and_its_price() {
         .collect();
     assert_eq!(s["signers"], serde_json::json!(roster), "{s}");
 
-    // The price as the account stores it, rendered: 60,000 exactly.
-    assert_eq!(s["price"], "60000", "{s}");
+    // The price at the feed's eight decimals, the number that was signed.
+    assert_eq!(s["price"], PRICE, "{s}");
     assert_eq!(s["timestamp_ms"], SIGNED_AT, "{s}");
     assert_eq!(s["now_ms"], SIGNED_AT + 5_000, "{s}");
     assert_eq!(s["age_ms"], 5_000, "{s}");
@@ -292,7 +296,7 @@ fn a_stale_price_is_still_shown_and_called_stale() {
     let chain = sequencer(published_chain(SIGNED_AT + MAX_AGE_MS + 1_000));
     let s = status(&chain.url);
     assert_eq!(s["verdict"], "stale", "{s}");
-    assert_eq!(s["price"], "60000", "{s}");
+    assert_eq!(s["price"], PRICE, "{s}");
     assert_eq!(s["age_ms"], MAX_AGE_MS + 1_000, "{s}");
 }
 
@@ -362,7 +366,7 @@ fn a_payload_the_registered_roster_signed_verifies_to_its_price() {
     let served = gateway::serving(signed_body(&keys()));
     let d = dry(&chain.url, &served.url);
     assert_eq!(d["verified"], true, "{d}");
-    assert_eq!(d["price"], "60000", "{d}");
+    assert_eq!(d["price"], PRICE, "{d}");
     assert_eq!(d["signers"], 3, "{d}");
     assert!(d.get("code").is_none(), "{d}");
 }
