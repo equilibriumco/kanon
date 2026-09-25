@@ -35,6 +35,9 @@ members = [
   "kanon-sdk",
   "reference-consumers/aggregator-read",
   "reference-consumers/pull",
+  "kanon-spel/pull",
+  "kanon-spel/push",
+  "kanon-spel/sample",
   "traceability",
 ]
 exclude = [
