@@ -155,7 +155,7 @@ fn each_extension_instruction_is_the_reference_consumers_instruction_under_a_pre
             "deregister_price_source",
         ),
     ] {
-        let a = instruction(&idl, ours);
+        let a = instruction(idl, ours);
         let b = instruction(consumer, theirs);
         assert_eq!(a["accounts"], b["accounts"], "{ours} vs {theirs}: accounts");
         assert_eq!(a["args"], b["args"], "{ours} vs {theirs}: args");
@@ -170,7 +170,7 @@ fn the_accounts_a_program_declares_itself_derive_where_the_extensions_write() {
     // nothing ever registers, and every call would answer "not registered".
     let idl = generated();
     let seeds = |ix: &str, account: &str| -> Value {
-        instruction(&idl, ix)["accounts"]
+        instruction(idl, ix)["accounts"]
             .as_array()
             .expect("accounts")
             .iter()
