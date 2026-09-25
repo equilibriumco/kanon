@@ -1009,9 +1009,9 @@ fn the_isolated_components_are_reproducible() {
 /// `post_states` -- so the gap is a net, not a component.
 ///
 /// Two attempts to decompose it into isolated pieces both failed, and the reason
-/// is worth recording rather than retrying. `read - claim` is 138 cycles against
+/// is worth recording rather than retrying. `read - claim` is 137 cycles against
 /// a gap of 1,207. Taking all four operations -- what only an update does, less
-/// what only a first write does -- gives `2,381 - (1,305 + 422)` = 655, about half
+/// what only a first write does -- gives `2,381 - (1,305 + 422)` = 654, about half
 /// way and still not it. Isolated calls do not cost what inlined ones do, so the
 /// terms are under no obligation to sum.
 ///

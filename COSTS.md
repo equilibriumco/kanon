@@ -106,7 +106,7 @@ and for building the account. Each of those was measured on its own:
 | `publish::price_account` and encoding the result, first write only | 422 |
 
 **These do not sum to 1,207, and that is not a discrepancy to chase.** Isolated
-calls do not cost what inlined ones do. `read - claim` is 138 cycles. Taking all
+calls do not cost what inlined ones do. `read - claim` is 137 cycles. Taking all
 four — what only an update does, less what only a first write does — gives
 2,381 − (1,305 + 422) = 654: about half way, and still not it. Two attempts to
 make the terms add up failed, and that is recorded here so a third is not
