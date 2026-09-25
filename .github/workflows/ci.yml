@@ -15,6 +15,8 @@
 #   guest         product code cross-compiles to riscv32
 #   licenses      cargo deny, every workspace: product, m0, guests
 #   idl-cli       SPEL's IDL-driven CLI, run against the committed IDL (M4-12)
+#   spel-hook     a fresh `spel init` program hooks in both feed modes through
+#                 the SPEL extensions, and its guest builds (M4-17)
 #   traceability  the requirement matrix resolves to real evidence
 #   sequencer     a standalone LEZ sequencer comes up, and the push path
 #                 verifies and publishes across it (`e2e/`, its own workspace)
@@ -334,6 +336,21 @@ jobs:
                    verifier-core) \
                <(closure -p reference-consumer-pull)
 
+          # The pull extension a new program hooks in with (M4-17). A pull-only
+          # program that takes it must still reach no aggregator crate, so its
+          # closure is reference consumer B's and itself.
+          diff <(printf '%s\n' \
+                   kanon-clock \
+                   kanon-spel-pull \
+                   lee_core \
+                   pull-lib \
+                   reference-consumer-pull \
+                   spel-framework \
+                   spel-framework-core \
+                   spel-framework-macros \
+                   verifier-core) \
+               <(closure -p kanon-spel-pull)
+
           # The program itself. `crypto-bigint`, `k256` and `sha2` are the
           # accelerated replacements this guest's `[patch.crates-io]` substitutes
           # for the registry ones, so they arrive by git and the filter sees them;
@@ -520,6 +537,56 @@ jobs:
 
       - name: spel against the committed IDL
         run: SPEL="$RUNNER_TEMP/spel/bin/spel" scripts/spel-cli-check.sh
+
+  # U5: "SPEL enhanced so a new program can hook in pull and push feed modes
+  # easily". `kanon-spel/fixture/check.sh` says what it checks: a program SPEL's
+  # own `spel init` scaffolds, outside this repository, takes both extensions by
+  # git at this commit, compiles, publishes their instructions in the IDL
+  # `spel generate-idl` writes, and builds as a real guest ELF.
+  spel-hook:
+    name: SPEL hook
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@1.97.1
+
+      # For `spel` itself, as the `idl-cli` job gives.
+      - name: Install the PC/SC library
+        run: |
+          sudo apt-get -o Acquire::ForceIPv4=true update
+          sudo apt-get -o Acquire::ForceIPv4=true install -y --no-install-recommends libpcsclite-dev
+
+      - name: Build spel at the pinned tag
+        env:
+          RISC0_SKIP_BUILD: 1
+        run: |
+          set -euo pipefail
+          tag=$(sed -n 's/^spel-framework = .*tag = "\(v[^"]*\)".*/\1/p' Cargo.toml)
+          test -n "$tag" || { echo "no spel-framework tag in Cargo.toml" >&2; exit 1; }
+          cargo install --locked --git https://github.com/logos-co/spel.git \
+            --tag "$tag" --root "$RUNNER_TEMP/spel" spel
+
+      # The guest ELF is built the way `spel init`'s own Makefile builds it, with
+      # `cargo risczero build`, which the scaffold's README tells a developer to
+      # use. 3.0.5 and guest Rust 1.97.0, as the product's guests.
+      - name: Install RISC Zero toolchain
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          curl -L https://risczero.com/install | bash
+          echo "$HOME/.risc0/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.risc0/bin:$PATH"
+          rzup install cargo-risczero 3.0.5
+          rzup install r0vm 3.0.5
+          rzup install rust 1.97.0
+
+      - name: A fresh spel init program hooks in both modes
+        env:
+          BUILD_GUEST: 1
+        run: SPEL="$RUNNER_TEMP/spel/bin/spel" kanon-spel/fixture/check.sh
 
   traceability:
     name: traceability matrix
