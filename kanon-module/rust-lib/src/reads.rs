@@ -93,6 +93,7 @@ fn verdict(error: &ReadError) -> &'static str {
 fn unavailable(feed: &str, verdict: &str, error: Option<String>) -> FeedStatus {
     FeedStatus {
         feed: feed.to_owned(),
+        feed_account: None,
         registered: false,
         base_asset: None,
         quote_asset: None,
@@ -117,10 +118,14 @@ pub fn feed_status(sequencer_url: &str, program_id: &str, feed: &str) -> FeedSta
         Ok(checked) => checked,
         Err(error) => return unavailable(feed, "unavailable", Some(error)),
     };
-    match block_on(read_status(sequencer_url, program, feed_id, feed)) {
+    let mut status = match block_on(read_status(sequencer_url, program, feed_id, feed)) {
         Ok(Ok(status)) => status,
         Ok(Err(error)) | Err(error) => unavailable(feed, "unavailable", Some(error)),
-    }
+    };
+    // Known from the arguments alone, so it is there whatever the chain said.
+    let feed_account = aggregator_program::feed_account_id(&program, &feed_id);
+    status.feed_account = Some(kanon_chain::wire_account(feed_account.value()));
+    status
 }
 
 async fn read_status(
@@ -152,6 +157,7 @@ async fn read_status(
 
     let mut status = FeedStatus {
         feed: feed.to_owned(),
+        feed_account: None,
         registered: true,
         base_asset: Some(hex(&registered.base_asset)),
         quote_asset: Some(hex(&registered.quote_asset)),

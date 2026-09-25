@@ -129,6 +129,12 @@ Item {
                                 LogosText { text: field.modelData[1] }
                             }
                         }
+                        LogosText { text: qsTr("Feed account"); color: Theme.palette.textSecondary }
+                        LogosCopyableText {
+                            objectName: "feedAccount"
+                            Layout.fillWidth: true
+                            text: page.status.feed_account || ""
+                        }
                         LogosText { text: qsTr("Base asset"); color: Theme.palette.textSecondary }
                         LogosCopyableText {
                             Layout.fillWidth: true

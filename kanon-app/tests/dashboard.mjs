@@ -131,6 +131,12 @@ test("a feed's detail shows its registration and its signers", async (app) => {
     async () => expectShown(app, ["Feeds / BTC", "Published price", "Registration", "Q64.64 1158805211198926588953539"]),
     { timeout: 5000, description: "BTC's detail" },
   );
+  // The registration's own address, which the chain served it from: an account
+  // the module derived wrongly would be one the fixture chain does not hold.
+  const account = await app.getProperties(await objectNamed(app, "feedAccount"));
+  const shown = (account.properties || []).find((p) => p.name === "text");
+  if (!shown || !chain.accounts[shown.value])
+    throw new Error(`the feed account shown, ${JSON.stringify(shown && shown.value)}, is not one the chain holds`);
   await app.click("Back");
 });
 

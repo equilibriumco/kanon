@@ -516,7 +516,8 @@ async fn read_bounded(url: &str, mut response: reqwest::Response) -> Result<Stri
 /// Base58, which is what `AccountId`'s `SerializeDisplay` produces and what
 /// `TESTNET.md` tells an operator to paste into `curl`. Its own function so the
 /// encoding is pinned by a test against an address that document publishes.
-fn wire_account(account: &[u8; 32]) -> String {
+#[must_use]
+pub fn wire_account(account: &[u8; 32]) -> String {
     bs58::encode(account).into_string()
 }
 

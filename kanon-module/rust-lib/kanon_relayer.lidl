@@ -44,6 +44,11 @@ module kanon_relayer {
   type FeedStatus {
     ; The feed id as asked, e.g. "BTC".
     feed: tstr
+    ; Where the aggregator keeps this feed's registration, derived from the
+    ; program id, in base58 as `getAccount` takes it. Present whenever the
+    ; arguments were well formed, registered or not, so an operator can look
+    ; the account up directly.
+    ? feed_account: tstr
     ; Whether the aggregator holds a registration for the feed.
     registered: bool
     ; The registration, present when `registered`. Assets are 32-byte hex.

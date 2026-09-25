@@ -343,6 +343,54 @@ fn a_sequencer_that_does_not_answer_reads_as_unavailable_with_the_reason() {
     assert!(s["error"].as_str().is_some_and(|e| !e.is_empty()), "{s}");
 }
 
+#[test]
+fn the_feed_account_is_the_one_the_testnet_deployment_published() {
+    // The vectors are TESTNET.md's own table: the deployment's program id and the
+    // five feed accounts it registered, read back from the chain on 2026-09-11.
+    // Nothing is derived here to compare against. The chain is unreachable,
+    // because the address follows from the arguments alone and must be there
+    // whatever the chain says.
+    let doc = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../TESTNET.md"),
+    )
+    .expect("TESTNET.md");
+    let cell = |line: &str, n: usize| {
+        line.split('|')
+            .nth(n)
+            .map(|c| c.trim().trim_matches('`').to_owned())
+    };
+    let program = doc
+        .lines()
+        .find(|l| l.starts_with("| program (guest image id)"))
+        .and_then(|l| cell(l, 2))
+        .expect("the program row");
+    let feeds: Vec<(String, String)> = doc
+        .lines()
+        .filter_map(|l| {
+            let feed = cell(l, 1)?;
+            ["BTC", "ETH", "SOL", "XMR", "ZEC"]
+                .contains(&feed.as_str())
+                .then(|| (feed, cell(l, 2).expect("an account")))
+        })
+        .collect();
+    assert_eq!(feeds.len(), 5, "{feeds:?}");
+
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("a port")
+        .local_addr()
+        .expect("an address")
+        .port();
+    for (feed, account_hex) in feeds {
+        let s = call(
+            "feed_status",
+            &serde_json::json!([format!("http://127.0.0.1:{port}"), program, feed]),
+        );
+        let published = bs58::encode(hex::decode(&account_hex).expect("hex")).into_string();
+        assert_eq!(s["verdict"], "unavailable", "{s}");
+        assert_eq!(s["feed_account"], published, "{feed}: {s}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // dry_run
 // ---------------------------------------------------------------------------

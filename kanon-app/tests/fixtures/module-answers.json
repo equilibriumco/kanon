@@ -23,6 +23,7 @@
     "base_asset": "0101010101010101010101010101010101010101010101010101010101010101",
     "decimals": 8,
     "feed": "BTC",
+    "feed_account": "4DJ6BXeRB7y97eVv9D9apVAb44XncqBirpSUh4Ys7Gz2",
     "max_age_ms": 60000,
     "now_ms": 1786710595000,
     "paused": false,
@@ -44,6 +45,7 @@
     "base_asset": "0101010101010101010101010101010101010101010101010101010101010101",
     "decimals": 8,
     "feed": "ETH",
+    "feed_account": "Afzh9RpZXW9rnFSsASahGYfJbJrfxK2C68NgruPs9Det",
     "max_age_ms": 60000,
     "now_ms": 1786710595000,
     "paused": false,
@@ -71,6 +73,7 @@
     "base_asset": "0101010101010101010101010101010101010101010101010101010101010101",
     "decimals": 8,
     "feed": "SOL",
+    "feed_account": "7FwMXpHpijtFrQzuwdyQCbhnorQ2P2LX6o9FTgKYWqXY",
     "max_age_ms": 60000,
     "now_ms": 1786710595000,
     "paused": false,
@@ -86,6 +89,7 @@
   },
   "unregistered": {
     "feed": "XMR",
+    "feed_account": "BCpSqj2TYMW5As6PMYW5oiyoBwqc87wg9VR75xKdMoV2",
     "registered": false,
     "signers": [],
     "verdict": "unregistered"
