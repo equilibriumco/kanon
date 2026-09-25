@@ -141,6 +141,15 @@ jobs:
       - name: cargo build
         run: cargo build --release --workspace --locked
 
+      # For `kanon-spel/sample`'s IDL test, which resolves the sample's
+      # dependencies the way SPEL's discovery does: `cargo metadata --offline`.
+      # That resolves every target platform's dependencies, and the build above
+      # downloads only this one's, so offline it fails on a crate no Linux build
+      # needs (`android_system_properties` was the first). `cargo fetch`
+      # downloads for every platform, which is what it needs.
+      - name: cargo fetch
+        run: cargo fetch --locked
+
       # `m0/` needs no exclusion here: it is a separate workspace, so
       # `--workspace` does not reach it. Its tests assert exact cycle counts and
       # need the real guest ELFs that RISC0_SKIP_BUILD stubs out, which is why

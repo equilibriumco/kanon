@@ -12,29 +12,45 @@ use serde_json::Value;
 use spel_framework_core::dep_walk::resolve_dep_graph;
 use spel_framework_core::idl_gen::generate_idl_from_file_with_deps;
 
-/// Fails on a warning about this repository's own sources, and tolerates one
-/// about a third-party crate's.
+/// Tolerates exactly one kind of warning: a skipped file outside this
+/// repository. Every other warning fails the test.
 ///
 /// Discovery and generation scan every dependency's sources for
 /// `#[account_type]` items, and some third-party files cannot be re-lexed (the
 /// generator skips `ark-ff`'s field macros, for one). Those define no account of
-/// ours, so skipping them loses nothing. A warning about a file in this
-/// repository is a different matter: it could be the extension, silently not
-/// harvested.
+/// ours, so skipping them loses nothing. A skipped file *inside* this repository
+/// could be the extension, silently not harvested; and a warning that is not a
+/// skipped file at all -- `cargo metadata` failing, say -- means discovery ran
+/// degraded. Both fail.
+///
+/// Decided by the repository's own path rather than by where cargo keeps
+/// third-party sources, which depends on `CARGO_HOME`.
 #[allow(
     clippy::needless_pass_by_value,
     reason = "the signature SPEL's warning callback takes"
 )]
 fn strict(warning: String) {
-    let third_party = warning.contains("/.cargo/registry/") || warning.contains("/.cargo/git/");
-    assert!(
-        third_party,
-        "a warning about this repository's sources: {warning}"
-    );
+    let repository = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("the repository exists");
+    let skipped_elsewhere = warning
+        .strip_prefix("skipping ")
+        .and_then(|rest| rest.split(':').next())
+        .is_some_and(|file| !PathBuf::from(file).starts_with(&repository));
+    assert!(skipped_elsewhere, "IDL generation warned: {warning}");
 }
 
-/// The sample's IDL as JSON.
-fn generated() -> Value {
+/// The sample's IDL as JSON, generated once for every test in this file.
+///
+/// Once rather than per test, because each generation runs `cargo metadata`, and
+/// three at a time queue on cargo's package-cache lock.
+fn generated() -> &'static Value {
+    static IDL: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    IDL.get_or_init(generate)
+}
+
+fn generate() -> Value {
     let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs");
     let graph = resolve_dep_graph(&src, true, &mut strict);
     assert!(
