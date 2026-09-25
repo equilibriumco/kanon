@@ -305,6 +305,51 @@ pub async fn account_data(
     Ok((!data.is_empty()).then_some(data))
 }
 
+/// One account, whole: owner, balance, data and nonce.
+///
+/// [`account_data`] keeps only the bytes, which is all a price or feed read needs.
+/// This keeps the rest, for a caller that has to know *whose* the account is --
+/// `kanon_sdk::push::read_price`, which refuses an account the aggregator does
+/// not own, and the dashboard behind it. An address nothing has written answers
+/// with LEZ's default account rather than an error.
+///
+/// # Errors
+///
+/// [`RpcError`] when the sequencer could not be reached or did not answer an
+/// account.
+pub async fn account(
+    client: &reqwest::Client,
+    sequencer_url: &str,
+    account: &[u8; 32],
+    timeout: Duration,
+) -> Result<lee_core::account::Account, RpcError> {
+    let result = call(
+        client,
+        sequencer_url,
+        ACCOUNT,
+        serde_json::json!([wire_account(account)]),
+        timeout,
+    )
+    .await?;
+    account_from(sequencer_url, &result)
+}
+
+/// An account out of a JSON-RPC result.
+///
+/// Decoded as LEZ's own `Account`: the sequencer answers `getAccount` with that
+/// type's derived serialisation, at the revision this crate pins, so there is no
+/// second description of the shape to drift. Through `serde_json` rather than
+/// field by field, because `arbitrary_precision` holds numbers as text.
+fn account_from(
+    url: &str,
+    result: &serde_json::Value,
+) -> Result<lee_core::account::Account, RpcError> {
+    serde_json::from_value(result.clone()).map_err(|error| RpcError::Malformed {
+        url: url.to_owned(),
+        detail: format!("the result is not an account: {error}"),
+    })
+}
+
 /// Puts a signed transaction into the mempool.
 ///
 /// **`Ok` means accepted, not executed.** A transaction that fails still returns
@@ -532,7 +577,7 @@ fn parse_answer(url: &str, body: &str) -> Result<serde_json::Value, RpcError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{balance_from, parse_answer, wire_account, RpcError};
+    use super::{account_from, balance_from, parse_answer, wire_account, RpcError};
 
     const URL: &str = "https://testnet.lez.logos.co";
 
@@ -677,5 +722,43 @@ mod tests {
             message: "no such account".to_owned(),
         };
         assert!(refused.to_string().starts_with(URL), "{refused}");
+    }
+
+    /// What the public testnet answered `getAccount` with for the BTC feed
+    /// account `TESTNET.md` publishes, captured on 2026-09-25. A vector rather
+    /// than a fixture built here: it is the sequencer's serialisation, not this
+    /// crate's reading of it.
+    const TESTNET_BTC_FEED: &str =
+        include_str!("../tests/fixtures/testnet-getaccount-btc-feed.json");
+
+    #[test]
+    fn a_testnet_account_decodes_whole() {
+        let answer: serde_json::Value =
+            serde_json::from_str(TESTNET_BTC_FEED).expect("the capture is JSON");
+        let account = account_from(URL, &answer["result"]).expect("it decodes as an account");
+
+        // Owned by the program `TESTNET.md` records, whose id is eight words
+        // little-endian, and carrying the feed account's 211 bytes, feed id
+        // first.
+        let program = crate::submit::program_id(
+            "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7",
+        )
+        .expect("the published program id");
+        assert_eq!(account.program_owner, program);
+        assert_eq!(account.data.as_ref().len(), 211);
+        assert_eq!(&account.data.as_ref()[..4], b"BTC\0");
+    }
+
+    #[test]
+    fn a_result_that_is_not_an_account_is_malformed() {
+        // A `null`, or a proxy's page, must not read as LEZ's default account,
+        // which is what an unwritten address answers and a caller treats as
+        // "nothing here" rather than as an error.
+        for result in [serde_json::Value::Null, serde_json::json!({"data": []})] {
+            assert!(
+                matches!(account_from(URL, &result), Err(RpcError::Malformed { .. })),
+                "{result}"
+            );
+        }
     }
 }
