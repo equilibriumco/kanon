@@ -92,7 +92,10 @@ instruction's `#[account]` constraints, including SPEL v0.7.0's claim of a
 still-unowned signer. It is the scaffold's idiom and fine for most programs. A
 program that builds its own post-states must spell it
 `spel_framework::SpelOutput::execute`, which the rewrite does not match, as
-`kanon-spel/sample` does.
+`kanon-spel/sample` does. This repository holds itself to that:
+`traceability/tests/spel_output.rs` refuses a two-segment call anywhere in its
+Rust sources, these extensions and the sample included. It cannot check a program
+elsewhere, which is why the rule is written here.
 
 ## Where the logic is
 
