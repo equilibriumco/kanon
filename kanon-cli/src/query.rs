@@ -83,7 +83,7 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
         feed: args.feed.clone(),
         account: hex(price_account.value()),
         price_q64_64: account.price.to_string(),
-        price: decimal(account.price),
+        price: kanon_sdk::feed::decimal(account.price),
         timestamp_ms: account.timestamp,
     };
 
@@ -109,55 +109,4 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
 
 fn hex(bytes: &[u8; 32]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// A `Q64.64` fixed-point value in decimal.
-///
-/// Rendered rather than approximated through a float: the fractional part is
-/// taken digit by digit, so what is printed is the stored value and not the
-/// nearest `f64` to it. Eighteen digits, which is past what any feed's decimals
-/// carry.
-pub fn decimal(raw: u128) -> String {
-    const DIGITS: u32 = 18;
-    let whole = raw >> 64;
-    let mut fraction = raw & ((1_u128 << 64) - 1);
-
-    let mut out = String::new();
-    for _ in 0..DIGITS {
-        fraction *= 10;
-        out.push(char::from_digit(u32::try_from(fraction >> 64).unwrap_or(0), 10).unwrap_or('0'));
-        fraction &= (1_u128 << 64) - 1;
-    }
-    let trimmed = out.trim_end_matches('0');
-    if trimmed.is_empty() {
-        whole.to_string()
-    } else {
-        format!("{whole}.{trimmed}")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::decimal;
-
-    #[test]
-    fn a_q64_64_renders_as_the_value_stored_rather_than_the_nearest_float() {
-        assert_eq!(decimal(0), "0");
-        assert_eq!(decimal(1_u128 << 64), "1");
-        assert_eq!(decimal(3_u128 << 63), "1.5");
-        // A tenth is not representable in binary, so this is the exact value the
-        // account holds rather than "0.1" -- which is the point of rendering it
-        // digit by digit instead of through an `f64`.
-        let tenth = (1_u128 << 64) / 10;
-        assert_eq!(
-            decimal(tenth),
-            "0.099999999999999999",
-            "the stored value, computed rather than guessed at"
-        );
-        assert_ne!(
-            decimal(tenth),
-            "0.1",
-            "rounding to the nearest float is what this renderer exists to avoid"
-        );
-    }
 }

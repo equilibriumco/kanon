@@ -137,7 +137,7 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
         feed: args.feed.clone(),
         verified: true,
         price_q64_64: price.price_q64.to_string(),
-        price: crate::query::decimal(price.price_q64),
+        price: kanon_sdk::feed::decimal(price.price_q64),
         timestamp_ms: price.timestamp_ms,
         signers: price.signers,
     };
