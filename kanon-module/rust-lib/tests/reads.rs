@@ -402,3 +402,226 @@ fn a_plaintext_gateway_that_is_not_loopback_is_refused() {
         "{d}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// The dashboard's fixtures
+// ---------------------------------------------------------------------------
+
+/// The chain the dashboard's UI test reads, with its clock at `now_ms`: the five
+/// F7 feeds in the states an operator has to tell apart. BTC published five
+/// seconds ago, ETH two minutes ago (past its minute), SOL registered and never
+/// published, XMR and ZEC not registered at all.
+fn dashboard_chain(now_ms: u64) -> BTreeMap<[u8; 32], Account> {
+    let roster = keys();
+    let clock_at = kanon_sdk::clock_account_id();
+    let mut chain = BTreeMap::from([(*clock_at.value(), clock_account(now_ms))]);
+    let published: [(&str, Option<(u64, u128)>); 3] = [
+        ("BTC", Some((now_ms - 5_000, VALUE))),
+        ("ETH", Some((now_ms - 120_000, 187_637_685_800))),
+        ("SOL", None),
+    ];
+    for (feed, price) in published {
+        let mut id = [0u8; 32];
+        id[..feed.len()].copy_from_slice(feed.as_bytes());
+        let stored = FeedAccount {
+            feed_id: id,
+            ..registration(&roster, 3)
+        };
+        let feed_at = aggregator_program::feed_account_id(&AGG, &id);
+        let feed_account = owned(AGG, borsh::to_vec(&stored).expect("serialises"));
+        chain.insert(*feed_at.value(), feed_account.clone());
+        let Some((signed_at, value)) = price else {
+            continue;
+        };
+        let packages: Vec<gateway::Package<'_>> = roster
+            .iter()
+            .map(|key| gateway::Package { key, value })
+            .collect();
+        let body = gateway::body(feed, &packages, DECIMALS, signed_at);
+        let reconstructed = kanon_sdk::payload::parse_latest(&body, |f| f == feed, |_| DECIMALS)
+            .expect("the body parses");
+        let payload = kanon_sdk::payload::payload(&reconstructed.kept[feed]);
+        let price_at = aggregator_program::price_account_id_for_feed(&AGG, &id);
+        let with = |id: AccountId, account: Account| AccountWithMetadata {
+            account,
+            is_authorized: false,
+            account_id: id,
+        };
+        let posts = aggregator_program::submit_price(
+            with(feed_at, feed_account),
+            with(price_at, Account::default()),
+            with(clock_at, clock_account(signed_at + 1_000)),
+            &payload,
+            AGG,
+        )
+        .expect("the aggregator publishes it");
+        let mut account = posts[1].account().clone();
+        account.program_owner = AGG;
+        chain.insert(*price_at.value(), account);
+    }
+    chain
+}
+
+/// Compares `value` with the committed fixture at `name`, or writes it when
+/// `KANON_BLESS` is set. The dashboard's tests read these files instead of
+/// hand-written JSON, so a change to what the module answers fails here, next to
+/// the change, rather than as a blank panel in the app.
+fn fixture(name: &str, value: &serde_json::Value) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../kanon-app/tests/fixtures")
+        .join(name);
+    let text = format!(
+        "{}\n",
+        serde_json::to_string_pretty(value).expect("serialises")
+    );
+    if std::env::var_os("KANON_BLESS").is_some() {
+        std::fs::create_dir_all(path.parent().expect("a directory")).expect("mkdir");
+        std::fs::write(&path, text).expect("the fixture is written");
+        return;
+    }
+    let committed = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{}: {e}; regenerate with KANON_BLESS=1", path.display()));
+    assert_eq!(
+        committed,
+        text,
+        "{} is not what the module answers now; regenerate with KANON_BLESS=1",
+        path.display()
+    );
+}
+
+/// As [`fixture`], for the block between `// BEGIN generated` and
+/// `// END generated` in the UI test `name`.
+fn embedded(name: &str, block: &str) {
+    const BEGIN: &str = "// BEGIN generated\n";
+    const END: &str = "// END generated\n";
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../kanon-app/tests")
+        .join(name);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let start = text.find(BEGIN).expect("the test has a generated block") + BEGIN.len();
+    let end = start + text[start..].find(END).expect("the generated block ends");
+    if std::env::var_os("KANON_BLESS").is_some() {
+        let updated = format!("{}{block}{}", &text[..start], &text[end..]);
+        std::fs::write(&path, updated).expect("the test is written");
+        return;
+    }
+    assert_eq!(
+        &text[start..end],
+        block,
+        "{}'s generated block is not what the module reads; regenerate with KANON_BLESS=1",
+        path.display()
+    );
+}
+
+/// The clock the UI fixture's chain stands at: the committed RedStone capture's
+/// moment, 2026-08-14 12:29:55 UTC.
+const DASHBOARD_NOW: u64 = 1_786_710_595_000;
+
+/// BTC at `VALUE`, signed by the registered roster at `signed_at`.
+fn btc_body(signed_at: u64) -> String {
+    let roster = keys();
+    let packages: Vec<gateway::Package<'_>> = roster
+        .iter()
+        .map(|key| gateway::Package { key, value: VALUE })
+        .collect();
+    gateway::body(FEED, &packages, DECIMALS, signed_at)
+}
+
+#[test]
+fn the_dashboards_fixtures_are_what_the_module_answers() {
+    // What each read answers, for tests/unit: every verdict the overview shows,
+    // and the dry run's three outcomes.
+    let chain = sequencer(dashboard_chain(DASHBOARD_NOW));
+    let read = |feed: &str| {
+        call(
+            "feed_status",
+            &serde_json::json!([chain.url, program_hex(), feed]),
+        )
+    };
+    let fresh_gateway = gateway::serving(btc_body(DASHBOARD_NOW - 2_000));
+    // Ten maxAges old against the chain's clock: refused as stale.
+    let stale_gateway = gateway::serving(btc_body(DASHBOARD_NOW - 10 * MAX_AGE_MS));
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("a port")
+        .local_addr()
+        .expect("an address")
+        .port();
+    let run = |gateway: &str| {
+        call(
+            "dry_run",
+            &serde_json::json!([
+                chain.url,
+                program_hex(),
+                FEED,
+                gateway,
+                "redstone-primary-prod"
+            ]),
+        )
+    };
+    let answers = serde_json::json!({
+        "fresh": read("BTC"),
+        "stale": read("ETH"),
+        "unpublished": read("SOL"),
+        "unregistered": read("XMR"),
+        "unavailable": status("http://sequencer.example:3040"),
+        "dry_run_verified": run(&fresh_gateway.url),
+        "dry_run_refused": run(&stale_gateway.url),
+        "dry_run_unchecked": run(&format!("http://127.0.0.1:{closed}")),
+    });
+    // The states are the point, so check them before trusting the file.
+    assert_eq!(answers["fresh"]["verdict"], "fresh", "{answers}");
+    assert_eq!(answers["stale"]["verdict"], "stale", "{answers}");
+    assert_eq!(
+        answers["unpublished"]["verdict"], "unpublished",
+        "{answers}"
+    );
+    assert_eq!(
+        answers["unregistered"]["verdict"], "unregistered",
+        "{answers}"
+    );
+    assert_eq!(
+        answers["unavailable"]["verdict"], "unavailable",
+        "{answers}"
+    );
+    assert_eq!(answers["dry_run_verified"]["verified"], true, "{answers}");
+    assert_eq!(answers["dry_run_refused"]["code"], 605, "{answers}");
+    assert!(
+        answers["dry_run_unchecked"].get("code").is_none(),
+        "{answers}"
+    );
+    // The loopback ports differ run to run; the fixture must not.
+    let mut answers = answers;
+    let unchecked = answers["dry_run_unchecked"]["error"]
+        .as_str()
+        .expect("a reason")
+        .replace(&closed.to_string(), "PORT");
+    answers["dry_run_unchecked"]["error"] = serde_json::Value::String(unchecked);
+    fixture("module-answers.json", &answers);
+
+    // The chain itself, for the UI test's sequencer: what `getAccount` answers,
+    // by base58 id, as this file's own sequencer serves it, and a gateway body
+    // for BTC the roster signed two seconds before the clock. Embedded in the
+    // test file, because the host's test runner copies each test file alone.
+    let accounts: serde_json::Map<String, serde_json::Value> = dashboard_chain(DASHBOARD_NOW)
+        .into_iter()
+        .map(|(id, account)| {
+            (
+                bs58::encode(id).into_string(),
+                serde_json::to_value(&account).expect("serialises"),
+            )
+        })
+        .collect();
+    let chain = serde_json::json!({
+        "program_id": program_hex(),
+        "accounts": accounts,
+        "gateway_body": serde_json::from_str::<serde_json::Value>(&btc_body(DASHBOARD_NOW - 2_000))
+            .expect("the body is JSON"),
+    });
+    embedded(
+        "dashboard.mjs",
+        &format!(
+            "const chain = {};\n",
+            serde_json::to_string(&chain).expect("serialises")
+        ),
+    );
+}

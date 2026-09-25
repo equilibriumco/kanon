@@ -46,7 +46,7 @@
         filter = path: _type:
           let rel = lib.removePrefix (toString ../. + "/") (toString path);
           in !(lib.any (dir: rel == dir || lib.hasPrefix "${dir}/" rel)
-                 [ "kanon-module" "e2e" "m0" "kanon-cli" "target" ]);
+                 [ "kanon-module" "kanon-app" "e2e" "m0" "kanon-cli" "target" ]);
       };
 
       # What the builder is given as `src`.
