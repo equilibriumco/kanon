@@ -1877,6 +1877,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "kanon-spel-pull"
+version = "0.1.0"
+dependencies = [
+ "reference-consumer-pull",
+ "spel-framework",
+]
+
+[[package]]
+name = "kanon-spel-push"
+version = "0.1.0"
+dependencies = [
+ "reference-consumer-aggregator-read",
+ "spel-framework",
+]
+
+[[package]]
+name = "kanon-spel-sample"
+version = "0.1.0"
+dependencies = [
+ "aggregator-program",
+ "borsh",
+ "hex",
+ "kanon-spel-pull",
+ "kanon-spel-push",
+ "lee_core",
+ "reference-consumer-aggregator-read",
+ "reference-consumer-pull",
+ "serde",
+ "serde_json",
+ "spel-framework",
+ "spel-framework-core 0.7.0",
+ "verifier-core",
+]
+
+[[package]]
 name = "keccak"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
