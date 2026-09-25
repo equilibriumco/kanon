@@ -25,7 +25,7 @@ Not tracked here: the Servicing obligations from the proposal's *Servicing
 and SLA* section. They are contractual rather than code and have no test to
 name; monthly operating reports are their evidence.
 
-Right now: **17 verified, 13 partial, 6 planned**, of 36 requirements.
+Right now: **17 verified, 14 partial, 5 planned**, of 36 requirements.
 
 ## Functionality
 
@@ -82,7 +82,7 @@ M3-01 is the surface: one function over `verifier-core`'s own types, returning a
 | Requirement | Status | Tasks | Implemented in | Verified by |
 | --- | --- | --- | --- | --- |
 | **U1** | verified | `M4‑11` | `kanon‑sdk` | `one_payload_handling_path_serves_both_modes`, `only_pull_can_say_how_many_signed`, `submit_price_hands_over_the_feed_its_price_account_and_the_clock`, `the_two_reads_agree_on_every_verdict_they_share`, `the_cli_registers_submits_reads_and_retires` |
-| **U2** | partial | `M4‑18`, `M4‑19`, `M4‑20`, `M4‑21` | `kanon‑app`, `kanon‑module/rust‑lib/src/reads.rs` | `a_published_feed_reads_as_its_registration_and_its_price`, `a_stale_price_is_still_shown_and_called_stale`, `a_registered_feed_that_never_published_reads_as_unpublished`, `a_payload_the_registered_roster_signed_verifies_to_its_price`, `a_payload_signed_by_strangers_is_refused_with_the_aggregators_code`, `the_dashboards_fixtures_are_what_the_module_answers`, CI job `mini‑app`, `kanon‑app/README.md` |
+| **U2** | partial | `M4‑18`, `M4‑19`, `M4‑20`, `M4‑21` | `kanon‑app`, `kanon‑module/rust‑lib/src/reads.rs` | `a_published_feed_reads_as_its_registration_and_its_price`, `a_stale_price_is_still_shown_and_called_stale`, `a_registered_feed_that_never_published_reads_as_unpublished`, `a_payload_the_registered_roster_signed_verifies_to_its_price`, `a_payload_signed_by_strangers_is_refused_with_the_aggregators_code`, `the_dashboards_fixtures_are_what_the_module_answers`, `the_feed_account_is_the_one_the_testnet_deployment_published`, CI job `mini‑app`, `kanon‑app/README.md` |
 | **U3** | verified | `M4‑13`, `M4‑14`, `M4‑15`, `M4‑16` | `kanon‑cli`, `kanon‑chain`, `kanon‑sdk` | `a_published_price_is_read_from_the_account_the_derivation_names`, `the_json_rendering_is_an_object_a_script_can_parse`, `a_feed_that_was_never_published_exits_three_and_not_one`, `a_sequencer_that_refuses_exits_one`, `a_malformed_program_id_exits_two_without_asking_the_chain`, `a_feed_id_too_long_to_store_exits_two_without_asking_the_chain`, `a_sequencer_this_will_not_talk_to_is_refused_before_any_request`, `a_failure_under_json_is_a_json_object_rather_than_a_sentence`, `a_q64_64_renders_as_the_value_stored_rather_than_the_nearest_float`, `a_feed_id_too_long_to_store_is_refused_rather_than_truncated`, `submit_pushes_the_payload_the_gateway_served`, `submit_of_a_feed_the_gateway_does_not_serve_exits_three`, `submit_refuses_a_gateway_it_will_not_fetch_from`, `a_key_file_anybody_can_read_is_refused_before_anything_is_sent`, `register_sends_the_feed_the_arguments_describe`, `deregister_sends_the_retirement_for_the_feed_named`, `signers_replaces_the_set_rather_than_adding_to_it`, `a_threshold_no_roster_can_meet_is_refused_before_anything_is_sent`, `a_repeated_signer_is_refused_rather_than_deduplicated`, `submit_uses_the_scale_the_feed_is_registered_at`, `submit_of_an_unregistered_feed_stops_before_fetching_anything`, `a_gateway_status_no_retry_can_clear_is_two_and_one_that_can_is_one`, `a_body_that_is_not_the_documented_shape_is_not_retryable`, `an_argument_that_cannot_be_right_is_refused_before_the_key_is_read`, `signers_says_what_it_is_about_to_replace`, `every_flag_the_document_mentions_is_one_that_command_accepts`, `every_command_is_documented_and_nothing_else_is`, `every_flag_a_command_takes_is_documented`, `the_exit_codes_the_document_publishes_are_the_ones_the_binary_uses`, `a_payload_that_meets_the_registered_threshold_verifies`, `a_payload_short_of_the_threshold_exits_five_with_the_chains_own_code`, `a_package_older_than_the_feeds_max_age_is_the_chains_stale_code`, `a_rejection_under_json_carries_the_chain_code_as_a_field`, `a_feed_that_is_not_registered_exits_three_rather_than_blaming_the_payload`, `a_gateway_and_a_payload_together_are_refused`, `a_rendered_body_reconstructs_to_the_integers_that_were_signed`, `the_cli_registers_submits_reads_and_retires`, `a_fetched_payload_is_reconstructed_at_the_registered_scale`, `a_payload_file_too_large_to_be_one_is_refused_rather_than_read`, `a_gateway_body_that_is_not_the_documented_shape_is_not_retryable`, `a_gateway_status_no_retry_can_clear_is_two_on_dry_run_as_well`, `CLI.md` |
 | **U4** | verified | `M2‑01`, `M4‑12` | `kanon‑idl`, `aggregator‑program`, `reference‑consumers/pull` | `the_committed_idl_matches_the_guest_source`, `each_variant_decodes_to_the_instruction_the_idl_names_at_its_index`, `each_variants_fields_are_the_arguments_the_idl_lists_in_that_order`, `the_enum_and_the_idl_describe_the_same_number_of_instructions`, `the_vendored_idl_declares_the_fields_we_expect`, `every_address_the_idl_derives_is_the_one_the_program_derives`, `the_idl_document_lists_exactly_the_instructions_the_artefact_declares`, CI job `idl‑cli`, `IDL.md` |
 | **U5** | verified | `M4‑17` | `kanon‑spel/pull`, `kanon‑spel/push` | `the_program_publishes_its_own_instructions_and_both_extensions`, `each_extension_instruction_is_the_reference_consumers_instruction_under_a_prefix`, `the_accounts_a_program_declares_itself_derive_where_the_extensions_write`, `a_program_records_the_price_a_captured_payload_verifies_to`, `a_program_records_the_price_the_aggregator_published`, `another_feeds_registration_cannot_vouch_for_this_one`, `another_feeds_source_cannot_be_read_for_this_one`, `a_build_without_a_genesis_key_can_establish_no_authority`, CI job `spel‑hook`, `kanon‑spel/README.md` |
@@ -172,7 +172,7 @@ M0 delivered the first delta sketch against per-chain reference points. M3-09 sp
 | **S4** | planned | `M5‑03` | `README.md` | — |
 | **S5** | planned | `M5‑04` | — | — |
 | **S6** | planned | `M5‑05` | — | — |
-| **S7** | planned | `M4‑18` | — | — |
+| **S7** | partial | `M4‑18` | `kanon‑app/design` | `kanon‑app/design/README.md` |
 
 **S1** — The adaptor program is deployed and tested on LEZ devnet/testnet
 
@@ -198,7 +198,7 @@ Submitted through the logos-docs doc-packet template. The push-versus-pull guide
 
 **S7** — Figma designs, or equivalent, for the mini-app dashboard
 
-A deliverable in its own right, and a prerequisite for U2 rather than a by-product of it.
+A deliverable in its own right, and a prerequisite for U2 rather than a by-product of it. Five boards, signed off on 2026-09-25 before any QML was written: the overview, a feed's detail, the dry run verified and refused, and the connection with an unreachable chain. They are committed as PNGs, with their sources so they can be regenerated, and the README says which figures are real and which field of the module's contract each element shows. Partial because a document cannot verify itself, and Logos has not yet reviewed the designs.
 
 ## Adaptor Security
 

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BTC feed detail</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#171717;font-family:'Public Sans',sans-serif;color:#FFFFFF}
+a{color:#ED7B58}a:hover{color:#F55702}
+</style>
+</helmet>
+<div style="width: 1280px; height: 800px; box-sizing: border-box; padding: 32px 40px; display: flex; flex-direction: column; gap: 20px; background: #171717; color: #FFFFFF; font-family: 'Public Sans', sans-serif;">
+
+  <div style="display: flex; align-items: center; justify-content: space-between; gap: 24px;">
+    <div style="display: flex; align-items: center; gap: 16px;">
+      <a href="Main.dc.html" aria-label="Back to feeds" style="display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 1px solid #434343; border-radius: 8px; color: #FFFFFF; background: #2F2F2F;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"></polyline></svg>
+      </a>
+      <div style="display: flex; flex-direction: column; gap: 2px;">
+        <div style="font-size: 12px; color: #A4A4A4;">Feeds / BTC</div>
+        <h1 style="margin: 0; font-size: 30px; font-weight: 700;">BTC <span style="font-weight: 400; color: #A4A4A4;">/ USD</span></h1>
+      </div>
+      <span style="display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px; border-radius: 999px; font-size: 12px; font-weight: 700; border: 1px solid rgba(73,245,99,0.4); color: #49F563;"><span style="width: 8px; height: 8px; border-radius: 999px; background: #49F563;"></span>Fresh</span>
+    </div>
+    <a href="DryRun.dc.html" style="display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; border-radius: 8px; background: #ED7B58; color: #171717; text-decoration: none; font-size: 14px; font-weight: 700;">Dry run this feed</a>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;">
+    <div style="grid-column: span 2; padding: 20px; background: #1C1C1C; border: 1px solid #333333; border-radius: 8px; display: flex; flex-direction: column; gap: 8px;">
+      <div style="font-size: 12px; color: #A4A4A4;">Published price</div>
+      <div style="font-size: 36px; font-weight: 700; font-variant-numeric: tabular-nums;">62,818.95637347</div>
+      <div style="display: flex; gap: 8px; align-items: baseline; font-size: 12px; color: #969696;">
+        <span>Q64.64</span>
+        <span style="font-family: monospace; color: #A4A4A4;">1158805211198926588953539</span>
+      </div>
+    </div>
+    <div style="padding: 20px; background: #1C1C1C; border: 1px solid #333333; border-radius: 8px; display: flex; flex-direction: column; gap: 8px;">
+      <div style="font-size: 12px; color: #A4A4A4;">Age</div>
+      <div style="font-size: 24px; font-weight: 700;">4 s <span style="font-size: 14px; font-weight: 400; color: #969696;">of 60 s</span></div>
+      <div style="height: 6px; border-radius: 999px; background: #333333; overflow: hidden;"><div style="width: 7%; height: 6px; background: #49F563;"></div></div>
+      <div style="font-size: 12px; color: #969696;">Observed 12:29:50 · clock 12:29:54 UTC</div>
+    </div>
+    <div style="padding: 20px; background: #1C1C1C; border: 1px solid #333333; border-radius: 8px; display: flex; flex-direction: column; gap: 8px;">
+      <div style="font-size: 12px; color: #A4A4A4;">Quorum</div>
+      <div style="font-size: 24px; font-weight: 700;">3 <span style="font-size: 14px; font-weight: 400; color: #969696;">of 5 signers</span></div>
+      <div style="font-size: 12px; color: #969696;">Enforced by the aggregator when it published</div>
+    </div>
+  </div>
+
+  <div style="padding: 14px 16px; border: 1px solid rgba(73,245,99,0.4); background: rgba(73,245,99,0.06); border-radius: 8px; font-size: 14px; display: flex; gap: 12px; align-items: center;">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#49F563" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+    <span>A consumer program reading this account now gets <strong>62,818.95637347</strong>. It is within the registered 60 s, from RedStone, for BTC / USD.</span>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; flex-grow: 1;">
+    <div style="padding: 20px; background: #1C1C1C; border: 1px solid #333333; border-radius: 8px; display: flex; flex-direction: column; gap: 14px;">
+      <h2 style="margin: 0; font-size: 16px; font-weight: 700;">Registration</h2>
+      <div style="display: grid; grid-template-columns: 140px 1fr; row-gap: 12px; column-gap: 16px; font-size: 14px;">
+        <div style="color: #A4A4A4;">Feed id</div><div style="font-family: monospace;">BTC</div>
+        <div style="color: #A4A4A4;">Pair</div><div>BTC / USD</div>
+        <div style="color: #A4A4A4;">Decimals</div><div>8</div>
+        <div style="color: #A4A4A4;">maxAge</div><div>60,000 ms</div>
+        <div style="color: #A4A4A4;">Paused</div><div>No</div>
+        <div style="color: #A4A4A4;">Data service</div><div style="font-family: monospace;">redstone-primary-prod</div>
+        <div style="color: #A4A4A4;">Feed account</div><div style="font-family: monospace; font-size: 12px; word-break: break-all;">f220052b5da9777fb92b7ddd3245772c476471561f7798a944eaabbb081ef104</div>
+      </div>
+    </div>
+    <div style="padding: 20px; background: #1C1C1C; border: 1px solid #333333; border-radius: 8px; display: flex; flex-direction: column; gap: 12px;">
+      <div style="display: flex; justify-content: space-between; align-items: baseline;">
+        <h2 style="margin: 0; font-size: 16px; font-weight: 700;">Signer set</h2>
+        <div style="font-size: 12px; color: #969696;">Any 3 of these 5 must sign</div>
+      </div>
+      <sc-for list="{{signers}}" as="s" hint-placeholder-count="5">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 0 12px; background: #141414; border: 1px solid #2B303B; border-radius: 6px;">
+          <span style="font-family: monospace; font-size: 13px;">{{s.address}}</span>
+          <button type="button" aria-label="Copy {{s.address}}" style="display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 36px; border: none; background: transparent; color: #A4A4A4; cursor: pointer;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+          </button>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      signers: [
+        { address: '0x51ce04be4b3e32572c4ec9135221d0691ba7d202' },
+        { address: '0x8bb8f32df04c8b654987daaed53d6b6091e3b774' },
+        { address: '0x9c5ae89c4af6aa32ce58588dbaf90d18a855b6de' },
+        { address: '0xdd682daec5a90dd295d14da4b0bec9281017b5be' },
+        { address: '0xdeb22f54738d54976c4c0fe5ce6d408e40d88499' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

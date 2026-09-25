@@ -1,8 +1,8 @@
 # Kanon Feeds: the Basecamp mini-app (U2)
 
 The off-chain feed dashboard (RFP-020 Usability 2, M4-19 to M4-21), built from
-the M4-18 designs. It is a QML-only `ui_qml` module over the `kanon_relayer` core
-module. It reimplements no part of verification: the module composes
+the M4-18 designs in [`design/`](design/README.md). It is a QML-only `ui_qml`
+module over the `kanon_relayer` core module. It reimplements no part of verification: the module composes
 `kanon-sdk`'s reads and `kanon_sdk::pull::verify`, which is what a consumer
 program runs. It is read-only: no key, no transaction, no relayer running.
 
