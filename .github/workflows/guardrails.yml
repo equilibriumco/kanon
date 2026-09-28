@@ -52,7 +52,7 @@ concurrency:
 jobs:
   guardrails:
     name: cycles
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -72,17 +72,11 @@ jobs:
       # rate limit with every other job on the runner's IP. The token raises the
       # limit; no extra scope is needed beyond the default read access.
       - name: Install RISC Zero toolchain
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          curl -L https://risczero.com/install | bash
-          echo "$HOME/.risc0/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.risc0/bin:$PATH"
-          rzup install cargo-risczero 3.0.6
-          rzup install r0vm 3.0.6
-          rzup install rust 1.97.0
+        uses: ./.github/actions/risc0-toolchain
+        with:
+          version: 3.0.6
+          rust: 1.97.0
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Record the environment
         shell: bash
@@ -94,7 +88,12 @@ jobs:
       # Guest ELFs are the expensive part of the build and change only when the
       # guest sources or the pinned versions do, so they are keyed on the manifests
       # and lockfiles.
+      # GitHub's own runners only, as `Swatinem/rust-cache` in ci.yml. The
+      # self-hosted runners share one `~/.cargo`, and restoring (or saving) a
+      # registry snapshot there races the other runners' builds; cargo's lock does
+      # not cover a tar extraction. `target` is per runner and kept on its disk.
       - name: Cache cargo and guest builds
+        if: runner.environment == 'github-hosted'
         uses: actions/cache@v4
         with:
           path: |
@@ -121,26 +120,25 @@ jobs:
   # here means a measured figure moved.
   product-costs:
     name: per-component costs
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@1.97.1
 
       - name: Install RISC Zero toolchain
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          curl -L https://risczero.com/install | bash
-          echo "$HOME/.risc0/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.risc0/bin:$PATH"
-          rzup install cargo-risczero 3.0.5
-          rzup install r0vm 3.0.5
-          rzup install rust 1.97.0
+        uses: ./.github/actions/risc0-toolchain
+        with:
+          version: 3.0.5
+          rust: 1.97.0
+          token: ${{ secrets.GITHUB_TOKEN }}
 
+      # GitHub's own runners only, as `Swatinem/rust-cache` in ci.yml. The
+      # self-hosted runners share one `~/.cargo`, and restoring (or saving) a
+      # registry snapshot there races the other runners' builds; cargo's lock does
+      # not cover a tar extraction. `target` is per runner and kept on its disk.
       - name: Cache cargo and guest builds
+        if: runner.environment == 'github-hosted'
         uses: actions/cache@v4
         with:
           path: |

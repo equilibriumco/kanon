@@ -15,6 +15,9 @@ runs:
   using: composite
   steps:
     - name: free disk space for the guest builder image
+      # Only on GitHub's own runners: a self-hosted machine has none of these
+      # SDKs to remove, is sized for the image, and has no passwordless sudo.
+      if: runner.environment == 'github-hosted'
       shell: bash
       run: |
         sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
