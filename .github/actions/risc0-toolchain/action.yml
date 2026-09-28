@@ -1,0 +1,58 @@
+# The RISC Zero toolchain, one home per version.
+#
+# `rzup install` makes what it installs the default, and the risc0 crates find
+# r0vm and the guest Rust through that default in `$RISC0_HOME/settings.toml`.
+# The jobs need two versions (the `cycles` guardrail measures at 3.0.6, the
+# product's guests build at 3.0.5), and the self-hosted runners share one home
+# directory. So a shared `~/.risc0` would let one job's install switch the
+# version another job is running with, and a cycle count would be measured
+# against the wrong prover without failing.
+#
+# Instead each version gets its own `RISC0_HOME` in the runner's tool cache,
+# which is per runner instance, and each runner runs one job at a time. Every
+# home holds exactly one version, so its default is that version. On GitHub's
+# hosted runners the tool cache is simply empty to start with.
+name: RISC Zero toolchain
+description: Install (or reuse) cargo-risczero and r0vm at one version, and the guest Rust, in a home of their own.
+
+inputs:
+  version:
+    description: cargo-risczero and r0vm version, from m0/versions.md.
+    required: true
+  rust:
+    description: The guest Rust toolchain rzup installs.
+    required: true
+  token:
+    description: A GitHub token. rzup resolves releases through api.github.com, whose unauthenticated rate limit is shared by everything on the runner's IP.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install RISC Zero ${{ inputs.version }}, guest Rust ${{ inputs.rust }}
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        GH_TOKEN: ${{ inputs.token }}
+        VERSION: ${{ inputs.version }}
+        GUEST_RUST: ${{ inputs.rust }}
+      run: |
+        # rzup itself does not depend on the version; its installer always puts
+        # it in ~/.risc0/bin.
+        if [ ! -x "$HOME/.risc0/bin/rzup" ]; then
+          curl -L https://risczero.com/install | bash
+        fi
+        echo "$HOME/.risc0/bin" >> "$GITHUB_PATH"
+        export PATH="$HOME/.risc0/bin:$PATH"
+
+        export RISC0_HOME="$RUNNER_TOOL_CACHE/risc0-$VERSION-rust-$GUEST_RUST"
+        echo "RISC0_HOME=$RISC0_HOME" >> "$GITHUB_ENV"
+        # rzup links the default version's binaries (r0vm among them) here.
+        echo "$RISC0_HOME/bin" >> "$GITHUB_PATH"
+        # `install` refuses a version already there, so a reused home falls
+        # through to `default`. Anything else that makes install fail makes
+        # `default` fail too, and the step with it.
+        rzup install cargo-risczero "$VERSION" || rzup default cargo-risczero "$VERSION"
+        rzup install r0vm "$VERSION" || rzup default r0vm "$VERSION"
+        rzup install rust "$GUEST_RUST" || rzup default rust "$GUEST_RUST"
+        rzup show

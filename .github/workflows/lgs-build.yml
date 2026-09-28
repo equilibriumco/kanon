@@ -47,7 +47,7 @@ env:
 jobs:
   lgs-build:
     name: lgs build
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -57,16 +57,11 @@ jobs:
       # this needs the same rzup toolchain `ci.yml`'s `guest` job installs. 3.0.5 is
       # what the product tracks; `adr/0008` has why m0 sits on 3.0.6.
       - name: Install RISC Zero toolchain
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          curl -L https://risczero.com/install | bash
-          echo "$HOME/.risc0/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.risc0/bin:$PATH"
-          rzup install cargo-risczero 3.0.5
-          rzup install r0vm 3.0.5
-          rzup install rust 1.97.0
+        uses: ./.github/actions/risc0-toolchain
+        with:
+          version: 3.0.5
+          rust: 1.97.0
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       # LEZ v0.2.4's `wallet`, which `lgs setup` builds along with `spel`, supports Keycard hardware
       # wallets through `pcsc-sys`, and that links the system's PC/SC library. The
@@ -75,9 +70,18 @@ jobs:
       # `lez-sequencer-image.yml` gives: an unroutable IPv6 archive address cost
       # one build sixteen minutes of retries.
       - name: Install the PC/SC library
+        # The self-hosted runners have it installed and no passwordless sudo, so
+        # it is only installed where it is missing and sudo will not prompt.
         run: |
-          sudo apt-get -o Acquire::ForceIPv4=true update
-          sudo apt-get -o Acquire::ForceIPv4=true install -y --no-install-recommends libpcsclite-dev
+          if pkg-config --exists libpcsclite; then
+            echo "PC/SC library present: $(pkg-config --modversion libpcsclite)"
+          elif sudo -n true 2>/dev/null; then
+            sudo apt-get -o Acquire::ForceIPv4=true update
+            sudo apt-get -o Acquire::ForceIPv4=true install -y --no-install-recommends libpcsclite-dev
+          else
+            echo "::error::libpcsclite-dev is not installed on this runner, and installing it needs root. Install it on the runner machine."
+            exit 1
+          fi
 
       - name: Install lgs
         run: cargo install logos-scaffold --version 0.3.0 --locked
