@@ -635,15 +635,14 @@ jobs:
 
   sequencer:
     name: standalone LEZ sequencer
-    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
-    # One at a time across the repository. The runners share a machine, and this
-    # job's container name (`kanon-lez-sequencer`) and ports (3055, and Bedrock's
-    # 18080, which LEZ's config fixes) are fixed, so a second run would collide
-    # with the first or remove its container. Queued, never cancelled: a
-    # cancelled run would leave its container behind for the next one.
-    concurrency:
-      group: lez-sequencer
-      cancel-in-progress: false
+    # One at a time, on one runner. The self-hosted runners share a machine, and
+    # this job's container name (`kanon-lez-sequencer`) and ports (3055, and
+    # Bedrock's 18080, which LEZ's config fixes) are fixed, so two at once would
+    # collide. `SEQUENCER_RUNNER` names a label only one runner carries, and jobs
+    # queued for a busy runner wait. A concurrency group did this first and could
+    # not: it holds one running and one pending job, and a third arrival cancels
+    # the pending one. Unset, this is the same runner as every other job.
+    runs-on: ${{ vars.SEQUENCER_RUNNER || vars.RUNNER || 'ubuntu-24.04' }}
     # LEZ itself is still never built here: a cold source build ran past 90
     # minutes and was killed, and because a timeout cancels the job before the
     # cache is written it could never warm up, so `lez-sequencer-image.yml`
