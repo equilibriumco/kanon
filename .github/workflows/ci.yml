@@ -861,7 +861,7 @@ jobs:
           node-version: 22
 
       - name: Presentation logic against the module's answers
-        run: node --test kanon-app/tests/unit
+        run: node --test 'kanon-app/tests/unit/*.test.mjs'
 
       - name: The dashboard in a Logos host
         run: nix build ./kanon-app#integration-test -L

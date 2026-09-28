@@ -29,7 +29,7 @@ nix build ./kanon-app#lgx                   # the package Basecamp installs
 ## Test
 
 ```sh
-node --test kanon-app/tests/unit            # Feeds.js against the module's answers
+node --test 'kanon-app/tests/unit/*.test.mjs'  # Feeds.js against the module's answers
 nix build ./kanon-app#integration-test -L   # the app in a Logos host, real module
 ```
 

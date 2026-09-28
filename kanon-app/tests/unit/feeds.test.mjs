@@ -5,7 +5,7 @@
 // module's own reads, and fails when the module's answers drift from it. So a
 // renamed field or a changed shape fails there or here, not as a blank panel.
 //
-//   node --test kanon-app/tests/unit
+//   node --test 'kanon-app/tests/unit/*.test.mjs'
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
