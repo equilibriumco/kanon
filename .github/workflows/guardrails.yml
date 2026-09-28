@@ -52,7 +52,7 @@ concurrency:
 jobs:
   guardrails:
     name: cycles
-    runs-on: ubuntu-24.04
+    runs-on: self-hosted
     steps:
       - uses: actions/checkout@v4
 
@@ -121,7 +121,7 @@ jobs:
   # here means a measured figure moved.
   product-costs:
     name: per-component costs
-    runs-on: ubuntu-24.04
+    runs-on: self-hosted
     steps:
       - uses: actions/checkout@v4
 

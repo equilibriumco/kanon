@@ -69,7 +69,7 @@ env:
 jobs:
   publish:
     name: build and publish
-    runs-on: ubuntu-24.04
+    runs-on: self-hosted
     # The whole point of this workflow is to absorb the long build once, so the
     # ceiling is generous. A run that hits this is a real problem rather than a
     # tuning question.
