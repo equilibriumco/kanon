@@ -415,7 +415,7 @@ left in both cases is the framework and each program's own domain.
 ### These are bodies, and a settlement is several times its body
 
 A settlement is not a `settle` body. M3-10 measures the whole transaction by
-running the product ELF over the inputs LEZ would hand it: **3,525,784 cycles**,
+running the product ELF over the inputs LEZ would hand it: **3,525,785 cycles**,
 against the 3,048,613 the body costs. The difference is what LEZ spends reading
 the inputs and what the dispatcher, the generated validator and the `SpelOutput`
 wrapping spend around the body — and a precompile touches none of it.
@@ -425,10 +425,10 @@ figures suggest:
 
 | a pull settlement, whole | cycles | reduction |
 | --- | ---: | ---: |
-| today | 3,525,784 | |
-| with a precompile, `c = 0` | 515,514 | **6.8x** |
-| with a precompile, `c = 1,000` | 525,514 | 6.7x |
-| with a precompile, `c = 10,000` | 615,514 | 5.7x |
+| today | 3,525,785 | |
+| with a precompile, `c = 0` | 515,515 | **6.8x** |
+| with a precompile, `c = 1,000` | 525,515 | 6.7x |
+| with a precompile, `c = 10,000` | 615,515 | 5.7x |
 
 **About 6x to 7x on a transaction, against 22x to 80x on the body.** An earlier
 draft of this section put it at 14x to 25x by adding an estimate of the
@@ -556,7 +556,7 @@ addresses.
 
 | | to be read | body | the rest | **transaction** | of budget |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| pull settlement | 188,072 | 3,048,613 | 289,099 | **3,525,784** | 10.51% |
+| pull settlement | 188,072 | 3,048,613 | 289,100 | **3,525,785** | 10.51% |
 | push update | 175,826 | 3,048,415 | 259,508 | **3,483,749** | 10.38% |
 | push read | 122,783 | 13,404 | 188,500 | **324,687** | 0.97% |
 
@@ -568,7 +568,7 @@ read inside it, which is what `read_cost.rs` compares against a pull read.
 instruction's decode and the wrapping **plus whatever the three harnesses disagree
 by**: the transaction comes from the product program, the body from a cost guest
 and the read from `input_cost`, and this file already records two of those
-differing by 42 and 722 cycles on identical verification. At 188,500 to 289,099
+differing by 42 and 722 cycles on identical verification. At 188,500 to 289,100
 that variance is a rounding error inside it, and the column is still a difference
 between measurements rather than a measurement of its own. Only a product ELF that
 bracketed its own body would make it one.
