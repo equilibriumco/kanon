@@ -57,6 +57,11 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
+  # `Swatinem/rust-cache` runs on GitHub's own runners only. A self-hosted
+  # runner keeps its disk, so there is nothing to restore, and ours share one
+  # `~/.cargo`. The action's post step deletes `~/.cargo/registry/src`, which it
+  # never caches, and that removed the sources the other runners' builds were
+  # compiling from.
   lint:
     name: fmt and clippy
     runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
@@ -68,6 +73,7 @@ jobs:
           components: clippy, rustfmt
 
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
 
       # Every workspace, and the guest is the one that had been missing. `m0/`
       # resolves separately so that its pins can be frozen to the toolchain its
@@ -137,6 +143,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.97.1
 
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
 
       - name: cargo build
         run: cargo build --release --workspace --locked
@@ -201,6 +208,7 @@ jobs:
           targets: riscv32im-unknown-none-elf
 
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
 
       - name: build the guest-reachable crates for a no_std target
         run: |
@@ -217,6 +225,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.97.1
 
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
 
       # F9: a consumer using only pull integrates without registering a feed
       # against the aggregator. Nothing in `pull-lib`'s signature reaches an
@@ -397,6 +406,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.97.1
 
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
 
       # 3.0.5 here, 3.0.6 in `guardrails.yml`, and the difference is deliberate:
       # the product tracks what LEZ pins, while m0 stays on the toolchain its
@@ -614,6 +624,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.97.1
 
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
 
       # Fails if a requirement has no row, if a row names a test, CI job or
       # document that does not exist, or if TRACEABILITY.md no longer matches
@@ -675,6 +686,7 @@ jobs:
       # then found a state directory it could not prove it owned and refused to
       # delete it -- correctly. Cold cache passed, the run after it failed.
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: e2e
 
@@ -792,6 +804,7 @@ jobs:
           components: clippy, rustfmt
 
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: kanon-module/rust-lib
 
