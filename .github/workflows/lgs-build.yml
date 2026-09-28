@@ -75,9 +75,18 @@ jobs:
       # `lez-sequencer-image.yml` gives: an unroutable IPv6 archive address cost
       # one build sixteen minutes of retries.
       - name: Install the PC/SC library
+        # The self-hosted runners have it installed and no passwordless sudo, so
+        # it is only installed where it is missing and sudo will not prompt.
         run: |
-          sudo apt-get -o Acquire::ForceIPv4=true update
-          sudo apt-get -o Acquire::ForceIPv4=true install -y --no-install-recommends libpcsclite-dev
+          if pkg-config --exists libpcsclite; then
+            echo "PC/SC library present: $(pkg-config --modversion libpcsclite)"
+          elif sudo -n true 2>/dev/null; then
+            sudo apt-get -o Acquire::ForceIPv4=true update
+            sudo apt-get -o Acquire::ForceIPv4=true install -y --no-install-recommends libpcsclite-dev
+          else
+            echo "::error::libpcsclite-dev is not installed on this runner, and installing it needs root. Install it on the runner machine."
+            exit 1
+          fi
 
       - name: Install lgs
         run: cargo install logos-scaffold --version 0.3.0 --locked
