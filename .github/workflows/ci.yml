@@ -59,7 +59,7 @@ env:
 jobs:
   lint:
     name: fmt and clippy
-    runs-on: self-hosted
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -128,7 +128,7 @@ jobs:
 
   build-test:
     name: build and test
-    runs-on: self-hosted
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     env:
       RISC0_SKIP_BUILD: 1
     steps:
@@ -184,7 +184,7 @@ jobs:
 
   no-std:
     name: no_std
-    runs-on: self-hosted
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -210,7 +210,7 @@ jobs:
 
   pull-independence:
     name: pull has no aggregator dependency
-    runs-on: self-hosted
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -385,7 +385,7 @@ jobs:
 
   guest:
     name: riscv32 guest build
-    runs-on: self-hosted
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     env:
       # The guest workspace has its own lockfile, built by risc0-build's nested
       # cargo invocation rather than the outer one, so the outer `--locked` does
@@ -405,16 +405,11 @@ jobs:
       # figures stay comparable. rzup resolves releases through api.github.com; the token
       # raises the shared rate limit and needs no scope beyond default read.
       - name: Install RISC Zero toolchain
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          curl -L https://risczero.com/install | bash
-          echo "$HOME/.risc0/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.risc0/bin:$PATH"
-          rzup install cargo-risczero 3.0.5
-          rzup install r0vm 3.0.5
-          rzup install rust 1.97.0
+        uses: ./.github/actions/risc0-toolchain
+        with:
+          version: 3.0.5
+          rust: 1.97.0
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: ./.github/actions/free-disk-space
 
@@ -453,7 +448,7 @@ jobs:
 
   licenses:
     name: cargo deny
-    runs-on: self-hosted
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -516,7 +511,7 @@ jobs:
   # drift apart.
   idl-cli:
     name: IDL-driven CLI
-    runs-on: self-hosted
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -563,7 +558,7 @@ jobs:
   # `spel generate-idl` writes, and builds as a real guest ELF.
   spel-hook:
     name: SPEL hook
-    runs-on: self-hosted
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -599,16 +594,11 @@ jobs:
       # `cargo risczero build` uses; `check.sh` says why not through its
       # container. 3.0.5 and guest Rust 1.97.0, as the product's guests.
       - name: Install RISC Zero toolchain
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          curl -L https://risczero.com/install | bash
-          echo "$HOME/.risc0/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.risc0/bin:$PATH"
-          rzup install cargo-risczero 3.0.5
-          rzup install r0vm 3.0.5
-          rzup install rust 1.97.0
+        uses: ./.github/actions/risc0-toolchain
+        with:
+          version: 3.0.5
+          rust: 1.97.0
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: A fresh spel init program hooks in both modes
         env:
@@ -617,7 +607,7 @@ jobs:
 
   traceability:
     name: traceability matrix
-    runs-on: self-hosted
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -634,7 +624,7 @@ jobs:
 
   sequencer:
     name: standalone LEZ sequencer
-    runs-on: self-hosted
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     # One at a time across the repository. The runners share a machine, and this
     # job's container name (`kanon-lez-sequencer`) and ports (3055, and Bedrock's
     # 18080, which LEZ's config fixes) are fixed, so a second run would collide
@@ -692,16 +682,11 @@ jobs:
       # the test deploys a real guest ELF, so the guest has to be cross-compiled
       # here rather than stubbed with RISC0_SKIP_BUILD.
       - name: Install RISC Zero toolchain
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          curl -L https://risczero.com/install | bash
-          echo "$HOME/.risc0/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.risc0/bin:$PATH"
-          rzup install cargo-risczero 3.0.5
-          rzup install r0vm 3.0.5
-          rzup install rust 1.97.0
+        uses: ./.github/actions/risc0-toolchain
+        with:
+          version: 3.0.5
+          rust: 1.97.0
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       # Before the sequencer starts, so a compile error is not reported as a
       # chain that would not come up.
@@ -786,7 +771,7 @@ jobs:
   # than dying with its process. It found a crash the Rust tests had not.
   module:
     name: logos module
-    runs-on: self-hosted
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     # The first run builds the module's whole dependency graph in release,
     # inside nix, with no cargo cache to lean on. Logos's binary cache supplies
     # the host and the builder; the crate itself is always built.
