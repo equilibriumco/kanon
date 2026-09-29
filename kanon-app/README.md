@@ -19,6 +19,29 @@ program runs. It is read-only: no key, no transaction, no relayer running.
 Every read is `kanon_relayer.feed_status` or `kanon_relayer.dry_run` (see
 `kanon-module/rust-lib/kanon_relayer.lidl`). The view has no network of its own.
 
+## Who can reach the network through it
+
+A Basecamp view has no network, which is why every read goes through
+`kanon_relayer`. That module's two reads make requests to the sequencer and
+gateway they are given. Logos's inter-module access policy is off by default,
+so any module the host has loaded can call them, not only this app. What they
+can send is narrow: a `getAccount` call, and a GET for one data service's latest
+packages, with the id held to letters, digits and dashes. Responses are
+decoded, never passed back raw. The gateway sees the machine's address.
+
+To let only this app call the module, start the host with a policy naming it
+(Basecamp's `--access-policy`, or `LOGOS_ACCESS_POLICY`):
+
+```sh
+LogosBasecamp --access-policy \
+  '{"version":1,"mode":"enforce","restrictions":{"kanon_relayer":{"allowedCallers":["kanon_ui"]}}}'
+```
+
+The bare `enforce` mode is not enough on its own. Basecamp derives its
+allow-list from core modules' dependencies, and a `ui_qml` module is not
+tracked as one, so this app would be refused too. Basecamp's README gives that
+as the reason the policy is off by default.
+
 ## Run
 
 ```sh

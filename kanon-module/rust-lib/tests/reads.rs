@@ -464,6 +464,39 @@ fn a_payload_signed_by_strangers_is_refused_with_the_aggregators_code() {
 }
 
 #[test]
+fn a_data_service_that_is_not_an_id_is_refused_before_anything_is_sent() {
+    // A gateway that records what it is asked: nothing may reach it.
+    let chain = sequencer(published_chain(SIGNED_AT + 5_000));
+    let served = gateway::serving(signed_body(&keys()));
+    let d = call(
+        "dry_run",
+        &serde_json::json!([
+            chain.url,
+            program_hex(),
+            FEED,
+            served.url,
+            "prod/../other?x=1"
+        ]),
+    );
+    assert_eq!(d["verified"], false, "{d}");
+    assert!(
+        d.get("code").is_none(),
+        "nothing was checked, so there is no code: {d}"
+    );
+    assert!(
+        d["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("not a data service id")),
+        "{d}"
+    );
+    assert!(
+        served.paths().is_empty(),
+        "the gateway was asked {:?}",
+        served.paths()
+    );
+}
+
+#[test]
 fn a_plaintext_gateway_that_is_not_loopback_is_refused() {
     let chain = sequencer(published_chain(SIGNED_AT + 5_000));
     let d = dry(&chain.url, "http://gateway.example");

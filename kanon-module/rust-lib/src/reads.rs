@@ -320,6 +320,15 @@ pub fn dry_run(
             "{gateway} is plaintext and not loopback; a payload fetched over it could be anyone's"
         ));
     }
+    // The id is spliced into the request's path, and any module the host has
+    // loaded can call this one, so it is held to an id's shape before anything
+    // is sent.
+    if !kanon_sdk::payload::is_data_service_id(data_service) {
+        return refused(format!(
+            "`{data_service}` is not a data service id: letters, digits and dashes, like \
+             redstone-primary-prod"
+        ));
+    }
     match block_on(run_dry(
         sequencer_url,
         program,

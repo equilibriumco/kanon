@@ -129,12 +129,22 @@ module kanon_relayer {
   ; price and how old it is. `sequencer_url` and `program_id` (64 hex) name the
   ; chain and the aggregator; a plaintext endpoint other than loopback is
   ; refused, as the CLI refuses it.
+  ;
+  ; Both reads make requests to hosts the caller names, and the host does not
+  ; limit who the caller is: Logos's inter-module access policy is off by
+  ; default, so any module it has loaded may call these. What they send is fixed
+  ; (a `getAccount` call; a GET for `data_service`'s latest packages, the id held
+  ; to letters, digits and dashes) and what comes back is decoded, never passed
+  ; on raw. A deployment that wants only the dashboard to reach them names it:
+  ; kanon-app/README.md gives the policy.
   method feed_status(sequencer_url: tstr, program_id: tstr, feed: tstr) -> FeedStatus
 
   ; Fetches the latest signed payload for `feed` from `gateway` and verifies it as
   ; pull mode would, against the feed's registration and the chain's clock,
-  ; without sending anything. `data_service` is the RedStone service, e.g.
-  ; "redstone-primary-prod".
+  ; without sending anything to the chain. `data_service` is the RedStone service,
+  ; e.g. "redstone-primary-prod", and anything other than letters, digits and
+  ; dashes is refused before a request is made. The gateway sees this machine's
+  ; address, as it would for a pull consumer fetching at read time.
   method dry_run(sequencer_url: tstr, program_id: tstr, feed: tstr, gateway: tstr, data_service: tstr) -> DryRun
 
   ; A round completed. `tick` counts from one per run. `failed` is whether the

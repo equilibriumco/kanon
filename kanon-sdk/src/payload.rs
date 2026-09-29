@@ -396,6 +396,20 @@ fn parse_address(text: &str) -> Result<[u8; ADDRESS_BYTES], PackageError> {
     Ok(address)
 }
 
+/// Whether `data_service` is a data service id and nothing more: ASCII letters,
+/// digits and dashes, as RedStone's are (`redstone-primary-prod`).
+///
+/// [`latest_url`] splices it into a path, so anything else could add a path
+/// segment, a query or a fragment to the request. Check it where the id comes
+/// from somebody else.
+#[must_use]
+pub fn is_data_service_id(data_service: &str) -> bool {
+    !data_service.is_empty()
+        && data_service
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
 /// Where a gateway serves the latest packages for a data service.
 #[must_use]
 pub fn latest_url(gateway: &str, data_service: &str) -> String {
@@ -406,7 +420,20 @@ pub fn latest_url(gateway: &str, data_service: &str) -> String {
 }
 #[cfg(test)]
 mod tests {
-    use super::{parse_address, scale_decimal, scale_points, value_bytes, RawPoint};
+    use super::{
+        is_data_service_id, parse_address, scale_decimal, scale_points, value_bytes, RawPoint,
+    };
+
+    #[test]
+    fn a_data_service_id_is_letters_digits_and_dashes() {
+        assert!(is_data_service_id("redstone-primary-prod"));
+        assert!(is_data_service_id("redstone-main-demo"));
+        for smuggled in [
+            "", "a/../b", "prod?x=1", "prod#f", "prod/x", "a b", "prod%2f", "é",
+        ] {
+            assert!(!is_data_service_id(smuggled), "{smuggled:?}");
+        }
+    }
 
     fn point(feed_id: &str, value: &str) -> RawPoint {
         RawPoint {
