@@ -35,6 +35,14 @@ fn price_account(feed: &str) -> [u8; 32] {
     *kanon_sdk::price_account_id(&program, &feed_account).value()
 }
 
+/// The feed account `kanon query` reads for the registered decimals, derived the
+/// same way.
+fn feed_account(feed: &str) -> [u8; 32] {
+    let program = kanon_chain::submit::program_id(PROGRAM).expect("the published id is hex");
+    let feed_id = kanon_chain::padded_feed_id(feed).expect("a short feed id");
+    *kanon_sdk::feed_account_id(&program, &feed_id).value()
+}
+
 /// A price account holding `price` whole units, observed at `timestamp`.
 fn price_account_data(price: u128, timestamp: u64) -> Vec<u8> {
     use aggregator_program::kanon_idl::{AccountId, OraclePriceAccount};
@@ -97,10 +105,18 @@ fn a_published_price_is_read_from_the_account_the_derivation_names() {
 
     // The derivation, asserted where it is observable: which account the
     // sequencer was asked about.
+    // Two reads, at once, so in either order: the price account, and the feed
+    // account for the decimals the price is rounded to.
+    let mut asked = chain.asked();
+    asked.sort();
+    let mut derived = vec![
+        fake_sequencer::wire(&feed_account("BTC")),
+        fake_sequencer::wire(&price_account("BTC")),
+    ];
+    derived.sort();
     assert_eq!(
-        chain.asked(),
-        vec![fake_sequencer::wire(&price_account("BTC"))],
-        "the binary asked about a different account than `kanon query BTC` derives"
+        asked, derived,
+        "the binary asked about different accounts than `kanon query BTC` derives"
     );
 
     let printed = stdout(&output);
@@ -131,6 +147,11 @@ fn the_json_rendering_is_an_object_a_script_can_parse() {
         serde_json::from_str(&stdout(&output)).expect("`--json` prints one JSON object");
     assert_eq!(parsed["feed"], "BTC");
     assert_eq!(parsed["price"], "65000");
+    // The fixture answers the feed account with price-account bytes, which do not
+    // decode as a registration, so there are no decimals to round by and `price`
+    // is the exact rendering.
+    assert_eq!(parsed["decimals"], serde_json::Value::Null);
+    assert_eq!(parsed["price_exact"], "65000");
     assert_eq!(parsed["timestamp_ms"], 1_800_000_000_000_u64);
     assert_eq!(
         parsed["account"],
@@ -140,6 +161,73 @@ fn the_json_rendering_is_an_object_a_script_can_parse() {
                 .map(|byte| format!("{byte:02x}"))
                 .collect()
         )
+    );
+}
+
+#[test]
+fn a_price_is_rounded_to_the_decimals_the_feed_is_registered_at() {
+    // BTC's median in the committed RedStone capture, at eight decimals, as the
+    // aggregator stores it. Rendered exactly it reads 62818.956373469999999999,
+    // one unit short of what was signed; at the registered eight places it is
+    // the signed number again. The same two renderings the dashboard shows.
+    use borsh::BorshSerialize as _;
+    let registration = aggregator_program::FeedAccount {
+        feed_id: kanon_chain::padded_feed_id("BTC").expect("a short feed id"),
+        base_asset: [1; 32],
+        quote_asset: [2; 32],
+        decimals: 8,
+        max_age_ms: 60_000,
+        signers: vec![[3; 20]],
+        threshold: 1,
+        paused: false,
+    };
+    let mut feed_data = Vec::new();
+    registration
+        .serialize(&mut feed_data)
+        .expect("a feed account borshes");
+    let mut price_data = price_account_data(0, 1_800_000_000_000);
+    {
+        use aggregator_program::kanon_idl::OraclePriceAccount;
+        use borsh::BorshDeserialize as _;
+        let mut account = OraclePriceAccount::try_from_slice(&price_data).expect("decodes");
+        account.price = 1_158_805_211_198_926_588_953_539;
+        price_data.clear();
+        account
+            .serialize(&mut price_data)
+            .expect("a price account borshes");
+    }
+    let chain = fake_sequencer::serving(Answer::PerAccount(vec![
+        (fake_sequencer::wire(&feed_account("BTC")), feed_data),
+        (fake_sequencer::wire(&price_account("BTC")), price_data),
+    ]));
+    let run = |json: bool| {
+        let mut args = vec![
+            "query",
+            "BTC",
+            "--sequencer",
+            &chain.url,
+            "--program",
+            PROGRAM,
+        ];
+        if json {
+            args.push("--json");
+        }
+        let output = kanon(&args);
+        assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+        stdout(&output)
+    };
+
+    let parsed: serde_json::Value = serde_json::from_str(&run(true)).expect("one JSON object");
+    assert_eq!(parsed["price"], "62818.95637347");
+    assert_eq!(parsed["price_exact"], "62818.956373469999999999");
+    assert_eq!(parsed["decimals"], 8);
+    assert_eq!(parsed["price_q64_64"], "1158805211198926588953539");
+
+    let printed = run(false);
+    assert!(printed.contains("62818.95637347 (8 decimals)"), "{printed}");
+    assert!(
+        printed.contains("62818.956373469999999999 (exact)"),
+        "{printed}"
     );
 }
 

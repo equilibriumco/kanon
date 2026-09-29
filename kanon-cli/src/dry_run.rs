@@ -60,8 +60,14 @@ struct Verified {
     verified: bool,
     /// The price on RFP-019's `Q64.64` scale, as text.
     price_q64_64: String,
-    /// The same, rendered in decimal.
+    /// The price at the feed's registered decimals: the number that was signed,
+    /// and what the dashboard shows.
     price: String,
+    /// The stored value rendered exactly, which for a RedStone value is not the
+    /// number that was signed (a tenth has no exact binary form).
+    price_exact: String,
+    /// The registered decimals `price` is rounded to.
+    decimals: u8,
     /// When the oldest package behind it was signed.
     timestamp_ms: u64,
     /// How many authorised signers stood behind it.
@@ -137,7 +143,9 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
         feed: args.feed.clone(),
         verified: true,
         price_q64_64: price.price_q64.to_string(),
-        price: kanon_sdk::feed::decimal(price.price_q64),
+        price: kanon_sdk::feed::decimal_at(price.price_q64, registered.decimals),
+        price_exact: kanon_sdk::feed::decimal(price.price_q64),
+        decimals: registered.decimals,
         timestamp_ms: price.timestamp_ms,
         signers: price.signers,
     };
@@ -152,6 +160,7 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
         println!("feed       {}", verified.feed);
         println!("verified   yes");
         println!("price      {}", verified.price);
+        println!("           {} (exact)", verified.price_exact);
         println!("           {} (Q64.64)", verified.price_q64_64);
         println!("observed   {} ms", verified.timestamp_ms);
         match verified.signers {

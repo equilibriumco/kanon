@@ -24,8 +24,16 @@ struct Published {
     account: String,
     /// The price as the account stores it: `Q64.64`.
     price_q64_64: String,
-    /// The same, rendered in decimal, which is what a person came for.
+    /// The price at the feed's registered decimals: the number that was signed,
+    /// and what the dashboard shows. The exact rendering when the registration
+    /// cannot be read, with `decimals` absent to say so.
     price: String,
+    /// The stored value rendered exactly, which for a RedStone value is not the
+    /// number that was signed (a tenth has no exact binary form).
+    price_exact: String,
+    /// The registered decimals `price` is rounded to, when the feed account is
+    /// there to say.
+    decimals: Option<u8>,
     /// The round the price came from, in milliseconds.
     timestamp_ms: u64,
 }
@@ -58,8 +66,18 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
     let client = kanon_chain::client()
         .map_err(|error| Failure::Chain(format!("cannot build an HTTPS client: {error}")))?;
 
-    let data = kanon_chain::account_data(&client, sequencer, price_account.value(), TIMEOUT)
-        .await
+    // Both at once: the registration only lends `price` its decimals, and a
+    // price account outliving its feed is still worth reading.
+    let (registration, data) = tokio::join!(
+        kanon_chain::account_data(&client, sequencer, feed_account.value(), TIMEOUT),
+        kanon_chain::account_data(&client, sequencer, price_account.value(), TIMEOUT),
+    );
+    let decimals = registration
+        .ok()
+        .flatten()
+        .and_then(|data| aggregator_program::FeedAccount::try_from_slice(&data).ok())
+        .map(|feed| feed.decimals);
+    let data = data
         .map_err(|error| Failure::Chain(error.to_string()))?
         .ok_or_else(|| {
             Failure::Absent(format!(
@@ -83,7 +101,12 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
         feed: args.feed.clone(),
         account: hex(price_account.value()),
         price_q64_64: account.price.to_string(),
-        price: kanon_sdk::feed::decimal(account.price),
+        price: decimals.map_or_else(
+            || kanon_sdk::feed::decimal(account.price),
+            |decimals| kanon_sdk::feed::decimal_at(account.price, decimals),
+        ),
+        price_exact: kanon_sdk::feed::decimal(account.price),
+        decimals,
         timestamp_ms: account.timestamp,
     };
 
@@ -100,7 +123,14 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
     } else {
         println!("feed       {}", published.feed);
         println!("account    {}", published.account);
-        println!("price      {}", published.price);
+        match published.decimals {
+            Some(decimals) => println!("price      {} ({decimals} decimals)", published.price),
+            None => println!(
+                "price      {} (no registration to round by)",
+                published.price
+            ),
+        }
+        println!("           {} (exact)", published.price_exact);
         println!("           {} (Q64.64)", published.price_q64_64);
         println!("observed   {} ms", published.timestamp_ms);
     }

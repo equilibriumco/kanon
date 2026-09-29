@@ -38,14 +38,20 @@ What the chain currently publishes for a feed.
 $ kanon query BTC
 feed       BTC
 account    645e00b6de254b082aff89ed5ecb2447d010df94e8404b12ece11ea5f44264ba
-price      65000
-           1199040364791869440000 (Q64.64)
+price      65000 (8 decimals)
+           65000 (exact)
+           1199038364791120855040000 (Q64.64)
 observed   1789384820000 ms
 ```
 
-The price is rendered digit by digit from the stored `Q64.64` rather than through
-a float, so what is printed is the value on the account. A tenth comes out as
-`0.099999999999999999`, which is what it is.
+`price` is the stored `Q64.64` rounded to the feed's registered decimals, halves
+up, which is the number that was signed, and what the dashboard shows. `(exact)`
+is the stored value rendered digit by digit rather than through a float, so it
+is the value on the account: a tenth comes out as `0.099999999999999999`,
+because a tenth has no exact binary form. `query` reads the feed account for the
+decimals; if the registration cannot be read, `price` is the exact rendering and
+says so. `--json` carries all three as `price`, `price_exact` and
+`price_q64_64`, with `decimals` (`null` when there was no registration to read).
 
 Needs no key and signs nothing.
 
@@ -186,7 +192,8 @@ transaction to find out it would be rejected.
 $ kanon dry-run BTC --gateway https://oracle-gateway-1.a.redstone.finance
 feed       BTC
 verified   yes
-price      77772.694999999999999999
+price      77772.695
+           77772.694999999999999999 (exact)
            1434653000587670476417925 (Q64.64)
 observed   1789384820000 ms
 signers    5 of 5 authorised, threshold 3
