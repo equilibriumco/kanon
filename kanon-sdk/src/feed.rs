@@ -157,10 +157,16 @@ pub fn decimal(raw: u128) -> String {
 /// would read `...346`, one unit short.
 ///
 /// Only the fractional part is scaled, so nothing overflows for any `decimals` a
-/// feed can register (up to 18: the fraction is below 2^64 and 10^18 below 2^60).
+/// feed can register: at most [`MAX_DECIMALS`], 19, which a feed configuration
+/// refuses to exceed (`DecimalsOutOfRange`). The fraction is below 2^64 and
+/// 10^19 below 2^64, so their product is below 2^128. Anything above is rendered
+/// at 19 places, which no registered feed can ask for.
+///
+/// [`MAX_DECIMALS`]: verifier_core::value::MAX_DECIMALS
 #[must_use]
 pub fn decimal_at(raw: u128, decimals: u8) -> String {
-    let scale = 10_u128.pow(u32::from(decimals.min(18)));
+    let places = decimals.min(verifier_core::value::MAX_DECIMALS);
+    let scale = 10_u128.pow(u32::from(places));
     let mut whole = raw >> 64;
     let fraction = raw & ((1_u128 << 64) - 1);
     // Round to nearest: add half a unit of 2^64 before shifting back down.
@@ -173,7 +179,7 @@ pub fn decimal_at(raw: u128, decimals: u8) -> String {
     if decimals == 0 || digits == 0 {
         return whole.to_string();
     }
-    let places = usize::from(decimals.min(18));
+    let places = usize::from(places);
     let text = format!("{digits:0places$}");
     format!("{whole}.{}", text.trim_end_matches('0'))
 }
@@ -236,5 +242,14 @@ mod tests {
             decimal(btc)
         );
         assert_eq!(decimal_at(btc, 8), "62818.95637347");
+    }
+
+    #[test]
+    fn the_nineteenth_place_a_feed_can_register_is_rendered() {
+        // Python `decimal` at 100 digits, halves up. Both differ at 18 places,
+        // where the smallest fraction reads 0 and the largest rounds up to 1.
+        use super::decimal_at;
+        assert_eq!(decimal_at(1, 19), "0.0000000000000000001");
+        assert_eq!(decimal_at((1_u128 << 64) - 1, 19), "0.9999999999999999999");
     }
 }
