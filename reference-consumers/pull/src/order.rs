@@ -116,6 +116,10 @@ pub enum OpenError {
     /// since M3 (`KeyUnowned`); an order's owner is the same case, and more likely,
     /// since an order may well be a wallet's first transaction. Receiving a
     /// transfer, or `wallet auth-transfer init`, gives an account an owner.
+    ///
+    /// Checked before anything is read, so it answers ahead of the order-address
+    /// causes: an unowned owner opening against an id already taken gets this,
+    /// not `AlreadyOpen`.
     OwnerUnowned,
     /// An order is already open at this id's address.
     AlreadyOpen,

@@ -89,6 +89,10 @@ pub enum OpenError {
     /// since M3 (`KeyUnowned`); an order's owner is the same case, and more likely,
     /// since an order may well be a wallet's first transaction. Receiving a
     /// transfer, or `wallet auth-transfer init`, gives an account an owner.
+    ///
+    /// Checked before anything is read, so it answers ahead of the order-address
+    /// causes: an unowned owner opening against an id already taken gets this,
+    /// not `AlreadyOpen`.
     OwnerUnowned,
     /// An order is already open at this id's address.
     AlreadyOpen,
@@ -580,6 +584,34 @@ mod tests {
                 "{owner:?}"
             );
         }
+    }
+
+    #[test]
+    fn without_the_guard_lez_itself_refuses_a_funded_unowned_owner() {
+        // Why the refusal is typed rather than left to the chain, as in the pull
+        // consumer: returning a funded owner that no program owns breaks LEZ rule
+        // 7, so LEZ would refuse the transaction anyway, with an error that names
+        // a rule rather than the owner. `validate_execution` is LEZ's own check.
+        let btc = feed(b"BTC");
+        let lez = |owner: AccountWithMetadata| {
+            let order = at(order_address(), DEFAULT, Vec::new());
+            let source = registered(btc);
+            let posts = vec![
+                AccountPostState::new(order.account.clone()),
+                AccountPostState::new(owner.account.clone()),
+                AccountPostState::new(source.account.clone()),
+            ];
+            lee_core::program::validate_execution(&[order, owner, source], &posts, OURS)
+        };
+        // The control: the same accounts with an owner a program owns pass, so
+        // the refusal below is about the owner and nothing else.
+        assert!(lez(key(OWNER, true)).is_ok(), "LEZ refused an owned owner");
+        let mut funded = key(OWNER, true);
+        funded.account.program_owner = DEFAULT_PROGRAM_ID;
+        assert!(
+            lez(funded).is_err(),
+            "LEZ accepted a funded owner no program owns"
+        );
     }
 
     /// The occupied-address branch, and the reason it cannot be left to the
