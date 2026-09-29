@@ -52,13 +52,13 @@ Item {
                 Layout.rightMargin: Theme.spacing.xxlarge
                 spacing: Theme.spacing.medium
 
-                LogosStatCard {
+                StatCard {
                     Layout.fillWidth: true
                     label: qsTr("Published price")
                     value: page.row.price
                     caption: page.hasPrice ? qsTr("Q64.64 %1").arg(page.status.price_q64) : qsTr("nothing published")
                 }
-                LogosStatCard {
+                StatCard {
                     Layout.fillWidth: true
                     label: qsTr("Age")
                     value: typeof page.status.age_ms === "number" ? Feeds.duration(page.status.age_ms) : "—"
@@ -68,9 +68,9 @@ Item {
                                    .arg(page.row.observed)
                                    .arg(typeof page.status.now_ms === "number" ? Feeds.utcTime(page.status.now_ms) : "—")
                              : ""
-                    severity: page.status.verdict === "stale" ? LogosStatCard.Warning : LogosStatCard.None
+                    severity: page.status.verdict === "stale" ? StatCard.Warning : StatCard.None
                 }
-                LogosStatCard {
+                StatCard {
                     Layout.fillWidth: true
                     label: qsTr("Quorum")
                     value: page.row.quorum === "—" ? "—" : qsTr("%1 signers").arg(page.row.quorum)
