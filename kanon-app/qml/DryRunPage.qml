@@ -91,6 +91,7 @@ Item {
                 }
             }
             LogosButton {
+                objectName: "runDryRunButton"
                 Layout.alignment: Qt.AlignBottom
                 text: page.running ? qsTr("Running…") : qsTr("Run dry run")
                 variant: LogosButton.Variant.Primary

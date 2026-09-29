@@ -56,6 +56,7 @@ Item {
             RowLayout {
                 spacing: Theme.spacing.medium
                 LogosButton {
+                    objectName: "saveButton"
                     text: qsTr("Save and read")
                     variant: LogosButton.Variant.Primary
                     onClicked: {

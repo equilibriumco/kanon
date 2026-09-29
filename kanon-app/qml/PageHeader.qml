@@ -16,6 +16,7 @@ RowLayout {
     spacing: Theme.spacing.large
 
     LogosButton {
+        objectName: "backButton"
         visible: header.backButton
         text: qsTr("Back")
         onClicked: header.back()

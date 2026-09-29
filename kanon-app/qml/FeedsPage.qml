@@ -62,6 +62,7 @@ Item {
                 }
             }
             LogosButton {
+                objectName: "connectionButton"
                 text: qsTr("Connection")
                 onClicked: page.dashboard.showConnection()
             }
@@ -88,27 +89,27 @@ Item {
             Layout.fillWidth: true
             spacing: Theme.spacing.medium
 
-            LogosStatCard {
+            StatCard {
                 Layout.fillWidth: true
                 label: qsTr("Chain clock")
                 value: page.summary.clock
                 caption: page.summary.clockDate
             }
-            LogosStatCard {
+            StatCard {
                 Layout.fillWidth: true
                 label: qsTr("Fresh")
                 value: page.summary.fresh + " " + qsTr("of %1 feeds").arg(page.summary.total)
                 caption: qsTr("Within the registered maxAge")
-                severity: page.summary.fresh === page.summary.total ? LogosStatCard.Success : LogosStatCard.None
+                severity: page.summary.fresh === page.summary.total ? "success" : ""
             }
-            LogosStatCard {
+            StatCard {
                 Layout.fillWidth: true
                 label: qsTr("Need attention")
                 value: String(page.summary.attention)
                 caption: qsTr("Stale, unpublished, unregistered or unreadable")
-                severity: page.summary.attention > 0 ? LogosStatCard.Warning : LogosStatCard.None
+                severity: page.summary.attention > 0 ? "warning" : ""
             }
-            LogosStatCard {
+            StatCard {
                 Layout.fillWidth: true
                 label: qsTr("Refreshed")
                 value: page.dashboard.refreshedAt > 0
@@ -182,6 +183,7 @@ Item {
                 color: Theme.palette.textSecondary
             }
             LogosButton {
+                objectName: "dryRunButton"
                 text: qsTr("Pull dry run")
                 variant: LogosButton.Variant.Primary
                 onClicked: page.dashboard.showDryRun("BTC")

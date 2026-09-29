@@ -4,11 +4,18 @@
 //
 // What they serve is the generated block below, which kanon-module's
 // `the_dashboards_fixtures_are_what_the_module_answers` writes from the
-// aggregator's own code (and fails on when it drifts; KANON_BLESS=1 rewrites it): the accounts `submit_price` leaves for five feeds in
-// five states, and a gateway body the registered roster signed. So a row that
-// renders here is the module decoding what a chain would hold.
+// aggregator's own code, and fails on when it drifts (KANON_BLESS=1 rewrites
+// it): the accounts `submit_price` leaves for five feeds in five states, and a
+// gateway body the registered roster signed. So a row that renders here is the
+// module decoding what a chain would hold.
 //
-//   nix build .#integration-test -L                    (hermetic)
+// Two hosts run it. The builder's logos-standalone-app opens the dashboard as
+// its only view. Basecamp, with KANON_IN_BASECAMP=1, is the host Logos ships:
+// the packages are installed into its user directory as its package manager
+// would, and the first test opens the app from Basecamp's own sidebar.
+//
+//   nix build .#integration-test -L                    (standalone, hermetic)
+//   nix build .#basecamp-test -L                       (Basecamp, hermetic)
 //   nix build .#test-framework -o result-mcp && node tests/dashboard.mjs   (against a running app)
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
@@ -89,6 +96,24 @@ async function objectNamed(app, name) {
   return found.matches[0].id;
 }
 
+// Clicks the first visible object whose `property` is `value`. By object name
+// for the dashboard's own controls, so a Basecamp control that shares a label
+// ("Back", "Connection") cannot take the click, and visible so a page further
+// down the stack cannot either.
+async function press(app, value, property = "objectName") {
+  const found = await app.findByProperty(property, value);
+  for (const match of found.matches || []) {
+    const props = await app.getProperties(match.id);
+    const visible = (props.properties || []).find((p) => p.name === "visible");
+    if (visible && visible.value === true) {
+      const res = await app.inspector.send("click", { objectId: match.id });
+      if (res.error) throw new Error(`clicking ${value}: ${res.error}`);
+      return;
+    }
+  }
+  throw new Error(`nothing visible with ${property} ${JSON.stringify(value)}`);
+}
+
 async function type(app, name, text) {
   const id = await objectNamed(app, name);
   const res = await app.inspector.send("setProperty", { objectId: id, property: "text", value: text });
@@ -96,14 +121,20 @@ async function type(app, name, text) {
 }
 
 async function connect(app, url) {
-  await app.click("Connection");
+  await press(app, "connectionButton");
   await app.waitFor(async () => expectShown(app, ["Save and read"]), { timeout: 5000, description: "Connection" });
   await type(app, "sequencerField", url);
   await type(app, "programField", chain.program_id);
-  await app.click("Save and read");
+  await press(app, "saveButton");
 }
 
 test("the overview opens on the feeds", async (app) => {
+  if (process.env.KANON_IN_BASECAMP === "1") {
+    // The sidebar tile is the app's display name, from its metadata.json. Its
+    // launcher list fills asynchronously, so the tile is waited for, not assumed.
+    await app.waitFor(async () => press(app, "Kanon Feeds", "text"),
+      { timeout: 30000, interval: 1000, description: "Kanon Feeds in Basecamp's sidebar" });
+  }
   await app.waitFor(
     async () => expectShown(app, ["Feeds", "Kanon · RedStone on LEZ", "Chain clock", "Need attention", "Pull dry run"]),
     { timeout: 20000, interval: 500, description: "the overview" },
@@ -126,7 +157,7 @@ test("each feed reads as the state the chain holds it in", async (app) => {
 });
 
 test("a feed's detail shows its registration and its signers", async (app) => {
-  await app.click("BTC");
+  await press(app, "BTC", "text");
   await app.waitFor(
     async () => expectShown(app, ["Feeds / BTC", "Published price", "Registration", "Q64.64 1158805211198926588953539"]),
     { timeout: 5000, description: "BTC's detail" },
@@ -137,16 +168,16 @@ test("a feed's detail shows its registration and its signers", async (app) => {
   const shown = (account.properties || []).find((p) => p.name === "text");
   if (!shown || !chain.accounts[shown.value])
     throw new Error(`the feed account shown, ${JSON.stringify(shown && shown.value)}, is not one the chain holds`);
-  await app.click("Back");
+  await press(app, "backButton");
 });
 
 test("a dry run of a payload the roster signed would verify", async (app) => {
-  await app.click("Pull dry run");
+  await press(app, "dryRunButton");
   await app.waitFor(async () => expectShown(app, ["Run dry run"]), { timeout: 5000, description: "the dry run page" });
   await type(app, "gatewayField", gateway);
-  await app.click("Run dry run");
+  await press(app, "runDryRunButton");
   await app.waitFor(async () => expectShown(app, ["Would verify"]), { timeout: 20000, description: "the verdict" });
-  await app.click("Back");
+  await press(app, "backButton");
 });
 
 test("a sequencer that is down is said so, and no price is shown", async (app) => {
