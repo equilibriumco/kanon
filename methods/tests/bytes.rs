@@ -126,7 +126,7 @@ mod expected {
     /// A difference across harnesses rather than a measurement of its own — the
     /// transaction comes from the product ELF, the body from a cost guest and the
     /// read from `input_cost` — so it carries whatever those three disagree by.
-    pub const PULL_SETTLE_REST: u64 = 289_099;
+    pub const PULL_SETTLE_REST: u64 = 289_100;
     pub const PUSH_UPDATE_REST: u64 = 259_508;
     pub const PUSH_READ_REST: u64 = 188_500;
 
@@ -154,7 +154,7 @@ mod expected {
     /// What a whole pull settlement would cost with one, and the reduction in
     /// tenths: 6.8x, 6.7x, 5.7x. Rounded rather than floored, as `read_cost.rs`
     /// rounds the body-level equivalents.
-    pub const SETTLEMENT_WITH_PRECOMPILE: [u64; 3] = [515_514, 525_514, 615_514];
+    pub const SETTLEMENT_WITH_PRECOMPILE: [u64; 3] = [515_515, 525_515, 615_515];
     pub const SETTLEMENT_REDUCTION_TENTHS: [u64; 3] = [68, 67, 57];
 
     /// What a byte of an account's `data` costs, measured by varying that data
@@ -176,8 +176,8 @@ mod expected {
     /// real enum and the `SpelOutput` wrapping are all inside the figure.
     ///
     /// The difference between these and body-plus-read is that wrapping, and it is
-    /// not small: 289,099 on a pull settlement, 188,500 on a push read.
-    pub const PULL_SETTLE_TRANSACTION: u64 = 3_525_784;
+    /// not small: 289,100 on a pull settlement, 188,500 on a push read.
+    pub const PULL_SETTLE_TRANSACTION: u64 = 3_525_785;
     pub const PUSH_UPDATE_TRANSACTION: u64 = 3_483_749;
     pub const PUSH_READ_TRANSACTION: u64 = 324_687;
 
@@ -462,7 +462,7 @@ fn aggregator_transaction(accounts: &[AccountWithMetadata], instruction: &[u32])
 ///
 /// The figure P1 is actually about. Body-plus-read is not it: the dispatcher, the
 /// validator, the instruction's decode and the `SpelOutput` wrapping are between
-/// 188,500 and 289,099 cycles depending on the mode, and none of them is reachable
+/// 188,500 and 289,100 cycles depending on the mode, and none of them is reachable
 /// by calling a function — only by running the program.
 ///
 /// One assertion over all three rather than one each, so a pin bump that moves
@@ -690,7 +690,7 @@ fn counting_the_whole_transaction_closes_the_gap_by_an_order_of_magnitude() {
 /// M3-09 prices it against the `settle` body, which is the right figure for
 /// comparing modes and the wrong one for scoping the work: a precompile touches
 /// neither the input read nor the dispatch and wrapping around the body, and those
-/// are 465,105 cycles of a pull settlement. So the reduction it buys on a
+/// are 477,172 cycles of a pull settlement. So the reduction it buys on a
 /// transaction is a fraction of what the body figures suggest.
 ///
 /// Like every difference between a transaction and a body here, this subtracts a

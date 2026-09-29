@@ -87,6 +87,7 @@ fn every_number() -> Vec<u32> {
     numbers.extend(
         [
             OpenError::OwnerDidNotSign,
+            OpenError::OwnerUnowned,
             OpenError::AlreadyOpen,
             OpenError::OrderAccountUnusable,
             OpenError::PairMismatch,
