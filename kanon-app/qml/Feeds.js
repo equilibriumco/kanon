@@ -210,19 +210,20 @@ function summary(statuses) {
 }
 
 // The verification refusals, 601 to 609, as the aggregator numbers them
-// (aggregator-program/src/submit.rs, verify_code) and verifier-core's
-// VerifyError describes them. Every other code (the 4xx decode, 5xx signature
-// and 7xx publish families) is shown as its number and the module's error text.
+// (aggregator-program/src/submit.rs, verify_code). The module's `error` says
+// what went wrong, with its numbers; `check` here only says where to look.
+// Every other code (the 4xx decode, 5xx signature and 7xx publish families) is
+// shown as its number and the module's error text.
 var REFUSALS = {
-    601: { cause: "Unauthorised signer", check: "A package was signed by an address outside the feed's registered signer set." },
-    602: { cause: "Threshold not met", check: "Fewer distinct authorised signers than the feed requires: how many registered signers the gateway is serving." },
-    603: { cause: "Timestamp mismatch", check: "The packages do not all describe the same moment; look at whoever assembled the payload." },
-    604: { cause: "Too many packages", check: "The payload carries more packages for this feed than verification will recover." },
-    605: { cause: "Stale package", check: "A package is older than the feed's maxAge: whether the gateway is serving current rounds, and the chain clock against the package's." },
-    606: { cause: "Future package", check: "A package is dated further ahead than clock skew allows: a signer's clock, or the chain's." },
-    607: { cause: "Asset mismatch", check: "The feed is registered against a different asset pair than expected." },
-    608: { cause: "Value out of range", check: "A package carries a zero, negative or over-wide value for this feed." },
-    609: { cause: "Scaling out of range", check: "The agreed price cannot be represented on the price account's scale." }
+    601: { cause: "Unauthorised signer", check: "Check that the gateway's signers are the ones registered for the feed." },
+    602: { cause: "Threshold not met", check: "Check how many of the registered signers the gateway is serving." },
+    603: { cause: "Timestamp mismatch", check: "Check whoever assembled the payload." },
+    604: { cause: "Too many packages", check: "Check whoever assembled the payload." },
+    605: { cause: "Stale package", check: "Check that the gateway is serving current rounds, and the chain clock against the package's." },
+    606: { cause: "Future package", check: "Check a signer's clock, and the chain's." },
+    607: { cause: "Asset mismatch", check: "Check the pair the feed is registered with." },
+    608: { cause: "Value out of range", check: "Check which signer served the value." },
+    609: { cause: "Scaling out of range", check: "Check the feed's registered decimals." }
 };
 
 // The dry-run panel from a DryRun. `outcome` is "verified", "refused" (the

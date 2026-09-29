@@ -1,7 +1,7 @@
 {
   "dry_run_refused": {
     "code": 605,
-    "error": "StalePackage",
+    "error": "a package is older than the feed's registered maxAge",
     "feed": "BTC",
     "verified": false
   },

@@ -16,7 +16,9 @@ use std::time::Duration;
 
 use aggregator_program::kanon_idl::OraclePriceAccount;
 use aggregator_program::verifier_core::backend::SignerAddress;
+use aggregator_program::verifier_core::error::VerifyError;
 use aggregator_program::verifier_core::feed::AssetPair;
+use aggregator_program::verifier_core::time::TimeError;
 use aggregator_program::{FeedAccount, SubmitError};
 use borsh::BorshDeserialize as _;
 use kanon_sdk::push::ReadError;
@@ -59,9 +61,9 @@ fn endpoint(
         ));
     }
     let program = kanon_chain::submit::program_id(program_id)
-        .ok_or_else(|| format!("{program_id:?} is not a 64-hex-digit program id"))?;
+        .ok_or_else(|| format!("`{program_id}` is not a 64-hex-digit program id"))?;
     let feed_id = kanon_chain::padded_feed_id(feed)
-        .ok_or_else(|| format!("the feed id {feed:?} is longer than 32 bytes"))?;
+        .ok_or_else(|| format!("the feed id `{feed}` is longer than 32 bytes"))?;
     Ok((program, feed_id))
 }
 
@@ -112,6 +114,63 @@ fn unavailable(feed: &str, verdict: &str, error: Option<String>) -> FeedStatus {
     }
 }
 
+/// Why the clock could not be read, for the operator reading the dashboard.
+fn clock_problem(error: TimeError) -> &'static str {
+    match error {
+        TimeError::Missing => "the clock account was not supplied",
+        TimeError::WrongAccount => "the account read is not the pinned clock account",
+        TimeError::Undecodable => "the clock account's data is not a clock, or is truncated",
+        TimeError::Unavailable => "the clock reads zero, which LEZ uses for no valid time",
+    }
+}
+
+/// Why a payload did not verify, in words, beside the aggregator's code.
+///
+/// Exhaustive over the top level, so a new cause does not compile until it has a
+/// sentence. The four wrapping variants name their family and the inner cause's
+/// name; the code already identifies that cause exactly.
+fn refusal(error: VerifyError) -> String {
+    match error {
+        VerifyError::Malformed(cause) => format!("the payload is malformed ({cause:?})"),
+        VerifyError::InvalidSignature(cause) => {
+            format!("a signature is malformed or recovers to no key ({cause:?})")
+        }
+        VerifyError::InvalidConfig(cause) => {
+            format!("the feed's registered configuration is unusable ({cause:?})")
+        }
+        VerifyError::NoClock(cause) => {
+            format!("no trustworthy clock: {}", clock_problem(cause))
+        }
+        VerifyError::UnauthorisedSigner => {
+            "a package was signed by an address outside the registered signer set".to_owned()
+        }
+        VerifyError::ThresholdNotMet { met, required } => {
+            format!("{met} authorised signers, and the feed requires {required}")
+        }
+        VerifyError::TimestampMismatch { expected, found } => {
+            format!("the packages describe different moments: {expected} ms and {found} ms")
+        }
+        VerifyError::TooManyPackages { max } => {
+            format!("more packages for this feed than the {max} verification will recover")
+        }
+        VerifyError::StalePackage => {
+            "a package is older than the feed's registered maxAge".to_owned()
+        }
+        VerifyError::FuturePackage => {
+            "a package is dated further ahead of the chain's clock than skew allows".to_owned()
+        }
+        VerifyError::AssetMismatch => {
+            "the feed is registered against a different asset pair".to_owned()
+        }
+        VerifyError::ValueOutOfRange => {
+            "a package carries a zero, negative or over-wide value".to_owned()
+        }
+        VerifyError::ScalingOutOfRange => {
+            "the agreed price cannot be represented on the price account's scale".to_owned()
+        }
+    }
+}
+
 /// What the chain holds for `feed` now. See the contract's `feed_status`.
 pub fn feed_status(sequencer_url: &str, program_id: &str, feed: &str) -> FeedStatus {
     let (program, feed_id) = match endpoint(sequencer_url, program_id, feed) {
@@ -144,8 +203,19 @@ async fn read_status(
         }
     };
 
+    // All three addresses follow from the arguments alone, so the reads go out at
+    // once: one TIMEOUT in the worst case rather than three, on the host's
+    // dispatch thread. The answers are still taken in this order, so a feed
+    // nobody registered is `unregistered` whatever the other two reads did.
     let feed_account_id = aggregator_program::feed_account_id(&program, &feed_id);
-    let feed_account = read(*feed_account_id.value()).await?;
+    let clock_id = kanon_sdk::clock_account_id();
+    let price_id = aggregator_program::price_account_id_for_feed(&program, &feed_id);
+    let (feed_account, clock_account, price_account) = tokio::join!(
+        read(*feed_account_id.value()),
+        read(*clock_id.value()),
+        read(*price_id.value())
+    );
+    let feed_account = feed_account?;
     if feed_account.data.as_ref().is_empty() {
         return Ok(unavailable(feed, "unregistered", None));
     }
@@ -175,14 +245,17 @@ async fn read_status(
         error: None,
     };
 
-    let clock_id = kanon_sdk::clock_account_id();
-    let clock_account = read(*clock_id.value()).await?;
-    let clock = LezClock::from_account(clock_id.value(), clock_account.data.as_ref())
-        .map_err(|error| format!("the chain's clock account cannot be read: {error:?}"))?;
+    let clock_account = clock_account?;
+    let clock =
+        LezClock::from_account(clock_id.value(), clock_account.data.as_ref()).map_err(|error| {
+            format!(
+                "the chain's clock account cannot be read: {}",
+                clock_problem(error)
+            )
+        })?;
     status.now_ms = Some(int(clock.timestamp_ms()));
 
-    let price_id = aggregator_program::price_account_id_for_feed(&program, &feed_id);
-    let price_account = read(*price_id.value()).await?;
+    let price_account = price_account?;
 
     // Shown whenever the account decodes, fresh or not: a stale price is exactly
     // what an operator opens the dashboard to see.
@@ -340,7 +413,7 @@ async fn run_dry(
                 timestamp_ms: None,
                 signers: None,
                 code: Some(i64::from(SubmitError::Verify(error).code())),
-                error: Some(format!("{error:?}")),
+                error: Some(refusal(error)),
             },
         },
     )

@@ -63,7 +63,7 @@ serde_json = "1"
 # The relayer's loop is async and runs on a thread of its own, so the module owns
 # a runtime for it and a one-shot channel to stop it with. The relayer's own
 # version and features, so the lockfile gains nothing.
-tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros"] }
 
 # Where the relayer's structured logs go once it runs inside a host rather than
 # as the daemon, which installs its own subscriber in `main`.

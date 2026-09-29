@@ -63,6 +63,13 @@ Rectangle {
 
     // One round: every feed read once. A round still in flight is not doubled
     // unless `restart`, which abandons it.
+    //
+    // `reading` cannot stick, because every call answers: `callModuleAsync` fires
+    // its callback with a timeout error when no reply arrives within `timeoutMs`
+    // (30 s, passed in `call` above), and its contract is that the callback fires
+    // even when the module never appears (LogosQmlBridge.cpp in logos-view-module).
+    // So a round ends within 30 s whatever the module does, and a failed read
+    // arrives as `callError` and is shown as unavailable.
     function refresh(restart) {
         if (reading && !restart)
             return;

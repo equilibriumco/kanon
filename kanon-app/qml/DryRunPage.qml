@@ -55,7 +55,7 @@ Item {
             Layout.maximumWidth: 760
             wrapMode: Text.WordWrap
             color: Theme.palette.textSecondary
-            text: qsTr("Fetch the latest signed payload from a RedStone gateway and verify it the way a pull-mode program would, against the feed's registration and the chain's clock. Nothing is sent to the chain.")
+            text: qsTr("Fetch the latest signed payload from a RedStone gateway and verify it the way a pull-mode program would, against the feed's registration and the chain's clock. Nothing is sent to the chain. The payload is fetched from the gateway named here, which sees this machine's address, as it would for a pull-mode consumer fetching at read time.")
         }
 
         RowLayout {
@@ -120,7 +120,7 @@ Item {
                    ? qsTr("Would be refused · chain code %1 · %2").arg(page.result.code).arg(page.result.cause)
                    : ""
             message: page.result && page.result.outcome === "refused"
-                     ? [page.result.check, page.result.detail].filter(function (t) { return t; }).join("\n")
+                     ? [page.result.detail, page.result.check].filter(function (t) { return t; }).join("\n")
                      : ""
         }
 

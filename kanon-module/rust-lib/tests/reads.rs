@@ -86,6 +86,11 @@ struct Sequencer {
 /// table answers LEZ's default account, as the sequencer does for an address
 /// nothing has written.
 fn sequencer(accounts: BTreeMap<[u8; 32], Account>) -> Sequencer {
+    sequencer_after(accounts, std::time::Duration::ZERO)
+}
+
+/// As [`sequencer`], answering each request only after `delay`.
+fn sequencer_after(accounts: BTreeMap<[u8; 32], Account>, delay: std::time::Duration) -> Sequencer {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     let table: Arc<Mutex<BTreeMap<String, serde_json::Value>>> = Arc::new(Mutex::new(
@@ -154,6 +159,7 @@ fn sequencer(accounts: BTreeMap<[u8; 32], Account>) -> Sequencer {
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
                         answer.len()
                     );
+                    tokio::time::sleep(delay).await;
                     let _ = stream.write_all(response.as_bytes()).await;
                 });
             }
@@ -286,6 +292,23 @@ fn a_published_feed_reads_as_its_registration_and_its_price() {
     assert_eq!(s["age_ms"], 5_000, "{s}");
     assert_eq!(s["verdict"], "fresh", "{s}");
     assert!(s.get("error").is_none(), "{s}");
+}
+
+#[test]
+fn a_feeds_three_accounts_are_read_at_once() {
+    // Each answer takes two seconds. Read one after another, the feed account,
+    // the clock and the price account take six; read at once, about two. The
+    // bound sits between, so the test fails if the reads are serialised again.
+    let delay = std::time::Duration::from_secs(2);
+    let chain = sequencer_after(published_chain(SIGNED_AT + 5_000), delay);
+    let started = std::time::Instant::now();
+    let s = status(&chain.url);
+    let took = started.elapsed();
+    assert_eq!(s["verdict"], "fresh", "{s}");
+    assert!(
+        took < delay * 2,
+        "three reads took {took:?}, so they ran one after another"
+    );
 }
 
 #[test]
