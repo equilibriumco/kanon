@@ -100,14 +100,14 @@ Item {
                 label: qsTr("Fresh")
                 value: page.summary.fresh + " " + qsTr("of %1 feeds").arg(page.summary.total)
                 caption: qsTr("Within the registered maxAge")
-                severity: page.summary.fresh === page.summary.total ? "success" : ""
+                severity: page.summary.fresh === page.summary.total ? StatCard.Success : StatCard.None
             }
             StatCard {
                 Layout.fillWidth: true
                 label: qsTr("Need attention")
                 value: String(page.summary.attention)
                 caption: qsTr("Stale, unpublished, unregistered or unreadable")
-                severity: page.summary.attention > 0 ? "warning" : ""
+                severity: page.summary.attention > 0 ? StatCard.Warning : StatCard.None
             }
             StatCard {
                 Layout.fillWidth: true
@@ -131,7 +131,11 @@ Item {
                     cellDelegate: Component {
                         ColumnLayout {
                             spacing: 0
-                            LogosText { text: (rowItem ? rowItem.feed : ""); font.weight: Theme.typography.weightBold }
+                            LogosText {
+                                objectName: rowItem ? "feed-" + rowItem.feed : ""
+                                text: (rowItem ? rowItem.feed : "")
+                                font.weight: Theme.typography.weightBold
+                            }
                             LogosText {
                                 text: (rowItem ? rowItem.pair : "")
                                 font.pixelSize: Theme.typography.secondaryText

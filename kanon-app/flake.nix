@@ -17,7 +17,11 @@
       inputs.logos-module-builder.follows = "logos-module-builder";
     };
 
-    # The host Logos ships, for M4-21's load test. Its latest stable release.
+    # The host Logos ships, for M4-21's load test. Its latest stable release,
+    # pinned rather than tracked: its design system is what the test checks the
+    # view against. Only that test uses it, but it brings Basecamp's whole graph
+    # into flake.lock, so a Basecamp bump is a six-figure lockfile diff that is
+    # almost all noise.
     logos-basecamp.url = "github:logos-co/logos-basecamp/0.3.0";
   };
 
@@ -84,13 +88,17 @@
 
         timeout 300 node ${./tests/dashboard.mjs} --ci "$PWD/basecamp.sh" --verbose \
           2>&1 | tee $out/test.log
-        grep -q "0 failed" $out/test.log
+        # Anchored: "10 failed" contains "0 failed". @diogofriggo on #96.
+        grep -qE '(^| )0 failed' $out/test.log
 
         # As Basecamp's own suite does: a QML expression that threw is a bug even
-        # when every assertion passed.
-        if grep -nE "(TypeError|ReferenceError|SyntaxError):|Unable to assign|is not a function" "$APP_LOG" \
-             | grep -i kanon; then
-          echo "FAIL: the dashboard logged QML script errors" >&2
+        # when every assertion passed. Over the whole log, not only lines naming
+        # the dashboard: an error raised inside a Logos.* control through one of
+        # its bindings names the control. Basecamp's own log carries none of these
+        # on a clean run. "is not a type" is what a control missing from
+        # Basecamp's design system produces.
+        if grep -nE "(TypeError|ReferenceError|SyntaxError):|Unable to assign|is not a function|is not a type|Cannot read property" "$APP_LOG"; then
+          echo "FAIL: the app logged QML script errors" >&2
           exit 1
         fi
       '';

@@ -68,7 +68,7 @@ Item {
                                    .arg(page.row.observed)
                                    .arg(typeof page.status.now_ms === "number" ? Feeds.utcTime(page.status.now_ms) : "—")
                              : ""
-                    severity: page.status.verdict === "stale" ? "warning" : ""
+                    severity: page.status.verdict === "stale" ? StatCard.Warning : StatCard.None
                 }
                 StatCard {
                     Layout.fillWidth: true

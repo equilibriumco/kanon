@@ -100,8 +100,21 @@ async function objectNamed(app, name) {
 // for the dashboard's own controls, so a Basecamp control that shares a label
 // ("Back", "Connection") cannot take the click, and visible so a page further
 // down the stack cannot either.
-async function press(app, value, property = "objectName") {
+//
+// `only` requires exactly one visible match, for the one control that is not
+// ours and so has no object name: Basecamp's sidebar tile, found by its text.
+async function press(app, value, property = "objectName", { only = false } = {}) {
   const found = await app.findByProperty(property, value);
+  if (only) {
+    const visible = [];
+    for (const match of found.matches || []) {
+      const props = await app.getProperties(match.id);
+      if ((props.properties || []).some((p) => p.name === "visible" && p.value === true))
+        visible.push(match);
+    }
+    if (visible.length !== 1)
+      throw new Error(`${visible.length} visible objects with ${property} ${JSON.stringify(value)}, not exactly one`);
+  }
   for (const match of found.matches || []) {
     const props = await app.getProperties(match.id);
     const visible = (props.properties || []).find((p) => p.name === "visible");
@@ -132,7 +145,7 @@ test("the overview opens on the feeds", async (app) => {
   if (process.env.KANON_IN_BASECAMP === "1") {
     // The sidebar tile is the app's display name, from its metadata.json. Its
     // launcher list fills asynchronously, so the tile is waited for, not assumed.
-    await app.waitFor(async () => press(app, "Kanon Feeds", "text"),
+    await app.waitFor(async () => press(app, "Kanon Feeds", "text", { only: true }),
       { timeout: 30000, interval: 1000, description: "Kanon Feeds in Basecamp's sidebar" });
   }
   await app.waitFor(
@@ -157,7 +170,7 @@ test("each feed reads as the state the chain holds it in", async (app) => {
 });
 
 test("a feed's detail shows its registration and its signers", async (app) => {
-  await press(app, "BTC", "text");
+  await press(app, "feed-BTC");
   await app.waitFor(
     async () => expectShown(app, ["Feeds / BTC", "Published price", "Registration", "Q64.64 1158805211198926588953539"]),
     { timeout: 5000, description: "BTC's detail" },
