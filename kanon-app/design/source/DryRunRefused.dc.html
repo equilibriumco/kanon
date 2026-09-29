@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pull dry run, refused</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#171717;font-family:'Public Sans',sans-serif;color:#FFFFFF}
+a{color:#ED7B58}a:hover{color:#F55702}
+</style>
+</helmet>
+<div style="width: 1280px; height: 560px; box-sizing: border-box; padding: 32px 40px; display: flex; flex-direction: column; gap: 20px; background: #171717; color: #FFFFFF; font-family: 'Public Sans', sans-serif;">
+  <div style="font-size: 12px; color: #A4A4A4;">Dry run · same form, a payload that would be refused</div>
+
+  <div style="padding: 24px; background: #1C1C1C; border: 1px solid rgba(251,55,72,0.4); border-radius: 8px; display: flex; flex-direction: column; gap: 20px;">
+    <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+      <div style="display: flex; align-items: center; gap: 12px;">
+        <span style="display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 999px; background: rgba(251,55,72,0.12);">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FF736A" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </span>
+        <div style="display: flex; flex-direction: column; gap: 2px;">
+          <div style="font-size: 16px; font-weight: 700;">Would be refused</div>
+          <div style="font-size: 12px; color: #A4A4A4;">A pull-mode program given this payload now would reject it.</div>
+        </div>
+      </div>
+      <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 2px;">
+        <div style="font-size: 12px; color: #A4A4A4;">Chain code</div>
+        <div style="font-size: 24px; font-weight: 700; font-family: monospace; color: #FF736A;">605</div>
+      </div>
+    </div>
+    <div style="display: grid; grid-template-columns: 160px 1fr; row-gap: 12px; column-gap: 16px; font-size: 14px;">
+      <div style="color: #A4A4A4;">Cause</div><div><strong>Stale package.</strong> A package is older than the feed's registered maxAge of 60 s.</div>
+      <div style="color: #A4A4A4;">What to check</div><div>Whether the gateway is serving current rounds, and the chain clock's time against the package's.</div>
+      <div style="color: #A4A4A4;">Same as</div><div>The code the aggregator answers a submission of this payload with, and <span style="font-family: monospace;">kanon dry-run --json</span>'s <span style="font-family: monospace;">chain_code</span>.</div>
+    </div>
+  </div>
+
+  <div style="padding: 14px 16px; border: 1px solid rgba(254,188,46,0.4); background: rgba(254,188,46,0.06); border-radius: 8px; font-size: 14px; display: flex; gap: 12px; align-items: center;">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FEBC2E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+    <span>Could not check at all, for example an unreachable gateway: no code, and the reason in its place. A refusal says the payload is wrong; this says nothing was checked.</span>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":560}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

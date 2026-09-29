@@ -40,6 +40,8 @@ mod generated {
 }
 pub use generated::*;
 
+mod reads;
+
 /// Why a run ended, in the vocabulary `Status.stopped` and the `stopped` event use.
 fn stop_reason(outcome: &RunOutcome) -> &'static str {
     if outcome.stopped_on_request {
@@ -262,6 +264,26 @@ impl KanonRelayerModule for KanonRelayer {
             last_verdict: state.last_verdict.map(str::to_owned),
             stopped: state.stopped.map(str::to_owned),
         }
+    }
+
+    fn feed_status(
+        &mut self,
+        sequencer_url: String,
+        program_id: String,
+        feed: String,
+    ) -> FeedStatus {
+        reads::feed_status(&sequencer_url, &program_id, &feed)
+    }
+
+    fn dry_run(
+        &mut self,
+        sequencer_url: String,
+        program_id: String,
+        feed: String,
+        gateway: String,
+        data_service: String,
+    ) -> DryRun {
+        reads::dry_run(&sequencer_url, &program_id, &feed, &gateway, &data_service)
     }
 
     fn about_to_unload(&mut self) -> logos_rust_sdk::Shutdown {

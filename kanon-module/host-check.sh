@@ -100,6 +100,15 @@ answer=$(call version)
 expect "$answer" 'r["status"] == "ok" and r["result"] == "0.1.0"'
 ok "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["result"])' "$answer")"
 
+step "feed_status answers through the host, and says why it cannot read"
+# No chain here: the closed port stands in for a sequencer that is down. What
+# this shows is that the dashboard's read is in the package, reachable through
+# the host's call path, and fails the way the contract says: a status whose
+# verdict is `unavailable` and whose `error` says why, not a failed call.
+answer=$(call feed_status "http://127.0.0.1:$port" 9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7 BTC)
+expect "$answer" 'r["status"] == "ok" and r["result"]["verdict"] == "unavailable" and r["result"]["error"]'
+ok
+
 step "validate_config accepts a good configuration"
 expect "$(call validate_config "$config")" 'r["result"]["success"] is True'
 ok

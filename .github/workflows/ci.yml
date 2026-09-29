@@ -837,3 +837,31 @@ jobs:
 
       - name: Host check
         run: nix run ./kanon-module#host-check
+
+  # The Basecamp mini-app (U2) in the builder's own host, reading through the
+  # real kanon_relayer module from a sequencer and a gateway on loopback. What
+  # they serve, and what the unit tests read, is written by the module's
+  # `the_dashboards_fixtures_are_what_the_module_answers`, which `module` runs,
+  # so the two layers cannot drift apart unnoticed.
+  mini-app:
+    name: mini-app
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            extra-substituters = https://cache.nix.logos.co/public
+            extra-trusted-public-keys = public:l4HrXgL4nw246+LBh2SOJyhz64BoGegOYLheT/iIAPU=
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Presentation logic against the module's answers
+        run: node --test 'kanon-app/tests/unit/*.test.mjs'
+
+      - name: The dashboard in a Logos host
+        run: nix build ./kanon-app#integration-test -L

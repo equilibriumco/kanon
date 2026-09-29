@@ -116,3 +116,140 @@ impl From<VerifiedFeed> for Price {
         }
     }
 }
+
+/// A `Q64.64` fixed-point value in decimal.
+///
+/// Rendered rather than approximated through a float: the fractional part is
+/// taken digit by digit, so what is printed is the stored value and not the
+/// nearest `f64` to it. Eighteen digits, which is past what any feed's decimals
+/// carry.
+///
+/// Here rather than in `kanon-cli`, where it started, so the CLI and the Logos
+/// module's dashboard render a price one way.
+#[must_use]
+pub fn decimal(raw: u128) -> String {
+    const DIGITS: u32 = 18;
+    let whole = raw >> 64;
+    let mut fraction = raw & ((1_u128 << 64) - 1);
+
+    let mut out = String::new();
+    for _ in 0..DIGITS {
+        fraction *= 10;
+        out.push(char::from_digit(u32::try_from(fraction >> 64).unwrap_or(0), 10).unwrap_or('0'));
+        fraction &= (1_u128 << 64) - 1;
+    }
+    let trimmed = out.trim_end_matches('0');
+    if trimmed.is_empty() {
+        whole.to_string()
+    } else {
+        format!("{whole}.{trimmed}")
+    }
+}
+
+/// A `Q64.64` price in decimal, rounded to `decimals` places, trailing zeros
+/// dropped.
+///
+/// What a person reads a price as. [`decimal`] renders the stored value exactly,
+/// which for a RedStone value is not the number that was signed: `62818.95637347`
+/// at eight decimals is stored as `62818.956373469999999999...`, because a tenth
+/// has no exact binary form. Rounded to the feed's own decimals it is the signed
+/// number again. Rounded to nearest, halves up, and not truncated: truncating
+/// would read `...346`, one unit short.
+///
+/// Only the fractional part is scaled, so nothing overflows for any `decimals` a
+/// feed can register: at most [`MAX_DECIMALS`], 19, which a feed configuration
+/// refuses to exceed (`DecimalsOutOfRange`). The fraction is below 2^64 and
+/// 10^19 below 2^64, so their product is below 2^128. Anything above is rendered
+/// at 19 places, which no registered feed can ask for.
+///
+/// [`MAX_DECIMALS`]: verifier_core::value::MAX_DECIMALS
+#[must_use]
+pub fn decimal_at(raw: u128, decimals: u8) -> String {
+    let places = decimals.min(verifier_core::value::MAX_DECIMALS);
+    let scale = 10_u128.pow(u32::from(places));
+    let mut whole = raw >> 64;
+    let fraction = raw & ((1_u128 << 64) - 1);
+    // Round to nearest: add half a unit of 2^64 before shifting back down.
+    let mut digits = (fraction * scale + (1_u128 << 63)) >> 64;
+    if digits == scale {
+        // The fraction rounded up to a whole unit.
+        whole += 1;
+        digits = 0;
+    }
+    if decimals == 0 || digits == 0 {
+        return whole.to_string();
+    }
+    let places = usize::from(places);
+    let text = format!("{digits:0places$}");
+    format!("{whole}.{}", text.trim_end_matches('0'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decimal;
+
+    #[test]
+    fn a_q64_64_renders_as_the_value_stored_rather_than_the_nearest_float() {
+        assert_eq!(decimal(0), "0");
+        assert_eq!(decimal(1_u128 << 64), "1");
+        assert_eq!(decimal(3_u128 << 63), "1.5");
+        // A tenth is not representable in binary, so this is the exact value the
+        // account holds rather than "0.1" -- which is the point of rendering it
+        // digit by digit instead of through an `f64`.
+        let tenth = (1_u128 << 64) / 10;
+        assert_eq!(
+            decimal(tenth),
+            "0.099999999999999999",
+            "the stored value, computed rather than guessed at"
+        );
+        assert_ne!(
+            decimal(tenth),
+            "0.1",
+            "rounding to the nearest float is what this renderer exists to avoid"
+        );
+    }
+
+    #[test]
+    fn a_price_rounded_to_its_feeds_decimals_is_the_number_that_was_signed() {
+        // Expected values computed in Python's `decimal` at 80 digits, rounding
+        // half up, not with this function.
+        use super::decimal_at;
+        // The committed RedStone capture's medians, at eight decimals.
+        assert_eq!(
+            decimal_at(1_158_805_211_198_926_588_953_539, 8),
+            "62818.95637347"
+        );
+        assert_eq!(decimal_at(34_613_043_685_357_248_865_818, 8), "1876.376858");
+        assert_eq!(decimal_at(1_391_991_331_598_422_620_028, 8), "75.46000129");
+        // A tenth comes back as a tenth, which `decimal` cannot give.
+        assert_eq!(decimal_at((1_u128 << 64) / 10, 8), "0.1");
+        // Rounding that carries into the whole part.
+        assert_eq!(decimal_at((1_u128 << 64) - 1, 8), "1");
+        // Halves round up, at no decimals too.
+        assert_eq!(decimal_at(3_u128 << 63, 0), "2");
+        assert_eq!(decimal_at(0, 8), "0");
+        assert_eq!(decimal_at(1_u128 << 64, 8), "1");
+    }
+
+    #[test]
+    fn rounding_is_not_truncation() {
+        // Truncating BTC's stored value at eight places reads one unit short.
+        use super::{decimal, decimal_at};
+        let btc = 1_158_805_211_198_926_588_953_539_u128;
+        assert!(
+            decimal(btc).starts_with("62818.95637346"),
+            "{}",
+            decimal(btc)
+        );
+        assert_eq!(decimal_at(btc, 8), "62818.95637347");
+    }
+
+    #[test]
+    fn the_nineteenth_place_a_feed_can_register_is_rendered() {
+        // Python `decimal` at 100 digits, halves up. Both differ at 18 places,
+        // where the smallest fraction reads 0 and the largest rounds up to 1.
+        use super::decimal_at;
+        assert_eq!(decimal_at(1, 19), "0.0000000000000000001");
+        assert_eq!(decimal_at((1_u128 << 64) - 1, 19), "0.9999999999999999999");
+    }
+}

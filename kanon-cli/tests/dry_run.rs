@@ -159,18 +159,24 @@ fn a_payload_that_meets_the_registered_threshold_verifies() {
     let printed = stdout(&output);
     assert!(printed.contains("verified   yes"), "{printed}");
 
-    // The median of the capture's five BTC values is 77772.695, and this is not
-    // that. It is not meant to be: 77772.695 has no exact binary representation,
-    // so converting 7777269500000 at eight decimals to `Q64.64` truncates and the
-    // stored value is strictly below it. What is printed is the value on the
-    // account, digit by digit, which is the whole reason `decimal` does not go
+    // The median of the capture's five BTC values is 77772.695, and that is the
+    // price line: rounded to the feed's eight registered places, it is the number
+    // that was signed. The stored value is not that. 77772.695 has no exact binary
+    // representation, so converting 7777269500000 at eight decimals to `Q64.64`
+    // truncates and the stored value is strictly below it; the `(exact)` line
+    // prints it digit by digit, which is the whole reason `decimal` does not go
     // through an `f64`.
     //
     // Computed rather than pasted back from a failing run:
     //   raw   = 7777269500000 * 2^64 / 10^8 = 1434653000587670476417925
     //   frac  = raw mod 2^64, taken a digit at a time
+    //   at 8  = Python `decimal`, halves up: 77772.695
     assert!(
-        printed.contains("77772.694999999999999999"),
+        printed.contains("price      77772.695\n"),
+        "the price at the registered decimals: {printed}"
+    );
+    assert!(
+        printed.contains("77772.694999999999999999 (exact)"),
         "the exact stored value, not the decimal it was scaled from: {printed}"
     );
     assert!(

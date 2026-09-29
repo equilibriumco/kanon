@@ -1,27 +1,70 @@
-# `kanon-app`: the Basecamp mini-app
+# Kanon Feeds: the Basecamp mini-app (U2)
 
-The off-chain feed dashboard (RFP-020 Usability 2), built in M4-19 to M4-21
-against the Figma designs from M4-18.
+The off-chain feed dashboard (RFP-020 Usability 2, M4-19 to M4-21), built from
+the M4-18 designs in [`design/`](design/README.md). It is a QML-only `ui_qml`
+module over the `kanon_relayer` core module. It reimplements no part of verification: the module composes
+`kanon-sdk`'s reads and `kanon_sdk::pull::verify`, which is what a consumer
+program runs. It is read-only: no key, no transaction, no relayer running.
 
-Not a cargo crate, which is why this directory holds a README rather than a
-`Cargo.toml`: it is a Logos mini-app that loads in Basecamp, and it talks to the
-chain through `kanon-sdk` rather than reimplementing any part of the
-verification or submission path.
+- **Feeds.** The five F7 feeds, each with its price at the feed's decimals, when it
+  was observed, its age against `maxAge`, its quorum and the push-mode verdict a
+  consumer program would get. The page refreshes every 10 s.
+- **Feed detail.** The published price and its exact Q64.64 value, the
+  registration, and the signer set.
+- **Pull dry run.** Fetches a gateway's latest payload and verifies it the way a
+  pull-mode program would. The answer is one of three: *would verify*, *would be
+  refused* (with the aggregator's own code), or *could not check*.
+- **Connection.** One sequencer and aggregator at a time. The app remembers them.
 
-## What it has to show
+Every read is `kanon_relayer.feed_status` or `kanon_relayer.dry_run` (see
+`kanon-module/rust-lib/kanon_relayer.lidl`). The view has no network of its own.
 
-Per feed, for the push aggregator: the live price, the configured signer set,
-the current M-of-N threshold, the latest data-package timestamp, and how stale
-that makes the feed.
+## Who can reach the network through it
 
-Plus a **public-mode pull dry-run panel** (M4-20): fetch a signed payload from
-the RedStone DDL for a chosen `(dataServiceId, feedId)` and show what the pull
-library would return on-chain, the verified price and timestamp or the typed
-error, without sending a consumer transaction. The RFP asks for this so
-developers can exercise the pull path before committing to it, and the same
-dry-run is available from the CLI (M4-16).
+A Basecamp view has no network, which is why every read goes through
+`kanon_relayer`. That module's two reads make requests to the sequencer and
+gateway they are given. Logos's inter-module access policy is off by default,
+so any module the host has loaded can call them, not only this app. What they
+can send is narrow: a `getAccount` call, and a GET for one data service's latest
+packages, with the id held to letters, digits and dashes. Responses are
+decoded, never passed back raw. The gateway sees the machine's address.
 
-## Before writing any of it
+To let only this app call the module, start the host with a policy naming it
+(Basecamp's `--access-policy`, or `LOGOS_ACCESS_POLICY`):
 
-M4-18 produces the Figma designs and is a deliverable in its own right
-(Supportability 7). The dashboard is built from those, not ahead of them.
+```sh
+LogosBasecamp --access-policy \
+  '{"version":1,"mode":"enforce","restrictions":{"kanon_relayer":{"allowedCallers":["kanon_ui"]}}}'
+```
+
+The bare `enforce` mode is not enough on its own. Basecamp derives its
+allow-list from core modules' dependencies, and a `ui_qml` module is not
+tracked as one, so this app would be refused too. Basecamp's README gives that
+as the reason the policy is off by default.
+
+## Run
+
+```sh
+nix run ./kanon-app                         # standalone, with kanon_relayer loaded
+nix build ./kanon-app#lgx                   # the package Basecamp installs
+```
+
+## Test
+
+```sh
+node --test 'kanon-app/tests/unit/*.test.mjs'  # Feeds.js against the module's answers
+nix build ./kanon-app#integration-test -L   # the app in a Logos host, real module
+```
+
+Nothing under `tests/` is hand-written data. `tests/fixtures/module-answers.json`
+and the generated block in `tests/dashboard.mjs` are written by kanon-module's
+`the_dashboards_fixtures_are_what_the_module_answers`, and that test fails if
+they go stale. Regenerate them with:
+
+```sh
+KANON_BLESS=1 cargo test --manifest-path kanon-module/rust-lib/Cargo.toml --test reads the_dashboards
+```
+
+The integration test serves that chain from a sequencer on loopback. It then
+checks each feed's state, the detail page, a verified dry run, and that a
+sequencer that goes down leaves no price on screen.

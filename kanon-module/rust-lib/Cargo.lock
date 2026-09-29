@@ -2164,11 +2164,21 @@ dependencies = [
 name = "kanon_relayer_module"
 version = "0.1.0"
 dependencies = [
+ "aggregator-program",
+ "base64 0.22.1",
+ "borsh",
+ "bs58",
+ "hex",
+ "k256",
+ "kanon-chain",
  "kanon-relayer",
+ "kanon-sdk",
+ "lee_core",
  "logos-rust-sdk",
  "serde_json",
  "tokio",
  "tracing-subscriber 0.3.23",
+ "verifier-core",
 ]
 
 [[package]]
