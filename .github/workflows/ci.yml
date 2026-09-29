@@ -22,6 +22,43 @@
 #                 verifies and publishes across it (`e2e/`, its own workspace)
 #   module        the relayer as a Logos Core module builds, passes its tests,
 #                 and runs in a headless `logoscore` (`kanon-module/`, nix)
+#
+# Where the jobs run. Two repository variables, both optional:
+#
+#   RUNNER            the label every job runs on. This repository sets
+#                     `self-hosted`. Unset, jobs run on GitHub's
+#                     `ubuntu-24.04`, so a copy of these workflows elsewhere
+#                     needs no edit. guardrails.yml, lgs-build.yml and
+#                     lez-sequencer-image.yml read it too.
+#   SEQUENCER_RUNNER  the label the `sequencer` job alone runs on. This
+#                     repository sets `sequencer`, which one runner carries,
+#                     because the job's container name and ports are fixed and
+#                     two at once on one machine would collide. Unset, the job
+#                     falls back to RUNNER.
+#
+# The pin has a cost: if the runner carrying `sequencer` is offline, the job
+# waits as pending rather than failing. Unset SEQUENCER_RUNNER to run it
+# anywhere until that runner is back.
+#
+# What a self-hosted machine needs, since several runners share one home
+# directory and nothing here installs system packages without asking:
+#
+#   - the runners installed as services (`./svc.sh install <user>` in each
+#     runner directory). Started from a shell, they die with its session.
+#   - `~/.cargo/bin` in each runner's `.path`, and the toolchains preinstalled:
+#     Rust 1.97.1 with clippy, rustfmt and the riscv32im-unknown-none-elf
+#     target, and `stable`. Jobs that install into a shared toolchain at the
+#     same moment corrupt it. Preinstall a Rust bump before it merges.
+#   - libpcsclite-dev, unzip, a C toolchain, pkg-config, clang/libclang,
+#     protobuf-compiler, git, curl, python3, and Docker with the compose plugin.
+#   - Nix with `experimental-features = nix-command flakes` and Logos's cache
+#     (the substituter and key the `module` job names) in /etc/nix/nix.conf.
+#     `install-nix-action` skips its own settings when Nix is already there.
+#
+# Actions that assume a fresh GitHub machine (rust-cache, the guardrails' cache,
+# free-disk-space) run on GitHub's runners only, and the RISC Zero toolchain
+# gets one home per version (.github/actions/risc0-toolchain), for the same
+# shared-home reason.
 name: CI
 
 on:
@@ -635,15 +672,14 @@ jobs:
 
   sequencer:
     name: standalone LEZ sequencer
-    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
-    # One at a time across the repository. The runners share a machine, and this
-    # job's container name (`kanon-lez-sequencer`) and ports (3055, and Bedrock's
-    # 18080, which LEZ's config fixes) are fixed, so a second run would collide
-    # with the first or remove its container. Queued, never cancelled: a
-    # cancelled run would leave its container behind for the next one.
-    concurrency:
-      group: lez-sequencer
-      cancel-in-progress: false
+    # One at a time, on one runner. The self-hosted runners share a machine, and
+    # this job's container name (`kanon-lez-sequencer`) and ports (3055, and
+    # Bedrock's 18080, which LEZ's config fixes) are fixed, so two at once would
+    # collide. `SEQUENCER_RUNNER` names a label only one runner carries, and jobs
+    # queued for a busy runner wait. A concurrency group did this first and could
+    # not: it holds one running and one pending job, and a third arrival cancels
+    # the pending one. Unset, this is the same runner as every other job.
+    runs-on: ${{ vars.SEQUENCER_RUNNER || vars.RUNNER || 'ubuntu-24.04' }}
     # LEZ itself is still never built here: a cold source build ran past 90
     # minutes and was killed, and because a timeout cancels the job before the
     # cache is written it could never warm up, so `lez-sequencer-image.yml`
