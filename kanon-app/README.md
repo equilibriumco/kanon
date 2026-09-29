@@ -54,6 +54,7 @@ nix build ./kanon-app#lgx                   # the package Basecamp installs
 ```sh
 node --test 'kanon-app/tests/unit/*.test.mjs'  # Feeds.js against the module's answers
 nix build ./kanon-app#integration-test -L   # the app in a Logos host, real module
+nix build ./kanon-app#basecamp-test -L      # the same, in Basecamp 0.3.0
 ```
 
 Nothing under `tests/` is hand-written data. `tests/fixtures/module-answers.json`
@@ -68,3 +69,11 @@ KANON_BLESS=1 cargo test --manifest-path kanon-module/rust-lib/Cargo.toml --test
 The integration test serves that chain from a sequencer on loopback. It then
 checks each feed's state, the detail page, a verified dry run, and that a
 sequencer that goes down leaves no price on screen.
+
+It runs in two hosts: the builder's logos-standalone-app, and Basecamp 0.3.0,
+with the packages installed into Basecamp's user directory and the app opened
+from its sidebar. Basecamp resolves every `Logos.*` import from its own copy of
+the design system, which can be older than the builder's. A control only the
+newer copy has compiles in one host and not the other: `LogosStatCard` did,
+which is why `qml/StatCard.qml` exists. Lint against Basecamp's pinned
+revision before using a new control.

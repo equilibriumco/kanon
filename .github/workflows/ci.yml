@@ -865,3 +865,10 @@ jobs:
 
       - name: The dashboard in a Logos host
         run: nix build ./kanon-app#integration-test -L
+
+      # M4-21: the same test in Basecamp, the host Logos ships, with the packages
+      # installed into its user directory and the app opened from its sidebar.
+      # It is what caught Basecamp 0.3.0's design system lacking LogosStatCard,
+      # which the builder's host has: the view loaded there and not here.
+      - name: The dashboard in Basecamp
+        run: nix build ./kanon-app#basecamp-test -L
