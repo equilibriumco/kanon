@@ -75,7 +75,11 @@ mod tests {
         // nobody configured refuses everyone instead of accepting the first
         // caller. It asserts the unconfigured case because that is the one CI
         // can build; `[M2-06:01]` records that the key is a build input.
-        assert_eq!(super::GENESIS_ADMIN, [0u8; 32], "CI builds carry no genesis key");
+        assert_eq!(
+            super::GENESIS_ADMIN,
+            [0u8; 32],
+            "CI builds carry no genesis key"
+        );
 
         let program = AccountId::new([7; 32]);
         let input = PlanInput {

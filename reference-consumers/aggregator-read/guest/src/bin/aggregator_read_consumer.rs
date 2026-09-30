@@ -73,7 +73,11 @@ mod tests {
         // That the guest passes its compiled genesis rather than one of its
         // own, and that a build nobody configured refuses everyone. The
         // unconfigured case is the one CI can build.
-        assert_eq!(super::GENESIS_AUTHORITY, [0u8; 32], "CI builds carry no genesis key");
+        assert_eq!(
+            super::GENESIS_AUTHORITY,
+            [0u8; 32],
+            "CI builds carry no genesis key"
+        );
 
         let program = AccountId::new([7; 32]);
         let key = AccountId::new([0x61; 32]);
@@ -94,9 +98,13 @@ mod tests {
             ],
             instruction_data: borsh::to_vec(&Instruction::EstablishAuthority).expect("encodes"),
         };
-        let refused = try_plan(&input, Instruction::EstablishAuthority, &super::GENESIS_AUTHORITY)
-            .err()
-            .expect("a build with no genesis authority must refuse");
+        let refused = try_plan(
+            &input,
+            Instruction::EstablishAuthority,
+            &super::GENESIS_AUTHORITY,
+        )
+        .err()
+        .expect("a build with no genesis authority must refuse");
         assert_eq!(refused.code(), 1205);
     }
 }

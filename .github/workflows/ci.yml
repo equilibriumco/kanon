@@ -375,44 +375,26 @@ jobs:
           diff <(printf '%s\n' kanon-clock pull-lib verifier-core) \
                <(closure -p pull-lib)
 
-          # The consumer's logic adds LEZ and SPEL and nothing else. That it adds
-          # no `kanon-idl` is the load-bearing part: `twap_oracle_core` reaches
-          # this repository through that crate and through no other, so the
-          # canonical price account stays outside a pull consumer's closure while
-          # the account types a program cannot do without come in.
+          # The consumer's logic adds LEZ and nothing else. That it adds no
+          # `kanon-idl` is the load-bearing part: the canonical price account
+          # reaches this repository through that crate and through no other, so it
+          # stays outside a pull consumer's closure while the account types a
+          # program cannot do without come in. SPEL left with LEZ v0.3 (M5-00),
+          # and with it the pull extension's walk: `kanon-spel/` is outside the
+          # v0.3 workspace until SPEL supports it.
           diff <(printf '%s\n' \
                    kanon-clock \
                    lee_core \
                    pull-lib \
                    reference-consumer-pull \
-                   spel-framework \
-                   spel-framework-core \
-                   spel-framework-macros \
                    verifier-core) \
                <(closure -p reference-consumer-pull)
-
-          # The pull extension a new program hooks in with (M4-17). A pull-only
-          # program that takes it must still reach no aggregator crate, so its
-          # closure is reference consumer B's and itself.
-          diff <(printf '%s\n' \
-                   kanon-clock \
-                   kanon-spel-pull \
-                   lee_core \
-                   pull-lib \
-                   reference-consumer-pull \
-                   spel-framework \
-                   spel-framework-core \
-                   spel-framework-macros \
-                   verifier-core) \
-               <(closure -p kanon-spel-pull)
 
           # The program itself. `crypto-bigint`, `k256` and `sha2` are the
           # accelerated replacements this guest's `[patch.crates-io]` substitutes
           # for the registry ones, so they arrive by git and the filter sees them;
           # they are the same three `methods/guest` patches, which is deliberate
-          # and which that manifest explains. `nssa_core` resolves to `lee_core`
-          # and appears under that name, which is also the check that the rename
-          # unified rather than duplicating LEZ.
+          # and which that manifest explains.
           diff <(printf '%s\n' \
                    crypto-bigint \
                    k256 \
@@ -422,9 +404,6 @@ jobs:
                    reference-consumer-pull \
                    reference-consumer-pull-guest \
                    sha2 \
-                   spel-framework \
-                   spel-framework-core \
-                   spel-framework-macros \
                    verifier-core) \
                <(closure --manifest-path reference-consumers/pull/guest/Cargo.toml \
                          -p reference-consumer-pull-guest)
