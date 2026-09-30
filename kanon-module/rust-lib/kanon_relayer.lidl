@@ -45,7 +45,7 @@ module kanon_relayer {
     ; The feed id as asked, e.g. "BTC".
     feed: tstr
     ; Where the aggregator keeps this feed's registration, derived from the
-    ; program id, in base58 as `getAccount` takes it. Present whenever the
+    ; program account, in base58 as a `getAccountView` selector names it. Present whenever the
     ; arguments were well formed, registered or not, so an operator can look
     ; the account up directly.
     ? feed_account: tstr
@@ -133,7 +133,7 @@ module kanon_relayer {
   ; Both reads make requests to hosts the caller names, and the host does not
   ; limit who the caller is: Logos's inter-module access policy is off by
   ; default, so any module it has loaded may call these. What they send is fixed
-  ; (a `getAccount` call; a GET for `data_service`'s latest packages, the id held
+  ; (`getAccountView` calls; a GET for `data_service`'s latest packages, the id held
   ; to letters, digits and dashes) and what comes back is decoded, never passed
   ; on raw. A deployment that wants only the dashboard to reach them names it:
   ; kanon-app/README.md gives the policy.
