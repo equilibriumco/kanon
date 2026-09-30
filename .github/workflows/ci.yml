@@ -558,6 +558,10 @@ jobs:
   # drift apart.
   idl-cli:
     name: IDL-driven CLI
+    # Frozen with SPEL (M5-00). SPEL has no LEZ v0.3 support, so on this line
+    # nothing builds against it: the committed IDL and `kanon-spel/` describe the
+    # v0.2 program as delivered on milestone4. Re-enable when SPEL catches up.
+    if: ${{ false }}
     runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
@@ -605,6 +609,10 @@ jobs:
   # `spel generate-idl` writes, and builds as a real guest ELF.
   spel-hook:
     name: SPEL hook
+    # Frozen with SPEL (M5-00). SPEL has no LEZ v0.3 support, so on this line
+    # nothing builds against it: the committed IDL and `kanon-spel/` describe the
+    # v0.2 program as delivered on milestone4. Re-enable when SPEL catches up.
+    if: ${{ false }}
     runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 45
     steps:
