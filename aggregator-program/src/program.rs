@@ -21,10 +21,10 @@ use kanon_idl::OraclePriceAccount;
 use lee_core::account::{AccountId, ShardData};
 use lee_core::program::{AccountMeta, Plan, PlanInput, TimestampValidityWindow};
 use verifier_core::backend::InProgramBackend;
-use verifier_core::decode::{DecodeError, Payload};
-use verifier_core::feed::MAX_AHEAD_MS;
-use verifier_core::time::{TimeError, TimeSource};
-use verifier_core::{verify_feed, AssetPair, FeedConfig, SignerAddress, VerifyError};
+use verifier_core::decode::Payload;
+use verifier_core::{
+    verify_feed_as_signed, AsSigned, AssetPair, FeedConfig, SignerAddress, VerifyError,
+};
 
 use crate::address::{admin_config_id, feed_account_id, price_account_id};
 use crate::admin::{self, AdminError};
@@ -193,27 +193,6 @@ fn signed(account: &AccountMeta) -> Result<[u8; 32], AdminError> {
     }
 }
 
-/// A clock that answers one time: the payload's own.
-struct At(u64);
-impl TimeSource for At {
-    fn now_ms(&self) -> Result<u64, TimeError> {
-        Ok(self.0)
-    }
-}
-
-/// The moment a payload's packages describe.
-fn signed_at(payload: &Payload<'_>) -> Result<u64, VerifyError> {
-    let mut first = None;
-    payload
-        .for_each_package(|package| {
-            first.get_or_insert(package.timestamp_ms);
-            Ok::<(), core::convert::Infallible>(())
-        })
-        .map_err(VerifyError::Malformed)?
-        .unwrap_or_else(|never| match never {});
-    first.ok_or(VerifyError::Malformed(DecodeError::NoDataPackages))
-}
-
 /// The plan for `instruction`, as a host can call it.
 ///
 /// # Errors
@@ -258,32 +237,22 @@ pub fn try_plan(
             let config = registration.config(&signers).map_err(SubmitError::Config)?;
             let payload = Payload::decode(&payload)
                 .map_err(|e| SubmitError::Verify(VerifyError::Malformed(e)))?;
-            let at = signed_at(&payload).map_err(SubmitError::Verify)?;
-            let verified = verify_feed(
-                &payload,
-                &config,
-                config.assets(),
-                &InProgramBackend::new(),
-                &At(at),
-            )
-            .map_err(SubmitError::Verify)?;
+            let AsSigned { verified, fresh } =
+                verify_feed_as_signed(&payload, &config, config.assets(), &InProgramBackend::new())
+                    .map_err(SubmitError::Verify)?;
 
             plan.effect(&feed, &Effect::FeedIs(registration.clone()));
             plan.effect(
                 &price,
                 &Effect::Publish(publish::price_account(&config, &verified)),
             );
-            // The staleness rule `verify_feed` applies against a clock, stated
-            // to the chain instead: usable from MAX_AHEAD_MS before the
-            // packages' moment to max_age_ms after it, both edges inclusive
-            // (verifier-core's window is two-sided and inclusive), over LEZ's
-            // half-open [from, to).
-            let window = TimestampValidityWindow::try_from(
-                at.saturating_sub(MAX_AHEAD_MS)
-                    ..at.saturating_add(registration.max_age_ms).saturating_add(1),
-            )
-            .expect("max_age_ms > 0, which the configuration check above holds");
-            plan.timestamp_window(window);
+            // Staleness is the chain's to enforce: verification ran at the
+            // packages' own moment, and `fresh` is the rule it would have
+            // applied against a clock, solved for the clock.
+            plan.timestamp_window(
+                TimestampValidityWindow::try_from(fresh)
+                    .expect("max_age_ms > 0, which the configuration check above holds"),
+            );
         }
 
         Instruction::RegisterFeed {
@@ -604,6 +573,7 @@ mod tests {
     use super::*;
     use crate::publish::PublishError;
     use verifier_core::backend::BackendError;
+    use verifier_core::decode::DecodeError;
     use verifier_core::feed::MAX_SIGNERS;
     use verifier_core::ConfigError;
 

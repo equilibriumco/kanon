@@ -475,8 +475,107 @@ pub fn verify_feed<B: VerifierBackend, T: TimeSource>(
     })
 }
 
+/// A feed verified at the moment its packages were signed, and the chain times
+/// at which that verification still holds.
+///
+/// For a chain that enforces freshness itself, as LEZ v0.3 does with a
+/// transaction's timestamp window: a program there has no clock to read while
+/// it verifies, so [`verify_feed_as_signed`] answers "is this payload good at
+/// its own moment?" and hands the staleness rule back as [`Self::fresh`], for
+/// the program to state to the chain. A caller that drops `fresh` has no
+/// staleness check at all, which is why the two arrive together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use = "a verification without its freshness window has no staleness check"]
+pub struct AsSigned {
+    /// What the payload verified to.
+    pub verified: VerifiedFeed,
+    /// The chain times, in milliseconds, at which the payload is fresh: the
+    /// rule [`verify_feed`] applies against a clock, solved for the clock.
+    pub fresh: core::ops::Range<u64>,
+}
+
+/// The moment a payload's packages describe: the first package's timestamp.
+///
+/// [`verify_feed`] refuses a payload whose packages disagree about it
+/// (`TimestampMismatch`), so for any payload that verifies this is its one
+/// moment.
+///
+/// # Errors
+///
+/// [`VerifyError::Malformed`] for a payload with no packages or one the walk
+/// cannot read.
+pub fn signed_at(payload: &Payload<'_>) -> Result<u64, VerifyError> {
+    let mut first = None;
+    payload
+        .for_each_package(|package| {
+            first.get_or_insert(package.timestamp_ms);
+            Ok::<(), core::convert::Infallible>(())
+        })
+        .map_err(VerifyError::Malformed)?
+        .unwrap_or_else(|never| match never {});
+    first.ok_or(VerifyError::Malformed(
+        crate::decode::DecodeError::NoDataPackages,
+    ))
+}
+
+/// The chain times at which a payload signed at `at` is fresh under
+/// `max_age_ms`, as a half-open range.
+///
+/// [`verify_feed`] accepts a package when `now - max_age_ms <= at <= now +
+/// MAX_AHEAD_MS`, both edges inclusive. Solved for `now`, that is `at -
+/// MAX_AHEAD_MS <= now <= at + max_age_ms`, and the `+ 1` makes the upper edge
+/// inclusive in a half-open range. Saturating, as `freshness` is.
+#[must_use]
+pub const fn fresh_while(at: u64, max_age_ms: u64) -> core::ops::Range<u64> {
+    at.saturating_sub(MAX_AHEAD_MS)..at.saturating_add(max_age_ms).saturating_add(1)
+}
+
+/// [`verify_feed`], at the moment the payload's packages were signed.
+///
+/// Everything but staleness is checked here, exactly as [`verify_feed`] checks
+/// it; staleness comes back as [`AsSigned::fresh`] for the caller to enforce.
+///
+/// # Errors
+///
+/// What [`verify_feed`] refuses, except [`VerifyError::StalePackage`] and
+/// [`VerifyError::FuturePackage`], which a payload is never at its own moment.
+pub fn verify_feed_as_signed<B: VerifierBackend>(
+    payload: &Payload<'_>,
+    config: &FeedConfig<'_>,
+    expected: &AssetPair,
+    backend: &B,
+) -> Result<AsSigned, VerifyError> {
+    let at = signed_at(payload)?;
+    let verified = verify_feed(payload, config, expected, backend, &crate::time::At(at))?;
+    Ok(AsSigned {
+        verified,
+        fresh: fresh_while(at, config.max_age_ms()),
+    })
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_freshness_window_is_the_clock_rule_solved_for_the_clock() {
+        // Checked against `freshness` itself, at and around every edge, rather
+        // than against a restatement of the formula.
+        let at = 1_700_000_000_000u64;
+        for max_age_ms in [1, 60_000, MAX_MAX_AGE_MS] {
+            let window = fresh_while(at, max_age_ms);
+            let edges = [at - MAX_AHEAD_MS, at, at + max_age_ms];
+            for edge in edges {
+                for now in edge - 2..=edge + 2 {
+                    assert_eq!(
+                        window.contains(&now),
+                        freshness(at, now, max_age_ms) == Freshness::Current,
+                        "max_age {max_age_ms}, now {now}"
+                    );
+                }
+            }
+        }
+    }
+
     extern crate std;
 
     use super::*;

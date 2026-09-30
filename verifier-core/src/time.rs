@@ -51,6 +51,19 @@ pub enum TimeError {
     Unavailable,
 }
 
+/// A clock that answers one moment.
+///
+/// For verifying a payload at the moment it was signed, where the chain rather
+/// than the verifier enforces freshness. See [`crate::feed::verify_feed_as_signed`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct At(pub u64);
+
+impl TimeSource for At {
+    fn now_ms(&self) -> Result<u64, TimeError> {
+        Ok(self.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

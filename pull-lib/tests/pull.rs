@@ -17,8 +17,9 @@
 // price here, which is a test's business and not part of a consumer's surface.
 use pull_lib::verifier_core::value::median;
 use pull_lib::{
-    verify_price, AssetPair, ConfigError, DecodeError, FeedConfig, InProgramBackend, PullConfig,
-    SignerAddress, VerifyError, CLOCK_ACCOUNT_ID, MAX_SIGNERS,
+    fresh_while, verify_price, verify_price_as_signed, AssetPair, ConfigError, DecodeError,
+    FeedConfig, InProgramBackend, PullConfig, SignerAddress, VerifyError, CLOCK_ACCOUNT_ID,
+    MAX_SIGNERS,
 };
 
 #[path = "../../verifier-core/tests/support/vectors.rs"]
@@ -367,4 +368,67 @@ fn the_data_service_label_changes_nothing_about_a_verification() {
         "the label reached the verification"
     );
     assert_eq!(results[0].price, expected_price(&v));
+}
+
+#[test]
+fn a_payload_verified_as_signed_agrees_with_one_verified_against_a_clock() {
+    // The two entry points are one verification: at any clock the window
+    // admits, `verify_price` gives the same price `verify_price_as_signed` did,
+    // and one millisecond outside either edge it refuses.
+    for v in vectors::all() {
+        let signers = v.signers.clone();
+        let config = config(&v, &signers);
+        let signed = verify_price_as_signed(&v.payload, &config, &pair(), &InProgramBackend::new())
+            .unwrap_or_else(|err| panic!("{} should verify: {err:?}", v.feed_id));
+        assert_eq!(signed.verified.price, expected_price(&v), "{}", v.feed_id);
+        assert_eq!(signed.fresh, fresh_while(v.timestamp_ms, MAX_AGE_MS));
+
+        let at = |now: u64| {
+            verify_price(
+                &v.payload,
+                &config,
+                &pair(),
+                &CLOCK_ACCOUNT_ID,
+                &clock_data(now),
+                &InProgramBackend::new(),
+            )
+        };
+        let (first, last) = (signed.fresh.start, signed.fresh.end - 1);
+        assert_eq!(
+            at(first),
+            Ok(signed.verified),
+            "{}: the first fresh moment",
+            v.feed_id
+        );
+        assert_eq!(
+            at(last),
+            Ok(signed.verified),
+            "{}: the last fresh moment",
+            v.feed_id
+        );
+        assert_eq!(
+            at(first - 1),
+            Err(VerifyError::FuturePackage),
+            "{}",
+            v.feed_id
+        );
+        assert_eq!(
+            at(last + 1),
+            Err(VerifyError::StalePackage),
+            "{}",
+            v.feed_id
+        );
+    }
+}
+
+#[test]
+fn verifying_as_signed_still_refuses_everything_but_staleness() {
+    let v = vectors::named("BTC");
+    let mut stranger = v.signers.clone();
+    stranger[0] = SignerAddress([0xAA; 20]);
+    let config = config(&v, &stranger);
+    assert_eq!(
+        verify_price_as_signed(&v.payload, &config, &pair(), &InProgramBackend::new()),
+        Err(VerifyError::UnauthorisedSigner)
+    );
 }
