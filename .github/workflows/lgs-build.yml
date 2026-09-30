@@ -98,7 +98,9 @@ jobs:
             awk -v s="[repos.$1]" '$0==s{f=1;next} /^\[/{f=0} f&&/^pin =/{gsub(/[" ]/,"",$3); print $3; exit}' scaffold.toml
           }
           lez_lock="$(scripts/lez-sequencer.sh pin)"
-          spel_lock="$(grep -o 'spel\.git?tag=[^#]*#[0-9a-f]\{40\}' Cargo.lock | sed 's/.*#//' | sort -u)"
+          # `|| true`: under pipefail a grep that matches nothing fails the step,
+          # and matching nothing is the v0.3 answer.
+          spel_lock="$( (grep -o 'spel\.git?tag=[^#]*#[0-9a-f]\{40\}' Cargo.lock || true) | sed 's/.*#//' | sort -u)"
           [ "$(printf '%s' "$spel_lock" | wc -l)" -eq 0 ] || { echo "Cargo.lock resolves more than one SPEL revision:"; echo "$spel_lock"; exit 1; }
           # From LEZ v0.3 (M5-00) the product resolves no SPEL at all: SPEL has no
           # v0.3 support, and the programs are built on `run_program` directly.
