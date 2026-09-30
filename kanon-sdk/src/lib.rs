@@ -33,7 +33,7 @@ pub mod payload;
 pub mod pull;
 pub mod push;
 
-pub use call::{clock_account_id, Call};
+pub use call::Call;
 pub use feed::{Feed, Price};
 /// The chain's clock, as [`push::read_price`] takes it. Re-exported for the reason
 /// the address helpers are: a caller of this crate should not need a second

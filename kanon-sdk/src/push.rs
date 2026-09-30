@@ -1,8 +1,14 @@
 //! Push mode: submit a payload, and read what the aggregator published.
 //!
-//! Submitting is [`crate::call::submit_price`], which builds the call. This
-//! module is the other half — turning the account the chain hands back into a
-//! [`Price`], with every check a consumer owes before believing it.
+//! Submitting is [`crate::call::submit_price`], which builds the call from the
+//! feed's stored registration ([`registration`] reads it). This module is the
+//! other half too — turning the shard the chain hands back into a [`Price`],
+//! with every check a consumer owes before believing it.
+//!
+//! On LEZ v0.3 an account holds one shard per program, and a caller asks the
+//! sequencer for one (`getAccountView` with a shard selector). The price is the
+//! aggregator's shard of the price account, which only the aggregator can have
+//! written, so v0.2's owner check is the selector check here.
 //!
 //! # Why this exists when reference consumer A already reads a price
 //!
@@ -12,17 +18,17 @@
 //! sequence for a caller off-chain, holding what an RPC returns.
 //!
 //! The two are checked against each other rather than trusted to agree:
-//! `tests/agrees_with_the_reference_consumer.rs` drives both over one account and
-//! requires the same answer, because a library that disagreed with the consumer
-//! our documentation points at would be worse than either alone.
+//! `tests/agrees_with_the_reference_consumer.rs` drives both over one shard and
+//! requires the same answer on every cause they share. They share fewer on
+//! v0.3: a program never sees a clock, so staleness is the chain's to refuse
+//! there and this crate's to report here.
 
 use aggregator_program::kanon_idl::OraclePriceAccount;
-use aggregator_program::price_account_id_for_feed;
 use aggregator_program::publish::REDSTONE_SOURCE_ID;
+use aggregator_program::{feed_account_id, price_account_id_for_feed, FeedAccount, FeedState};
 use borsh::BorshDeserialize;
 use kanon_clock::LezClock;
-use lee_core::account::{Account, AccountId};
-use lee_core::program::ProgramId;
+use lee_core::account::{AccountId, ProgramShardSelector};
 use verifier_core::feed::MAX_AHEAD_MS;
 
 use crate::feed::{Feed, Price};
@@ -30,23 +36,17 @@ use crate::feed::{Feed, Price};
 /// Why a price account could not be turned into a price.
 ///
 /// One variant per cause, and no branch returns a price without having reached
-/// the end of them. The taxonomy is reference consumer A's, deliberately: a
-/// caller that moves between the two should meet the same reasons.
+/// the end of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadError {
-    /// Not the address this feed's price account derives to.
+    /// Not the aggregator's shard of the address this feed's price account
+    /// derives to.
     ///
     /// Checked first, and it is the check that matters most: everything below
-    /// says what an account *contains*, and this says it is the right account.
+    /// says what a shard *contains*, and this says it is the right one.
     WrongAccount,
-    /// The account is empty, so this feed has never published.
+    /// The shard is empty, so this feed has never published.
     Unavailable,
-    /// The account is not the aggregator's.
-    ///
-    /// Covers a squatted address as well as a foreign owner: an account somebody
-    /// else claimed carries the default owner, which is not the aggregator's
-    /// either.
-    NotTheAggregators,
     /// The bytes are not a canonical price account.
     Undecodable,
     /// The account was written by some other source than RedStone.
@@ -69,45 +69,69 @@ pub enum ReadError {
     },
 }
 
-/// Turns the account the chain returned into a price.
+/// Where a feed's price lives: the aggregator's shard of its price account, as
+/// a caller asks the sequencer for it.
+#[must_use]
+pub fn price_selector(program: &AccountId, feed_id: &[u8; 32]) -> ProgramShardSelector {
+    ProgramShardSelector::new(price_account_id_for_feed(program, feed_id), *program)
+}
+
+/// Where a feed's registration lives: the aggregator's shard of its feed account.
+#[must_use]
+pub fn feed_selector(program: &AccountId, feed_id: &[u8; 32]) -> ProgramShardSelector {
+    ProgramShardSelector::new(feed_account_id(program, feed_id), *program)
+}
+
+/// Why a feed account's shard is not a registration a submission can carry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegistrationError {
+    /// Nothing is registered.
+    Unregistered,
+    /// The feed was retired.
+    Retired,
+    /// The bytes are not a registration.
+    Undecodable,
+}
+
+/// The registration a submission has to carry, from the shard
+/// [`feed_selector`] names.
 ///
-/// `account_id` and `account` are what an RPC gives back for the address
-/// [`crate::call::submit_price`] wrote to; `clock` is the chain's time, which a
-/// caller reads from the pinned clock account (ADR 13) rather than from its own
-/// machine.
+/// # Errors
 ///
-/// The whole [`Account`] rather than its owner and bytes, because "never
-/// published" is a claim about the whole of it: an account carrying this
-/// program's ownership but no data is not an unpublished feed, it is an anomaly,
-/// and reporting it as the former sends an operator looking for the wrong thing.
-/// Reference consumer A draws that line in the same place, and
-/// `agrees_with_the_reference_consumer.rs` is what found this crate drawing it
-/// somewhere else.
+/// [`RegistrationError`] when the shard holds no live registration.
+pub fn registration(shard: &[u8]) -> Result<FeedAccount, RegistrationError> {
+    match FeedState::read(shard).map_err(|_| RegistrationError::Undecodable)? {
+        FeedState::Unregistered => Err(RegistrationError::Unregistered),
+        FeedState::Retired => Err(RegistrationError::Retired),
+        FeedState::Registered(feed) => Ok(feed),
+    }
+}
+
+/// Turns the shard the chain returned into a price.
+///
+/// `selector` and `shard` are what the caller asked for and got back; `clock`
+/// is the chain's time, which a caller reads from the pinned clock account
+/// (ADR 13) rather than from its own machine.
 ///
 /// # Errors
 ///
 /// [`ReadError`], one variant per cause.
 pub fn read_price(
-    program: &ProgramId,
+    program: &AccountId,
     feed: &Feed<'_>,
-    account_id: &AccountId,
-    account: &Account,
+    selector: &ProgramShardSelector,
+    shard: &[u8],
     clock: &LezClock,
 ) -> Result<Price, ReadError> {
-    if *account_id != price_account_id_for_feed(program, feed.feed_id) {
+    if *selector != price_selector(program, feed.feed_id) {
         return Err(ReadError::WrongAccount);
     }
-    if *account == Account::default() {
+    if shard.is_empty() {
         return Err(ReadError::Unavailable);
     }
-    // Covers a squatted address as well as a foreign owner: an account somebody
-    // else claimed carries the default owner, which is not this program either.
-    if account.program_owner != *program {
-        return Err(ReadError::NotTheAggregators);
-    }
 
-    let published = OraclePriceAccount::try_from_slice(account.data.as_ref())
-        .map_err(|_| ReadError::Undecodable)?;
+    let published =
+        OraclePriceAccount::try_from_slice(shard).map_err(|_| ReadError::Undecodable)?;
 
     if published.source_id != REDSTONE_SOURCE_ID {
         return Err(ReadError::NotRedStone);
