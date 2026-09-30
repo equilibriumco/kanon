@@ -14,6 +14,7 @@ The claims are listed first, each with where to check it. The reasoning follows.
 | 5 | **Signatures bound what a gateway can do, not whether it does it.** A gateway can withhold, delay or replay; it cannot forge a price. | [ADR 19][adr19], `verifier-core` |
 | 6 | **Staleness is the backstop, and it is the consumer's to set.** `max_age_ms` is per feed and checked against the chain's own clock. | [ADR 13][adr13], [ADR 18][adr18] |
 | 7 | **Pull mode removes the operator, not the provider.** The consumer supplies its own signer set and verifies a payload itself; the payload is still RedStone's, and choosing the set is still somebody's judgement rather than a roster read. | [ADR 2][adr2], `pull-lib` |
+| 8 | **Until the header is frozen, one key can replace the program.** On LEZ v0.3 the program is its loader header account, deployed *mutable*: the header's key can point it at new code, which would own every price shard. Separate from claim 1's admin key, and ended for good by one `UpdateHeader { immutable: true }`. | [\[M5-00:01\]][m500] |
 
 ## One key writes
 
@@ -90,6 +91,27 @@ loopback — the packages are signed, so TLS is not what makes them trustworthy;
 what it buys is that a party on the path cannot silently drop a round or learn
 which feeds this relayer watches.
 
+## Who may change the program
+
+On LEZ v0.3 a program is not its image id. It is the program-loader header
+account that points at the image, and every address Kanon derives -- feeds,
+price accounts, the admin config -- hashes that account. Kanon deploys the
+header **mutable**, so a fix keeps every one of those addresses, and nothing a
+consumer holds has to move.
+
+The cost is claim 8. The header's key can replace the code at the program's
+address, and code swapped in that way writes the price shards like the
+original did. That key is not the admin key, and it should not be the same
+key: the admin changes *what* the program trusts, the header key changes *what
+the program is*. A consumer that wants to rely on the code it audited checks
+the header's image id against the one this repository builds, and watches it.
+
+It ends in one transaction. `UpdateHeader { immutable: true }` freezes the
+header for good, after which a fix means a new deployment at new addresses,
+which reference consumer A follows with `UpdateAggregator`. The plan is to
+freeze once the code is audited, or at mainnet, whichever comes first.
+[\[M5-00:01\]][m500] records the decision.
+
 ## What pull mode changes
 
 Pull removes the operator from the trust path: the consumer holds the signer set,
@@ -123,6 +145,7 @@ into a design that is a verified feed with one operator.
 [adr2]: adr/0002-one-verification-core-shared-by-both-modes.md
 [adr13]: adr/0013-staleness-is-measured-against-the-lez-clock-program.md
 [m206]: adr/unnumbered-M2-06-where-the-admin-authority-comes-from.md
+[m500]: adr/unnumbered-M5-00-kanon-on-lez-v0-3.md
 [adr30]: adr/0030-the-signer-set-stays-per-feed.md
 [adr18]: adr/0018-timestamp-validity-is-two-sided-and-costs-one-signer.md
 [adr19]: adr/0019-conformance-against-captured-redstone-payloads.md

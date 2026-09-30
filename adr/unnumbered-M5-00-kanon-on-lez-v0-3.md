@@ -1,6 +1,6 @@
 # M5-00:01. Kanon on LEZ v0.3
 
-- **Status**: proposed. One decision is open, the program header's mutability.
+- **Status**: accepted
 - **Milestone**: M5, task M5-00
 - **Requirements**: F1, F5, F6, F8, F9, U2, U4, U5, U6, U7, SEC2, P1–P3
 - **Artefacts**: `aggregator-program/src/program.rs`, `reference-consumers/*/src/program.rs`,
@@ -66,12 +66,15 @@ SPEL has no v0.3 support. The code is authoritative where the LIP specification 
    At v0.3 they pull in the Bedrock node, whose libp2p needs `k256` 0.13.4, while
    `verifier-core` pins 0.13.3 for the guests' accelerated fork.
 
-## Open: mutable or immutable program header
-
-A mutable header lets an upgrade keep every derived address: feeds, prices, configs and
-orders. An immutable one is the stronger promise to consumers, that the program they
-audited is the one that runs. e2e deploys mutable headers, and nothing in the programs
-depends on the choice. It is a deployment decision, for M5.
+9. **The program header is mutable until it is frozen** (Jos, 2026-09-30).
+   Mutable lets a fix keep every derived address: feeds, prices, configs and orders.
+   The cost is that the header's key can replace the program, which CENTRALISATION.md
+   records as claim 8.
+   - The header key is held apart from the admin key.
+   - `UpdateHeader { immutable: true }` freezes the header for good, once the code is
+     audited or at mainnet, whichever comes first.
+   - Freezing is one-way, which is why the header starts mutable rather than
+     immutable.
 
 ## Consequences
 
