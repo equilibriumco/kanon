@@ -10,6 +10,7 @@ a published figure and an asserted figure cannot drift apart.
 ```sh
 cargo test --release -p kanon-methods                                  # assert
 cargo test --release -p kanon-methods -- --nocapture the_cost_table    # regenerate
+cargo test --release -p kanon-methods --test phases -- --nocapture the_phase_table
 ```
 
 ## The table
@@ -39,6 +40,53 @@ At three signers, which is RFP-020's default threshold:
 | signer-set membership | 0.03% |
 
 One more signer costs about 605,000 cycles, whatever the signer count already is.
+
+## On LEZ v0.3: what each operation is billed (M5-00)
+
+v0.3 runs a program as a `plan`, then one `apply` per account the plan names,
+and bills **gas as cycles, one for one**, up to the limit the transaction
+declares: at most 10,000,000. So the figure an operator pays for is the sum
+over the phases. Measured by `methods/tests/phases.rs`, which runs each
+product guest in the zkVM with the call frames LEZ writes, fed the effects the
+program's own `plan` produced, on the BTC capture:
+
+| operation | plan | applies | total |
+| --- | ---: | --- | ---: |
+| submit, first write, 5 signers | 3,065,666 | 15,652 + 8,949 | 3,090,267 |
+| submit, update, 5 signers | 3,065,666 | 15,652 + 12,076 | 3,093,394 |
+| submit, update, 3 signers | 1,856,747 | 15,652 + 12,076 | 1,884,475 |
+| register a feed | 28,707 | 8,520 + 11,698 + 7,478 | 56,403 |
+| pull settle, 5 signers | 3,073,653 | 14,224 + 17,465 | 3,105,342 |
+| aggregator-read settle | 32,858 | 14,200 + 13,305 + 10,439 | 70,802 |
+
+What the table says:
+
+- **Verification is the plan, and it is still almost everything.** A
+  submission's plan is the table above plus the zkVM's floor and the
+  instruction decode; the two applies -- holding the claimed registration to the
+  stored one, and writing the price -- are about 1% of it. v0.2's whole
+  submission was 3,483,749; v0.3's is 3,093,394 for an update, because there is
+  no longer a transaction-wide account read or a clock account to decode.
+- **A push-mode read is about 1/44 of a pull-mode read.** Aggregator-read's
+  settlement never verifies anything: it reads the aggregator's shard as a
+  guard. Reference consumer B verifies the payload itself, which is the plan's
+  three million.
+- **Everything fits one transaction with room to spare.** The largest is under a
+  third of the cap, and `every_operation_fits_one_transaction_with_room_to_spare`
+  holds every one under half.
+
+What a submission is charged is these cycles at the execution base fee, plus
+storage gas for its bytes on the storage market; both base fees start at 8 and
+move per block (`getFeeState`). The relayer and the CLI declare 8,000,000 by
+default, which sizes the fee *reservation*; what is charged is what ran. Not in
+these figures: the fee program's reserve and refund runs and the per-block tail,
+which the chain runs unmetered.
+
+> **The sections below measured LEZ v0.2** -- its transaction model, and the
+> `submit_cost`, `register_cost`, `input_cost`, `pull_cost` and `read_cost`
+> guests that M5-00 removed with it. They are the milestone4 record, kept as
+> they were published; the v0.3 figures are the table above and the component
+> table, which is unchanged because `verifier-core` is.
 
 ## What the write costs
 
