@@ -440,7 +440,8 @@ pub fn try_apply(effect: Effect, shard: &[u8]) -> Result<Option<Vec<u8>>, Refusa
             Ok(SourceState::Unregistered | SourceState::Retired) => {
                 Ok(Some(encoded(&new, SourceError::SourceTooLarge.into())?))
             }
-            Ok(SourceState::Registered(_)) | Err(_) => Err(SourceError::AlreadyRegistered.into()),
+            Ok(SourceState::Registered(_)) => Err(SourceError::AlreadyRegistered.into()),
+            Err(error) => Err(error.into()),
         },
         Effect::Follow {
             feed_id,

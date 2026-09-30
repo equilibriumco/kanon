@@ -153,3 +153,12 @@ fn following_an_aggregator_refuses_the_zero_one_and_a_feed_never_registered() {
         Err(2008)
     );
 }
+
+#[test]
+fn a_corrupted_source_shard_is_reported_as_one_not_as_registered() {
+    use reference_consumer_aggregator_read::{try_apply, Effect};
+    assert_eq!(
+        try_apply(Effect::Register(btc()), &[0xFF; 7]).map_err(|r| r.code()),
+        Err(2002)
+    );
+}

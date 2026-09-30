@@ -459,7 +459,8 @@ pub fn try_apply(effect: Effect, shard: &[u8]) -> Result<Option<Vec<u8>>, Refusa
             Ok(TrustState::Unregistered | TrustState::Retired) => {
                 Ok(Some(encoded(&new, TrustError::TrustTooLarge.into())?))
             }
-            Ok(TrustState::Registered(_)) | Err(_) => Err(TrustError::AlreadyRegistered.into()),
+            Ok(TrustState::Registered(_)) => Err(TrustError::AlreadyRegistered.into()),
+            Err(error) => Err(error.into()),
         },
         Effect::Rotate {
             feed_id,
@@ -756,8 +757,8 @@ mod tests {
         assert_eq!(code(Effect::Fill(order()), &garbage), 1402);
         assert_eq!(
             code(Effect::Register(trust()), &garbage),
-            2001,
-            "a trust account carrying anything at all is not registrable"
+            2004,
+            "a corrupted trust shard is reported as one, not as a registered trust"
         );
     }
 

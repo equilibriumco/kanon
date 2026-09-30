@@ -14,6 +14,14 @@ pub enum RegisterError {
     PairChanged,
     /// The serialised feed does not fit an account shard.
     FeedTooLarge,
+    /// The feed account's shard holds bytes that are neither a feed nor the
+    /// retired marker. The submission and management paths' cause, with their
+    /// number: a corrupted shard is not a registered feed.
+    FeedUndecodable,
+    /// The price account's shard holds bytes that are not a price account, so
+    /// the pair a re-registration must keep cannot be read. The submission
+    /// path's cause, with its number.
+    PriceAccountUndecodable,
 }
 
 impl From<ConfigError> for RegisterError {
@@ -30,6 +38,8 @@ impl RegisterError {
             Self::AlreadyRegistered => 901,
             Self::FeedTooLarge => 902,
             Self::PairChanged => 903,
+            Self::FeedUndecodable => 102,
+            Self::PriceAccountUndecodable => 105,
             Self::Config(err) => crate::submit::config_code(*err),
         }
     }
@@ -44,6 +54,12 @@ impl core::fmt::Display for RegisterError {
             Self::FeedTooLarge => f.write_str("the serialised feed does not fit an account's data"),
             Self::PairChanged => {
                 f.write_str("this feed id has already published a different asset pair")
+            }
+            Self::FeedUndecodable => {
+                f.write_str("the feed account's data is neither a feed nor a retirement")
+            }
+            Self::PriceAccountUndecodable => {
+                f.write_str("the price account's data is not a price account")
             }
             Self::Config(err) => write!(f, "{err:?}"),
         }

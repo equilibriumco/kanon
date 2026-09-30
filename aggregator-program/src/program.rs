@@ -464,7 +464,8 @@ pub fn try_apply(effect: Effect, shard: &[u8]) -> Result<Option<Vec<u8>>, Refusa
             Ok(FeedState::Unregistered | FeedState::Retired) => {
                 Ok(Some(encoded(&new, RegisterError::FeedTooLarge.into())?))
             }
-            Ok(FeedState::Registered(_)) | Err(_) => Err(RegisterError::AlreadyRegistered.into()),
+            Ok(FeedState::Registered(_)) => Err(RegisterError::AlreadyRegistered.into()),
+            Err(_) => Err(RegisterError::FeedUndecodable.into()),
         },
         Effect::Rotate {
             feed_id,
@@ -511,7 +512,12 @@ pub fn try_apply(effect: Effect, shard: &[u8]) -> Result<Option<Vec<u8>>, Refusa
             ))
         }
         Effect::PairIs { base, quote } => {
-            if let Ok(published) = OraclePriceAccount::try_from_slice(shard) {
+            // An unpublished feed has nothing to keep; anything else has to be
+            // a price account, or the guard would pass by not being able to
+            // read what it guards.
+            if !shard.is_empty() {
+                let published = OraclePriceAccount::try_from_slice(shard)
+                    .map_err(|_| RegisterError::PriceAccountUndecodable)?;
                 let pair = AssetPair::new(
                     *published.base_asset.value(),
                     *published.quote_asset.value(),
@@ -756,7 +762,15 @@ mod tests {
 
     #[test]
     fn a_shared_cause_keeps_one_number() {
-        let pairs: [(Refusal, Refusal); 5] = [
+        let pairs: [(Refusal, Refusal); 7] = [
+            (
+                SubmitError::FeedUndecodable.into(),
+                RegisterError::FeedUndecodable.into(),
+            ),
+            (
+                SubmitError::PriceAccountUndecodable.into(),
+                RegisterError::PriceAccountUndecodable.into(),
+            ),
             (
                 SubmitError::FeedNotOurs.into(),
                 ManageError::FeedNotOurs.into(),
@@ -800,8 +814,19 @@ mod tests {
         assert_eq!(code(Effect::Authorised(ADMIN), &garbage), 802);
         assert_eq!(
             code(Effect::Register(feed()), &garbage),
-            901,
-            "a feed account carrying anything at all is not registrable"
+            102,
+            "a corrupted feed shard is reported as one, not as a registered feed"
+        );
+        assert_eq!(
+            code(
+                Effect::PairIs {
+                    base: [1; 32],
+                    quote: [2; 32]
+                },
+                &garbage
+            ),
+            105,
+            "the pair guard refuses a price shard it cannot read rather than passing"
         );
     }
 
