@@ -30,7 +30,7 @@
 use base64::Engine as _;
 use kanon_sdk::Call;
 use lee::public_transaction::{Message, WitnessSet};
-use lee::{AccountId, PrivateKey, ProgramId, PublicTransaction};
+use lee::{AccountId, FeeDeclaration, PrivateKey, PublicTransaction};
 use lee_core::account::Nonce;
 
 /// Why a submission could not be built or sent.
@@ -143,28 +143,65 @@ pub fn signing_account(key: &[u8; 32]) -> Result<[u8; 32], SubmitError> {
     Ok(AccountId::from(&lee::PublicKey::new_from_private_key(&key)).into_value())
 }
 
-/// Builds and signs one submission, encoded as `sendTransaction` takes it.
+/// What a transaction offers to pay.
 ///
-/// `nonces` is one per **signer**, not one per account in the call. A nonce for
-/// every account is refused by the block builder with `InvalidInput("Mismatch
-/// between number of nonces and signatures/public keys")`, which -- being the
-/// block builder -- is invisible at the send and costs an afternoon to
-/// rediscover. `e2e/tests/support/chain.rs` records it; this repeats it because
-/// the two call sites are in different workspaces.
+/// LEZ v0.3 refuses a user transaction without a fee declaration, and charges
+/// gas as cycles, one for one, up to `gas_limit`. A transaction that runs out
+/// reverts and still pays, so the limit is set from what the program costs,
+/// not from the wallet's default: 2M, below a submission's ~3.1M.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fees {
+    /// The most cycles the transaction may run.
+    pub gas_limit: u64,
+    /// The most the payer will be charged.
+    pub max_fee: u128,
+    /// What the payer offers the sequencer on top of the base fee.
+    pub tip: u64,
+}
+
+impl Fees {
+    /// `gas_limit`, with the LEZ wallet's own rule for the rest: no tip, and a
+    /// `max_fee` of `(gas_limit + 100_000) * 64`, which prices the gas and a
+    /// 100 KB data allowance at eight times the genesis base fee.
+    #[must_use]
+    pub const fn for_gas(gas_limit: u64) -> Self {
+        Self {
+            gas_limit,
+            max_fee: (gas_limit as u128 + 100_000) * 64,
+            tip: 0,
+        }
+    }
+}
+
+/// Builds and signs one call, paid for by the key that signs it, encoded as
+/// `sendTransaction` takes it.
+///
+/// `nonces` is one per **signer**, not one per account in the call. The payer
+/// signs every transaction this builds, whether or not the call names it: a
+/// submission names no signer, and the payer co-signs without joining the
+/// accounts, as the LEZ wallet does it.
 ///
 /// # Errors
 ///
 /// [`SubmitError`] when the key is not a key, or the instruction or envelope
 /// cannot be encoded.
 pub fn signed(
-    program: ProgramId,
+    program: AccountId,
     call: &Call,
     nonces: Vec<Nonce>,
     key: &[u8; 32],
+    fees: Fees,
 ) -> Result<String, SubmitError> {
     let key = PrivateKey::try_new(*key).map_err(|_| SubmitError::KeyInvalid)?;
-    let message = Message::try_new(program, call.accounts.clone(), nonces, &call.instruction)
-        .map_err(|error| SubmitError::InstructionMalformed(format!("{error:?}")))?;
+    let payer = AccountId::from(&lee::PublicKey::new_from_private_key(&key));
+    let message = Message::try_new_with_fees(
+        program,
+        call.accounts.clone(),
+        nonces,
+        &call.instruction,
+        FeeDeclaration::new(payer, fees.gas_limit, fees.tip, fees.max_fee),
+    )
+    .map_err(|error| SubmitError::InstructionMalformed(format!("{error:?}")))?;
     let witness = WitnessSet::for_message(&message, &[&key]);
     encode(&PublicTransaction::new(message, witness))
 }
@@ -182,38 +219,71 @@ pub fn encode(transaction: &PublicTransaction) -> Result<String, SubmitError> {
     Ok(base64::engine::general_purpose::STANDARD.encode(&bytes))
 }
 
-/// The program id a configuration names, as the chain spells it.
+/// The program a configuration names: its program account, from hex.
 ///
-/// Hex in, `[u32; 8]` out, little-endian per word -- the rendering `TESTNET.md`
-/// publishes and the one `methods`' image ids agree with, checked there against a
-/// build that reproduces the published id exactly.
+/// On LEZ v0.3 a program is named by the account its header lives in, not by
+/// its image id, so this is an account id like any other.
 #[must_use]
-pub fn program_id(hex: &str) -> Option<ProgramId> {
-    let bytes = crate::account_bytes(hex)?;
-    let mut words = [0_u32; 8];
-    for (index, word) in words.iter_mut().enumerate() {
-        let at = index * 4;
-        *word = u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
-    }
-    Some(words)
+pub fn program_id(hex: &str) -> Option<AccountId> {
+    crate::account_bytes(hex).map(AccountId::new)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{program_id, signing_account};
+    use super::{program_id, signed, signing_account, Fees, PUBLIC_VARIANT};
+    use base64::Engine as _;
+    use lee::{AccountId, PublicTransaction};
+    use lee_core::account::Nonce;
 
     /// The aggregator `TESTNET.md` publishes.
     const PROGRAM: &str = "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7";
 
     #[test]
-    fn a_program_id_round_trips_through_the_rendering_testnet_md_publishes() {
-        let words = program_id(PROGRAM).expect("the published id is 32 hex bytes");
-        let back: String = words
-            .iter()
-            .flat_map(|word| word.to_le_bytes())
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        assert_eq!(back, PROGRAM, "little-endian per word is the convention");
+    fn a_program_id_is_the_account_its_hex_names() {
+        let id = program_id(PROGRAM).expect("32 hex bytes");
+        let back = id.value().iter().fold(String::new(), |mut text, byte| {
+            use std::fmt::Write as _;
+            write!(text, "{byte:02x}").expect("writing to a String");
+            text
+        });
+        assert_eq!(back, PROGRAM);
+    }
+
+    #[test]
+    fn a_transaction_is_signed_by_the_payer_it_declares() {
+        use lee_core::account::ProgramShardSelector;
+
+        let key = [7_u8; 32];
+        let payer = signing_account(&key).expect("a valid key");
+        let program = program_id(PROGRAM).expect("an id");
+        let call = kanon_sdk::call::initialise_admin(&program, AccountId::new(payer));
+        let wire = signed(
+            program,
+            &call,
+            vec![Nonce(0)],
+            &key,
+            Fees::for_gas(4_000_000),
+        )
+        .expect("signs");
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(wire)
+            .expect("base64");
+        assert_eq!(bytes[0], PUBLIC_VARIANT);
+        let transaction: PublicTransaction =
+            borsh::from_slice(&bytes[1..]).expect("a public transaction");
+        let message = transaction.message();
+        assert_eq!(message.program_account_id, program);
+        assert_eq!(
+            message.shard_selectors,
+            vec![
+                ProgramShardSelector::new(kanon_sdk::admin_config_id(&program), program),
+                ProgramShardSelector::native_balance(AccountId::new(payer)),
+            ]
+        );
+        let fee = message.fee.expect("v0.3 refuses a transaction without one");
+        assert_eq!(*fee.payer.value(), payer);
+        assert_eq!(fee.gas_limit, 4_000_000);
+        assert!(lee::is_fee_authorized(message, transaction.witness_set()));
     }
 
     #[test]
