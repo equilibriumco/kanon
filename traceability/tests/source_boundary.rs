@@ -1,16 +1,17 @@
-//! The `# harness-only` sources in `deny.toml` stay out of what ships.
+//! The end-to-end harness's git sources, and what may ship.
 //!
 //! `deny.toml` is one file for every workspace, because two would drift on the
 //! licence rules and those are the part that must stay identical
-//! (`[M2-19:01]`). cargo-deny has no per-workspace source policy, so the seven
-//! sources the end-to-end harness needs -- the Bedrock node behind the
-//! sequencer's RPC client -- are permitted repository-wide by that one list.
+//! (`[M2-19:01]`). cargo-deny has no per-workspace source policy, so a source
+//! only the harness needs would be permitted repository-wide by that one list.
+//! Such a source is marked `# harness-only`, and these tests keep the marking
+//! honest. @frenzox raised the need on #58.
 //!
-//! Without a check, "but the product does not use them" is a claim about today
-//! that nothing enforces: a product dependency reaching one of those repos
-//! tomorrow would pass the gate silently. @frenzox raised exactly that on #58.
-//! These two tests are the enforcement, and they run in `build and test` on
-//! every push rather than only where a chain exists.
+//! At LEZ v0.2 the harness needed seven: the Bedrock node behind the
+//! sequencer's typed RPC client. At v0.3 it drives the sequencer through the
+//! product's own transport and needs none, so the list is empty today, and
+//! [`every_source_the_harness_resolves_is_the_products_or_marked`] is the check
+//! that fails if one comes back unmarked.
 //!
 //! Both directions matter. The first is the guarantee. The second keeps the
 //! marker honest: a `# harness-only` comment on a source the harness does not
@@ -132,15 +133,38 @@ fn product_lockfiles() -> Vec<PathBuf> {
 }
 
 fn marked() -> BTreeSet<String> {
-    let sources = harness_only_sources(&read(&repo_root().join("deny.toml")));
+    harness_only_sources(&read(&repo_root().join("deny.toml")))
+}
+
+#[test]
+fn every_source_the_harness_resolves_is_the_products_or_marked() {
+    let harness = git_sources(&read(&repo_root().join("e2e/Cargo.lock")));
     assert!(
-        !sources.is_empty(),
-        "no `{MARKER}` source in deny.toml, so this gate is asserting nothing. \
-         Either the marker was renamed -- update MARKER here with it -- or the \
-         harness no longer needs its own sources, in which case delete them from \
-         `allow-git` rather than leaving the allowance in place unenforced"
+        !harness.is_empty(),
+        "e2e/Cargo.lock resolves no git source at all, not even LEZ, so this scan \
+         is not reading what it claims to"
     );
-    sources
+    let shipped: BTreeSet<String> = product_lockfiles()
+        .iter()
+        .flat_map(|lock| git_sources(&read(lock)))
+        .collect();
+    let marked = marked();
+    let unaccounted: Vec<&String> = harness
+        .iter()
+        .filter(|source| !shipped.contains(*source) && !marked.contains(*source))
+        .collect();
+    assert!(
+        unaccounted.is_empty(),
+        "e2e/Cargo.lock resolves sources nothing delivered resolves, and deny.toml \
+         does not mark them `{MARKER}`:\n  {}\n\n\
+         Either the harness should not need them, or add them to `allow-git` with the \
+         marker, so the two checks below keep them out of anything that ships.",
+        unaccounted
+            .iter()
+            .map(|s| s.as_str())
+            .collect::<Vec<_>>()
+            .join("\n  ")
+    );
 }
 
 #[test]
