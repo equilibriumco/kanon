@@ -68,22 +68,26 @@ kanon-sdk = { path = "../kanon-sdk", version = "0.1.0", features = ["payload"] }
 # delivered -- and this is the one workspace where both exist at once.
 kanon-relayer = { path = "../kanon-relayer" }
 
-# The address derivations the generated validators check against, so the tests
-# derive the accounts a caller would rather than being told them.
-spel-framework = { git = "https://github.com/logos-co/spel.git", tag = "v0.7.0" }
-
 # LEZ's account types, under the name the product spells them. Same tag,
 # character for character, for the reason the root manifest gives: cargo does not
 # unify a `tag` source with a `rev` source even when both name one commit.
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.4" }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.3.0" }
 
-# The client half of LEZ. `lee` carries the transaction and message types,
-# `common` the envelope `sendTransaction` takes, and `sequencer_service_rpc` the
-# typed client. Hand-rolling the JSON-RPC would mean hand-rolling a transaction
-# envelope, which is exactly the thing these tests exist to stop guessing about.
-lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.4" }
-common = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.4" }
-sequencer_service_rpc = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.4", features = ["client"] }
+# The client half of LEZ: `lee` carries the transaction and message types, and
+# `program_loader_core` the loader's instructions, which is how a program is
+# deployed on v0.3. The transport is `kanon-chain`'s, reached through the
+# relayer -- the one the product ships. LEZ's own typed client and envelope
+# (`sequencer_service_rpc`, `common`) are deliberately absent: at v0.3 they pull
+# the Bedrock node, whose libp2p needs `k256` 0.13.4, and `verifier-core` pins
+# 0.13.3 exactly, because that is the release the guests' accelerated fork
+# patches and the cost figures were measured on. The two cannot share a graph,
+# and a harness is the one to give way. A transaction the sequencer executes is
+# a stronger check of the envelope than comparing it with `common`'s was.
+lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.3.0" }
+program_loader_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.3.0" }
+# The guest binary's format, to take the user ELF out of it: the loader stores
+# that and the protocol supplies the kernel.
+risc0-binfmt = "3.0.4"
 
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 
