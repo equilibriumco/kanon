@@ -401,13 +401,13 @@ fn measured() -> Vec<(&'static str, Phases)> {
 const PUBLISHED: [(&str, u64, &[u64]); 6] = [
     (
         "submit, first write, 5 signers",
-        3_065_666,
+        3_065_922,
         &[15_652, 8_949],
     ),
-    ("submit, update, 5 signers", 3_065_666, &[15_652, 12_076]),
-    ("submit, update, 3 signers", 1_856_747, &[15_652, 12_076]),
-    ("register a feed", 28_707, &[8_520, 11_698, 7_478]),
-    ("pull settle, 5 signers", 3_073_653, &[14_224, 17_465]),
+    ("submit, update, 5 signers", 3_065_922, &[15_652, 12_076]),
+    ("submit, update, 3 signers", 1_857_011, &[15_652, 12_076]),
+    ("register a feed", 28_707, &[8_520, 11_699, 7_280]),
+    ("pull settle, 5 signers", 3_073_892, &[14_224, 17_465]),
     ("aggregator-read settle", 32_858, &[14_200, 13_305, 10_439]),
 ];
 

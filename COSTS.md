@@ -52,11 +52,11 @@ program's own `plan` produced, on the BTC capture:
 
 | operation | plan | applies | total |
 | --- | ---: | --- | ---: |
-| submit, first write, 5 signers | 3,065,666 | 15,652 + 8,949 | 3,090,267 |
-| submit, update, 5 signers | 3,065,666 | 15,652 + 12,076 | 3,093,394 |
-| submit, update, 3 signers | 1,856,747 | 15,652 + 12,076 | 1,884,475 |
-| register a feed | 28,707 | 8,520 + 11,698 + 7,478 | 56,403 |
-| pull settle, 5 signers | 3,073,653 | 14,224 + 17,465 | 3,105,342 |
+| submit, first write, 5 signers | 3,065,922 | 15,652 + 8,949 | 3,090,523 |
+| submit, update, 5 signers | 3,065,922 | 15,652 + 12,076 | 3,093,650 |
+| submit, update, 3 signers | 1,857,011 | 15,652 + 12,076 | 1,884,739 |
+| register a feed | 28,707 | 8,520 + 11,699 + 7,280 | 56,206 |
+| pull settle, 5 signers | 3,073,892 | 14,224 + 17,465 | 3,105,581 |
 | aggregator-read settle | 32,858 | 14,200 + 13,305 + 10,439 | 70,802 |
 
 What the table says:
@@ -65,7 +65,7 @@ What the table says:
   submission's plan is the table above plus the zkVM's floor and the
   instruction decode; the two applies -- holding the claimed registration to the
   stored one, and writing the price -- are about 1% of it. v0.2's whole
-  submission was 3,483,749; v0.3's is 3,093,394 for an update, because there is
+  submission was 3,483,749; v0.3's is 3,093,650 for an update, because there is
   no longer a transaction-wide account read or a clock account to decode.
 - **A push-mode read is about 1/44 of a pull-mode read.** Aggregator-read's
   settlement never verifies anything: it reads the aggregator's shard as a
@@ -74,6 +74,12 @@ What the table says:
 - **Everything fits one transaction with room to spare.** The largest is under a
   third of the cap, and `every_operation_fits_one_transaction_with_room_to_spare`
   holds every one under half.
+
+**A submission carries its feed's registration**, because `plan` verifies against
+it and cannot read the feed account. That is 111 bytes plus 20 per signer on
+top of the payload: 211 bytes at five signers, 751 at the 32 a feed may
+register. It is instruction data, so it is priced on the storage market with
+the rest of the transaction's bytes, and it is read in the plan's decode.
 
 What a submission is charged is these cycles at the execution base fee, plus
 storage gas for its bytes on the storage market; both base fees start at 8 and
