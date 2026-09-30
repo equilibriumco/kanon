@@ -51,6 +51,10 @@ pub use feed::{Feed, Price};
 /// dependency to name what a function here asks for.
 pub use kanon_clock::LezClock;
 
+/// LEZ's account types, as the selectors and ids in this crate's signatures
+/// use them. Re-exported so a caller names them through one dependency.
+pub use lee_core;
+
 /// Where the aggregator's accounts live, re-exported rather than repeated.
 ///
 /// A push consumer needs these before it can call [`push::read_price`]: it has to
