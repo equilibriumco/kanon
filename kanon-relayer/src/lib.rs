@@ -302,7 +302,9 @@ impl PublishedError {
 /// same name -- being passed in the wrong order.
 struct Due<'a> {
     feed: &'a str,
-    feed_id: [u8; 32],
+    /// The feed as the chain stores it, which the submission carries: the
+    /// program verifies against it and refuses one that is not what is stored.
+    registration: aggregator_program::FeedAccount,
     packages: &'a [gateway::SignedPackage],
     decision: triggers::Decision,
     /// The signing key, read once for the round rather than once per feed.
@@ -747,9 +749,39 @@ impl Relayer {
                 Signing::Unknown => continue,
             };
 
+            // The registration, read only once a submission is both due and
+            // signable: most rounds hold, and this is a round trip. A paused or
+            // retired feed is skipped here rather than sent, because the
+            // program would refuse it and v0.3 charges for a refused one.
+            let registration = match self
+                .registration(client, program, &feed_id, round_deadline)
+                .await
+            {
+                Ok(registration) if registration.paused => {
+                    tracing::info!(
+                        feed = %feed.id,
+                        decision = decision.code(),
+                        reason = "feed_paused",
+                        "a submission is due and the feed is paused, so nothing was sent"
+                    );
+                    continue;
+                }
+                Ok(registration) => registration,
+                Err(reason) => {
+                    tracing::warn!(
+                        feed = %feed.id,
+                        decision = decision.code(),
+                        reason,
+                        "a submission is due and the feed's registration could not be read, \
+                         so nothing was sent"
+                    );
+                    continue;
+                }
+            };
+
             let due = Due {
                 feed: &feed.id,
-                feed_id,
+                registration,
                 packages,
                 decision,
                 key,
@@ -776,9 +808,9 @@ impl Relayer {
     /// [`wallet::log_monitoring_disabled`].
     ///
     /// A balance that cannot be read is a warning rather than anything stronger.
-    /// The sequencer is not the price path: a daemon that stopped, or backed
-    /// off, because a balance nothing spends could not be read would be down for
-    /// a reason unrelated to publishing prices.
+    /// The sequencer's balance read is not the price path: a daemon that
+    /// stopped, or backed off, because a balance could not be read would be down
+    /// for a reason unrelated to publishing prices.
     ///
     /// The fetch timeout is reused rather than given a knob of its own. It is
     /// sized for a 1.8 MB gateway body and a JSON-RPC number is not that, so it
@@ -900,13 +932,13 @@ impl Relayer {
     async fn submit(
         &self,
         client: &reqwest::Client,
-        program: lee::ProgramId,
+        program: lee::AccountId,
         due: &Due<'_>,
         deadline: tokio::time::Instant,
     ) -> bool {
         let Due {
             feed,
-            feed_id,
+            registration,
             packages,
             decision,
             key,
@@ -914,20 +946,26 @@ impl Relayer {
         } = due;
         let (decision, nonce) = (*decision, *nonce);
 
-        let call = kanon_sdk::call::submit_price(&program, feed_id, gateway::payload(packages));
-        let transaction =
-            match submit::signed(program, &call, vec![lee_core::account::Nonce(nonce)], key) {
-                Ok(transaction) => transaction,
-                Err(error) => {
-                    tracing::error!(
-                        feed = %feed,
-                        reason = error.code(),
-                        detail = %error,
-                        "the submission could not be built"
-                    );
-                    return false;
-                }
-            };
+        let call =
+            kanon_sdk::call::submit_price(&program, registration, gateway::payload(packages));
+        let transaction = match submit::signed(
+            program,
+            &call,
+            vec![lee_core::account::Nonce(nonce)],
+            key,
+            submit::Fees::for_gas(self.config.chain.gas_limit()),
+        ) {
+            Ok(transaction) => transaction,
+            Err(error) => {
+                tracing::error!(
+                    feed = %feed,
+                    reason = error.code(),
+                    detail = %error,
+                    "the submission could not be built"
+                );
+                return false;
+            }
+        };
 
         let Some(left) = remaining(deadline) else {
             tracing::warn!(
@@ -966,7 +1004,9 @@ impl Relayer {
         }
     }
 
-    /// The chain's own milliseconds, from the clock account every submission reads.
+    /// The chain's own milliseconds, from the clock program's shard of the
+    /// every-block clock account: the time the chain holds a submission's
+    /// window to.
     ///
     /// The host's clock is not this. A price is stale against the chain's time,
     /// and a relayer deciding a heartbeat against its own would drift from the
@@ -979,7 +1019,7 @@ impl Relayer {
         let data = chain::account_data(
             client,
             &self.config.chain.sequencer_url,
-            &kanon_clock::CLOCK_ACCOUNT_ID,
+            &kanon_sdk::clock_selector(),
             remaining(deadline)?,
         )
         .await
@@ -1004,6 +1044,36 @@ impl Relayer {
             .ok()
     }
 
+    /// The feed as the chain stores it, which a submission has to carry.
+    ///
+    /// `Err` carries the reason code for the log line: the read's own, or why
+    /// what was read is not a live registration.
+    async fn registration(
+        &self,
+        client: &reqwest::Client,
+        program: lee::AccountId,
+        feed_id: &[u8; 32],
+        deadline: tokio::time::Instant,
+    ) -> Result<aggregator_program::FeedAccount, &'static str> {
+        use kanon_sdk::push::RegistrationError;
+
+        let left = remaining(deadline).ok_or("round_deadline_exhausted")?;
+        let data = chain::account_data(
+            client,
+            &self.config.chain.sequencer_url,
+            &kanon_sdk::push::feed_selector(&program, feed_id),
+            left,
+        )
+        .await
+        .map_err(|error| error.code())?
+        .unwrap_or_default();
+        kanon_sdk::push::registration(&data).map_err(|error| match error {
+            RegistrationError::Unregistered => "feed_not_registered",
+            RegistrationError::Retired => "feed_retired",
+            RegistrationError::Undecodable => "feed_account_undecodable",
+        })
+    }
+
     /// What the chain already publishes for a feed, if anything.
     ///
     /// `Ok(None)` for an account nothing has written, which is the
@@ -1018,19 +1088,18 @@ impl Relayer {
     async fn published(
         &self,
         client: &reqwest::Client,
-        program: lee::ProgramId,
+        program: lee::AccountId,
         feed_id: &[u8; 32],
         deadline: tokio::time::Instant,
     ) -> Result<Option<triggers::Published>, PublishedError> {
         use borsh::BorshDeserialize as _;
 
-        let feed = kanon_sdk::feed_account_id(&program, feed_id);
-        let price = kanon_sdk::price_account_id(&program, &feed);
+        let price = kanon_sdk::push::price_selector(&program, feed_id);
 
         let data = chain::account_data(
             client,
             &self.config.chain.sequencer_url,
-            price.value(),
+            &price,
             remaining(deadline).ok_or_else(|| {
                 PublishedError::Read(RpcError::Malformed {
                     url: self.config.chain.sequencer_url.clone(),

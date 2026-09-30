@@ -594,3 +594,124 @@ fn a_program_id_that_is_not_32_bytes_of_hex_is_refused_at_load() {
         );
     }
 }
+
+/// The transaction inside a recorded `sendTransaction` parameter.
+fn transaction_in(envelope: &str) -> lee::PublicTransaction {
+    use base64::Engine as _;
+
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(envelope)
+        .expect("the relayer sends standard base64");
+    borsh::from_slice(&bytes[1..]).expect("the envelope is a borsh PublicTransaction")
+}
+
+#[tokio::test]
+async fn a_submission_pays_its_fee_and_carries_the_registration_it_read() {
+    // Both are v0.3's: a transaction without a fee declaration is refused at
+    // the door, and a submission whose registration is not the stored one is
+    // refused by the program (107). The fake's registration is the one the
+    // round has to have read.
+    let path = key_file("fees", KEY, 0o600);
+    let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
+    let chain = fake_sequencer::at(1_800_000_000_000).await;
+    let text = config(
+        &gateway.url,
+        &chain.url,
+        &format!("\n[signer]\nkey_file = \"{}\"\n", path.display()),
+    )
+    .replace(
+        "program_id = \"9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7\"",
+        "program_id = \"9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7\"\n\
+         gas_limit = 5000000",
+    );
+    let relayer = Relayer::new(RelayerConfig::parse(&text).expect("the fixture config is valid"));
+    relayer
+        .run(async { tokio::time::sleep(Duration::from_millis(300)).await })
+        .await;
+
+    let submissions = chain.submissions();
+    assert_eq!(submissions.len(), 1, "{submissions:?}");
+    let transaction = transaction_in(&submissions[0]);
+    let message = transaction.message();
+
+    let signer =
+        kanon_chain::submit::signing_account(&kanon_chain::account_bytes(KEY).expect("hex"))
+            .expect("a key");
+    let fee = message.fee.expect("a fee declaration");
+    assert_eq!(*fee.payer.value(), signer, "the signing key pays");
+    assert_eq!(
+        fee.gas_limit, 5_000_000,
+        "the configured limit, not the default"
+    );
+    assert!(lee::is_fee_authorized(message, transaction.witness_set()));
+
+    let instruction: aggregator_program::Instruction =
+        borsh::from_slice(&message.instruction_data).expect("an aggregator instruction");
+    let aggregator_program::Instruction::SubmitPrice { registration, .. } = instruction else {
+        panic!("not a submission: {instruction:?}");
+    };
+    assert_eq!(&registration.feed_id[..3], b"BTC");
+    assert_eq!(
+        registration.signers.len(),
+        5,
+        "the capture's roster, as registered"
+    );
+}
+
+#[tokio::test]
+async fn a_paused_feed_is_decided_and_not_sent() {
+    // v0.3 charges for a refused transaction, so the daemon does not send what
+    // the program would refuse (103).
+    let path = key_file("paused", KEY, 0o600);
+    let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
+    let chain = fake_sequencer::serving_paused_feeds(1_800_000_000_000).await;
+    let text = config(
+        &gateway.url,
+        &chain.url,
+        &format!("\n[signer]\nkey_file = \"{}\"\n", path.display()),
+    );
+    let relayer = Relayer::new(RelayerConfig::parse(&text).expect("the fixture config is valid"));
+    relayer
+        .run(async { tokio::time::sleep(Duration::from_millis(300)).await })
+        .await;
+
+    assert!(
+        chain.submissions().is_empty(),
+        "a paused feed was sent a submission"
+    );
+    assert!(
+        chain
+            .methods()
+            .iter()
+            .any(|method| method == "getAccountView"),
+        "the round never read the chain"
+    );
+}
+
+#[test]
+fn a_gas_limit_no_block_can_run_is_refused_at_load() {
+    for (limit, refused) in [
+        (0, true),
+        (1, false),
+        (10_000_000, false),
+        (10_000_001, true),
+    ] {
+        let text = config(
+            "https://oracle-gateway-1.a.redstone.finance",
+            "https://testnet.lez.logos.co",
+            "",
+        )
+        .replace(
+            "program_id = \"9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7\"",
+            &format!(
+                "program_id = \"9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7\"\n\
+                 gas_limit = {limit}"
+            ),
+        );
+        assert_eq!(
+            RelayerConfig::parse(&text).err(),
+            refused.then_some(ConfigError::GasLimitOutOfRange(limit)),
+            "gas_limit = {limit}"
+        );
+    }
+}

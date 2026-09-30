@@ -156,9 +156,9 @@ clock and the feed's price account, then compares.
 | code | what happened | what to do |
 | --- | --- | --- |
 | `no_candidate_price` | The packages carried no value for this feed that converts to a price. | Check `decimals` for the feed. |
-| `clock_account_undecodable` | The clock account did not decode, so there is no chain time to measure a heartbeat against. | Check the sequencer is a LEZ sequencer at the pinned version. |
+| `clock_account_undecodable` | The clock program's shard of the clock account did not decode, so there is no chain time to measure a heartbeat against. | Check the sequencer is a LEZ sequencer at the pinned version. |
 | `price_account_undecodable` | The price account exists and holds bytes that are not a price account. | Check `program_id`: an address that decodes as somebody else's account is usually the wrong program. Not the same as an unwritten account, which is a first publication. |
-| `program_id_malformed` | `[chain] program_id` is not 32 bytes of hex, so no account derives from it. | Refused at load with exit code 2. If you see this line rather than that refusal, a caller built a config without validating it. |
+| `program_id_malformed` | `[chain] program_id` is not 32 bytes of hex, so no account derives from it. On LEZ v0.3 it is the aggregator's program account: the account its program header lives in. | Refused at load with exit code 2. If you see this line rather than that refusal, a caller built a config without validating it. |
 
 ### Submitting
 
@@ -172,6 +172,10 @@ Off unless `[signer]` is configured. See **Submitting, and how to turn it on**.
 | `submission_key_invalid` | The key file's 32 bytes are not a secp256k1 scalar. | Generate a real key. |
 | `submission_instruction_malformed` | The instruction would not encode. | A bug here, not a configuration error. |
 | `submission_envelope_malformed` | The transaction would not encode. | As above. |
+| `feed_paused` | A submission was due and the feed is paused on chain, so nothing was sent. | Nothing, unless the pause is a mistake: `kanon` has no unpause, and the admin unpauses with the SDK's `unpause_feed`. Not sent because the program would refuse it and LEZ charges for a refused transaction. |
+| `feed_not_registered` | A submission was due and the feed account holds no registration. | `kanon register` the feed, or check `program_id`. |
+| `feed_retired` | A submission was due and the feed was deregistered. | Register it again, or remove it from the configuration. |
+| `feed_account_undecodable` | The aggregator's shard of the feed account holds bytes that are not a registration. | Check `program_id`. |
 
 ### Why a round failed
 
@@ -204,7 +208,7 @@ Off unless `[signer]` is configured. See **Submitting, and how to turn it on**.
 
 ### The wallet
 
-Off unless `[wallet]` is configured. See **A balance nothing spends** below.
+Off unless `[wallet]` is configured. See **Paying for submissions** below.
 
 | code | what happened | what to do |
 | --- | --- | --- |
@@ -269,20 +273,38 @@ returns a hash and leaves every account untouched. Whether a submission
 published is the *next* round's read of the price account, which is where
 `decision` will say `hold` instead of `heartbeat`.
 
-## A balance nothing spends
+## Paying for submissions
 
-**Leave `[wallet]` commented out.** It is off by default, and today that is the
-right setting.
+**Every submission pays a fee on LEZ v0.3, and the signing key pays it.** A
+transaction without a fee declaration is refused at the sequencer's door, so the
+daemon declares one on every send: the signer as payer, `[chain] gas_limit` as
+the most cycles it may run, and a `max_fee` sized by the LEZ wallet's own rule.
 
-Nothing spends the balance at the pinned LEZ. `FeeDeclaration` exists at
-v0.2.5-rc1 and in no released version, the public testnet answers no
-`getFeeState`, and every account on it reads zero. Enable thresholds today and
-the daemon reports `empty` at error level on every tick, for a balance that
-cannot fall because nothing draws on it. That is an alert that trains an operator
-to ignore the alert.
+```toml
+[chain]
+gas_limit = 8000000   # the default; at most 10000000
+```
 
-Configure it when fees land. The daemon says at startup that monitoring is off,
-rather than staying quiet and looking content.
+Gas is cycles, one for one. A submission over five signers runs about 3.1M, and
+the default leaves room for a larger roster; what is charged is what ran, and the
+limit only sizes the reservation. A submission that runs out of gas **reverts
+and still pays**, which is why the daemon reads the registration first and does
+not send to a paused or retired feed. A value outside `1..=10000000` is refused
+at load: above it no block can run the transaction, and zero runs nothing.
+
+The signer's account needs a balance for any of this to happen, which is what
+`[wallet]` watches:
+
+```toml
+[wallet]
+account = "<the signer's account, hex>"
+warn_below = 1000000000
+critical_below = 100000000
+```
+
+Size the thresholds against what a round spends at your cadence and roster, not
+against these numbers: the daemon logs the balance every tick, and a week of
+that is the figure to size from.
 
 ## Upgrading
 
