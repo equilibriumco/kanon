@@ -21,30 +21,17 @@ license = "MIT OR Apache-2.0"
 [dependencies]
 risc0-zkvm = { version = "=3.0.5", default-features = false, features = ["std"] }
 
-# The consumer's logic. This binary is the SPEL entry point that dispatches on
-# it, because the guest is what LEZ executes.
+# The consumer's logic. This binary hands its `plan` and `apply` to LEZ's
+# `run_program`, because the guest is what LEZ executes.
 reference-consumer-pull = { path = "..", version = "0.1.0" }
 
-# SPEL, and LEZ's account types under the name SPEL refers to them by. Spelled
-# with the tag the root workspace uses: `nssa_core` *is* `lee_core`, and cargo
-# only unifies them when the source and tag match character for character.
-spel-framework = { git = "https://github.com/logos-co/spel.git", tag = "v0.7.0" }
-
-# No `serde` here, and its absence is the point rather than an omission. The
-# macro used to generate the instruction enum in this file, and the generated
-# enum derives serde, so this manifest had to carry the crate. It now points at
-# `reference_consumer_pull::Instruction` instead -- which M3-07 needs, because a
-# host-side caller cannot reach a type the macro creates inside a guest binary --
-# so the derive happens in a crate that already had serde and this manifest has
-# one fewer direct dependency. Not one fewer package: serde still arrives through
-# `reference-consumer-pull`, SPEL, LEZ and risc0. `methods/guest` has been this
-# shape all along.
-nssa_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.4", package = "lee_core" }
+# LEZ, spelled with the tag the root workspace uses: cargo only unifies the two
+# when the source and tag match character for character.
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.3.0" }
 
 [dev-dependencies]
-# Test-only, and it reaches no shipped build: the handler test builds a trust
-# account's bytes directly, because `trust::register` cannot run here (this
-# build's `GENESIS_AUTHORITY` is all zeroes, so no config can be established).
+# Test-only, and it reaches no shipped build: the genesis test encodes an
+# instruction.
 borsh = { version = "1", default-features = false, features = ["derive"] }
 
 # The mixed configuration, and it has to be the same one `methods/guest`

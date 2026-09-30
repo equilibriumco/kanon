@@ -2055,11 +2055,11 @@ dependencies = [
  "aggregator-program",
  "borsh",
  "hex",
- "kanon-clock",
  "kanon-idl",
  "lee_core",
  "serde",
  "serde_json",
+ "sha2",
  "verifier-core",
 ]
 
@@ -2071,9 +2071,9 @@ dependencies = [
  "hex",
  "lee_core",
  "pull-lib",
- "risc0-zkvm",
  "serde",
  "serde_json",
+ "sha2",
  "verifier-core",
 ]
 
