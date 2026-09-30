@@ -729,6 +729,20 @@ mod tests {
     }
 
     #[test]
+    fn the_reserved_numbers_stay_unused() {
+        // v0.2's price-account owner, clock and ownership refusals, which v0.3 made
+        // structural or the chain's. A number a caller learned for one cause
+        // must not come back meaning another.
+        let reserved = [104, 201, 202, 203, 204, 801, 812];
+        for cause in every_cause() {
+            assert!(
+                !reserved.contains(&cause.code()),
+                "{cause:?} reuses a reserved number"
+            );
+        }
+    }
+
+    #[test]
     fn no_two_causes_share_a_code() {
         // ADR 23: a caller that cannot tell two failures apart cannot act on
         // either.
