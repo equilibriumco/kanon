@@ -28,23 +28,18 @@ kanon-idl.workspace = true
 lee_core.workspace = true
 
 # The clock, read from the one account a caller may not choose (ADR 13).
-kanon-clock.workspace = true
+sha2.workspace = true
 
 # `#[account_type]`, which marks the state types the IDL generator publishes,
 # and the derives the instruction enum and account state need on the wire.
-spel-framework-macros.workspace = true
 # For the IDL generator binary: the macro expands to a `main` that refers to the
 # framework by name. Without its `host` feature, which would pull in a LEZ node.
-spel-framework.workspace = true
 borsh = { workspace = true, features = ["derive"] }
 serde = { workspace = true }
 
 # A binary rather than an example, so `tests/idl.rs` can reach it through
 # `CARGO_BIN_EXE_generate-idl` and assert the committed artefact is current. An
 # example is not addressable that way, which would leave the check to CI alone.
-[[bin]]
-name = "generate-idl"
-path = "src/bin/generate-idl.rs"
 
 [dev-dependencies]
 # The pull path, for `tests/error_parity.rs` alone. This direction is the one that

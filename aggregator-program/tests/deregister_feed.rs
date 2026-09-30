@@ -1,42 +1,19 @@
 //! Retiring a feed, and registering the same id again afterwards.
 //!
-//! The round trip is the point. The feed's address is its id's (ADR 33), and LEZ
-//! will not let a program hand an account back — rule 4 forbids giving up
-//! ownership, rule 3 forbids resetting the nonce — so if a deregistered account
-//! could not hold a new registration, retiring `BTC` once would spend the id for
-//! the life of the deployment.
+//! The round trip is the point. A feed's address is its id's (ADR 33), so if a
+//! retired account could not hold a new registration, retiring `BTC` once would
+//! spend the id for the life of the deployment. On v0.3 a retirement writes
+//! [`RETIRED`] to the feed's shard: a shard cannot be handed back, and the
+//! marker is what tells a retired feed from one never registered.
+
+mod support;
 
 use aggregator_program::address::{feed_account_id, price_account_id};
-use aggregator_program::manage::deregister_feed;
 use aggregator_program::publish::{NO_CONFIDENCE_INTERVAL, REDSTONE_SOURCE_ID};
-use aggregator_program::register::register_feed;
-use aggregator_program::submit::submit_price;
-use aggregator_program::{FeedAccount, SubmitError};
-use borsh::BorshDeserialize;
-use kanon_clock::CLOCK_ACCOUNT_ID;
+use aggregator_program::{FeedAccount, Instruction, RETIRED};
 use kanon_idl::OraclePriceAccount;
-use lee_core::account::{Account, AccountId, AccountWithMetadata, Data, Nonce};
-use lee_core::program::{validate_execution, AccountPostState, ProgramId};
-
-const OURS: ProgramId = [7u32; 8];
-const WALLET_PROGRAM: ProgramId = [42u32; 8];
-const CLOCK_PROGRAM: ProgramId = [88u32; 8];
-
-/// The every-block clock account, the only admissible source of "now" (ADR 13).
-fn clock_at(ms: u64) -> AccountWithMetadata {
-    let mut data = [0u8; 16];
-    data[8..].copy_from_slice(&ms.to_le_bytes());
-    AccountWithMetadata {
-        account: Account {
-            program_owner: CLOCK_PROGRAM,
-            balance: 0,
-            data: Data::try_from(data.to_vec()).expect("fits"),
-            nonce: Nonce(0),
-        },
-        is_authorized: false,
-        account_id: AccountId::new(CLOCK_ACCOUNT_ID),
-    }
-}
+use lee_core::account::AccountId;
+use support::chain::{Chain, GENESIS, PROGRAM};
 
 fn feed_id(name: &[u8]) -> [u8; 32] {
     let mut id = [0u8; 32];
@@ -44,205 +21,37 @@ fn feed_id(name: &[u8]) -> [u8; 32] {
     id
 }
 
-fn feed_address(id: &[u8; 32]) -> AccountId {
-    feed_account_id(&OURS, id)
-}
-
-fn on_chain(tag: u8, signs: bool) -> AccountWithMetadata {
-    AccountWithMetadata {
-        account: Account {
-            program_owner: WALLET_PROGRAM,
-            balance: 500,
-            data: Data::default(),
-            nonce: Nonce(7),
-        },
-        is_authorized: signs,
-        account_id: AccountId::new([tag; 32]),
-    }
-}
-
-fn signers(n: u8) -> Vec<[u8; 20]> {
-    (1..=n).map(|i| [i; 20]).collect()
-}
-
-/// The price account for a feed that has never published: default, at the
-/// address the constraint derives from the feed account's own id. A
-/// registration reads it for the pair and passes it through untouched.
-fn unpublished_price(feed_at: &AccountId) -> AccountWithMetadata {
-    AccountWithMetadata {
-        account: Account::default(),
-        is_authorized: false,
-        account_id: price_account_id(&OURS, feed_at),
-    }
-}
-
-fn register(
-    feed: AccountWithMetadata,
-    id: [u8; 32],
-    set: u8,
-    threshold: u8,
-) -> Vec<AccountPostState> {
-    let price = unpublished_price(&feed.account_id);
-    register_feed(
-        feed,
-        on_chain(0xAD, true),
-        on_chain(0xC0, false),
-        price,
-        id,
-        [0xB7; 32],
-        [0x05; 32],
-        8,
-        60_000,
-        signers(set),
+fn feed(name: &[u8], set: u8, threshold: u8) -> FeedAccount {
+    FeedAccount {
+        feed_id: feed_id(name),
+        base_asset: [0xB7; 32],
+        quote_asset: [0x05; 32],
+        decimals: 8,
+        max_age_ms: 60_000,
+        signers: (1..=set).map(|i| [i; 20]).collect(),
         threshold,
-        OURS,
-    )
-    .expect("a usable feed")
-}
-
-/// The account as the chain leaves it once a post-state is applied.
-fn as_chain_leaves_it(post: &AccountPostState, id: &[u8; 32]) -> AccountWithMetadata {
-    let mut account = post.account().clone();
-    account.program_owner = OURS;
-    AccountWithMetadata {
-        account,
-        is_authorized: false,
-        account_id: feed_address(id),
+        paused: false,
     }
 }
 
-fn fresh(id: &[u8; 32]) -> AccountWithMetadata {
-    AccountWithMetadata {
-        account: Account::default(),
-        is_authorized: false,
-        account_id: feed_address(id),
-    }
+fn retire(chain: &mut Chain, id: [u8; 32]) -> Result<(), u32> {
+    chain.manage(GENESIS, &id, Instruction::DeregisterFeed { feed_id: id })
 }
 
-#[test]
-fn a_feed_id_survives_being_retired() {
-    // register -> deregister -> register again, at one address, with the second
-    // registration free to differ from the first.
-    let id = feed_id(b"BTC");
-
-    let first = as_chain_leaves_it(&register(fresh(&id), id, 5, 3)[0], &id);
-
-    let pre = vec![first.clone(), on_chain(0xAD, true), on_chain(0xC0, false)];
-    let retired = deregister_feed(first, on_chain(0xAD, true), on_chain(0xC0, false), id, OURS)
-        .expect("the named feed");
-    validate_execution(&pre, &retired, OURS).expect("LEZ accepts the retirement");
-
-    let emptied = as_chain_leaves_it(&retired[0], &id);
-    assert!(emptied.account.data.as_ref().is_empty());
-
-    let pre = vec![
-        emptied.clone(),
-        on_chain(0xAD, true),
-        on_chain(0xC0, false),
-        unpublished_price(&emptied.account_id),
-    ];
-    let again = register(emptied, id, 3, 2);
-    validate_execution(&pre, &again, OURS).expect("LEZ accepts the re-registration");
-
-    let stored =
-        FeedAccount::try_from_slice(again[0].account().data.as_ref()).expect("decodes as a feed");
-    assert_eq!(
-        stored.signers.len(),
-        3,
-        "the second registration is its own"
-    );
-    assert_eq!(stored.threshold, 2);
-    assert!(
-        again[0].required_claim().is_none(),
-        "a re-registration must not claim an account this program already owns"
-    );
+/// A chain holding `name`, registered and then retired.
+fn retired(name: &[u8]) -> Chain {
+    let mut chain = Chain::administered(0);
+    chain
+        .register(GENESIS, &feed(name, 5, 3))
+        .expect("registers");
+    retire(&mut chain, feed_id(name)).expect("retires");
+    chain
 }
 
-#[test]
-fn a_retired_feed_refuses_submissions_as_retired() {
-    // Its own cause. An operator needs "you deregistered this" rather than "the
-    // bytes were unreadable", and the two go to different people.
-    let id = feed_id(b"ETH");
-    let live = as_chain_leaves_it(&register(fresh(&id), id, 3, 2)[0], &id);
-    let retired = deregister_feed(live, on_chain(0xAD, true), on_chain(0xC0, false), id, OURS)
-        .expect("the named feed");
-    let emptied = as_chain_leaves_it(&retired[0], &id);
-
-    let outcome = submit_price(
-        emptied,
-        fresh(&feed_id(b"price")),
-        clock_at(1_700_000_000_000),
-        &[],
-        OURS,
-    );
-    assert_eq!(outcome, Err(SubmitError::FeedDeregistered));
-}
-
-#[test]
-fn an_account_holding_a_feed_still_refuses_a_registration() {
-    // The third state is not a licence to overwrite: only an emptied account is
-    // re-registerable, and a live feed is still `AlreadyRegistered`.
-    let id = feed_id(b"SOL");
-    let live = as_chain_leaves_it(&register(fresh(&id), id, 5, 3)[0], &id);
-
-    let outcome = register_feed(
-        live.clone(),
-        on_chain(0xAD, true),
-        on_chain(0xC0, false),
-        unpublished_price(&live.account_id),
-        id,
-        [0xB7; 32],
-        [0x05; 32],
-        8,
-        60_000,
-        signers(3),
-        2,
-        OURS,
-    );
-    assert!(
-        matches!(
-            outcome,
-            Err(aggregator_program::RegisterError::AlreadyRegistered)
-        ),
-        "a live feed is not re-registerable, got {outcome:?}"
-    );
-}
-
-#[test]
-fn an_emptied_account_owned_by_somebody_else_is_not_re_registerable() {
-    // The re-registration branch requires the account be *ours* and empty. An
-    // empty account belonging to someone else is neither a first registration nor
-    // one this program may write.
-    let id = feed_id(b"XMR");
-    let mut foreign = fresh(&id);
-    foreign.account.program_owner = WALLET_PROGRAM;
-    foreign.account.nonce = Nonce(2);
-
-    let outcome = register_feed(
-        foreign.clone(),
-        on_chain(0xAD, true),
-        on_chain(0xC0, false),
-        unpublished_price(&foreign.account_id),
-        id,
-        [0xB7; 32],
-        [0x05; 32],
-        8,
-        60_000,
-        signers(3),
-        2,
-        OURS,
-    );
-    assert!(matches!(
-        outcome,
-        Err(aggregator_program::RegisterError::AlreadyRegistered)
-    ));
-}
-
-/// A price account holding a published pair, at the address the feed derives.
-///
-/// Built from the fields `submit_price` writes rather than by running it: this
-/// file has no payload harness, and what the guard reads is the stored pair.
-fn published_pair(feed_at: &AccountId, base: [u8; 32], quote: [u8; 32]) -> AccountWithMetadata {
+/// Puts a published price for `base`/`quote` in `name`'s price account, as a
+/// submission would have left it.
+fn publish(chain: &mut Chain, name: &[u8], base: [u8; 32], quote: [u8; 32]) {
+    let at = feed_account_id(&PROGRAM, &feed_id(name));
     let published = OraclePriceAccount {
         base_asset: AccountId::new(base),
         quote_asset: AccountId::new(quote),
@@ -251,80 +60,108 @@ fn published_pair(feed_at: &AccountId, base: [u8; 32], quote: [u8; 32]) -> Accou
         source_id: REDSTONE_SOURCE_ID,
         confidence_interval: NO_CONFIDENCE_INTERVAL,
     };
-    AccountWithMetadata {
-        account: Account {
-            program_owner: OURS,
-            balance: 0,
-            data: Data::from(&published),
-            nonce: Nonce(1),
-        },
-        is_authorized: false,
-        account_id: price_account_id(&OURS, feed_at),
-    }
+    chain.set(
+        price_account_id(&PROGRAM, &at),
+        borsh::to_vec(&published).expect("encodes"),
+    );
+}
+
+#[test]
+fn a_feed_id_survives_being_retired() {
+    let id = feed_id(b"BTC");
+    let mut chain = retired(b"BTC");
+    assert_eq!(chain.shard(&feed_account_id(&PROGRAM, &id)), RETIRED);
+
+    let again = feed(b"BTC", 3, 2);
+    chain
+        .register(GENESIS, &again)
+        .expect("the id is not spent");
+    assert_eq!(chain.feed(&id), again, "the second registration is its own");
+}
+
+#[test]
+fn a_retired_feed_cannot_be_managed_or_retired_again() {
+    let id = feed_id(b"ETH");
+    let mut chain = retired(b"ETH");
+    assert_eq!(retire(&mut chain, id), Err(106));
+    assert_eq!(
+        chain.manage(GENESIS, &id, Instruction::PauseFeed { feed_id: id }),
+        Err(106)
+    );
+}
+
+#[test]
+fn a_retirement_leaves_the_price_account_alone() {
+    let id = feed_id(b"BTC");
+    let mut chain = Chain::administered(0);
+    chain
+        .register(GENESIS, &feed(b"BTC", 5, 3))
+        .expect("registers");
+    publish(&mut chain, b"BTC", [0xB7; 32], [0x05; 32]);
+    let price = price_account_id(&PROGRAM, &feed_account_id(&PROGRAM, &id));
+    let before = chain.shard(&price);
+    retire(&mut chain, id).expect("retires");
+    assert_eq!(chain.shard(&price), before, "the last price stays readable");
 }
 
 #[test]
 fn a_feed_id_may_not_change_its_pair_once_it_has_published() {
-    // The guard `the_published_pair_is_what_a_re_registration_may_not_change`
-    // in `submit_price.rs` shows the need for: a retirement leaves the price
-    // account alone, so a re-registration under a new pair would produce a feed
-    // whose every submission answers `AssetMismatch`. Refused at the
-    // registration, where the operator can still do something about it.
-    let id = feed_id(b"BTC");
-    let emptied = retired(&id);
-    let price = published_pair(&emptied.account_id, [0xB7; 32], [0x05; 32]);
-
-    let outcome = register_feed(
-        emptied,
-        on_chain(0xAD, true),
-        on_chain(0xC0, false),
-        price,
-        id,
-        [0xEE; 32],
-        [0x05; 32],
-        8,
-        60_000,
-        signers(3),
-        2,
-        OURS,
-    );
-
-    assert!(
-        matches!(outcome, Err(aggregator_program::RegisterError::PairChanged)),
-        "a re-registration may not repoint a feed id at another pair, got {outcome:?}"
+    // A retirement leaves the price account alone, so a re-registration under
+    // a new pair would produce a feed whose every submission answers 701.
+    // Refused at the registration, where the operator can still act on it.
+    let mut chain = retired(b"BTC");
+    publish(&mut chain, b"BTC", [0xB7; 32], [0x05; 32]);
+    let repointed = FeedAccount {
+        base_asset: [0xEE; 32],
+        ..feed(b"BTC", 3, 2)
+    };
+    assert_eq!(chain.register(GENESIS, &repointed), Err(903));
+    assert_eq!(
+        chain.shard(&feed_account_id(&PROGRAM, &feed_id(b"BTC"))),
+        RETIRED,
+        "a refused registration writes nothing"
     );
 }
 
 #[test]
 fn the_same_pair_re_registers_after_a_retirement() {
-    // The other half, and the one M2-09 exists for: the id is not spent. A feed
-    // that publishes, retires and comes back under the same pair is the ordinary
-    // case, and the guard must not stand in its way.
-    let id = feed_id(b"ETH");
-    let emptied = retired(&id);
-    let price = published_pair(&emptied.account_id, [0xB7; 32], [0x05; 32]);
-
-    register_feed(
-        emptied,
-        on_chain(0xAD, true),
-        on_chain(0xC0, false),
-        price,
-        id,
-        [0xB7; 32],
-        [0x05; 32],
-        8,
-        60_000,
-        signers(3),
-        2,
-        OURS,
-    )
-    .expect("the same pair is not a change");
+    let mut chain = retired(b"ETH");
+    publish(&mut chain, b"ETH", [0xB7; 32], [0x05; 32]);
+    chain
+        .register(GENESIS, &feed(b"ETH", 3, 2))
+        .expect("the same pair is not a change");
 }
 
-/// A feed registered, then retired: ours, empty, at its derived address.
-fn retired(id: &[u8; 32]) -> AccountWithMetadata {
-    let live = as_chain_leaves_it(&register(fresh(id), *id, 5, 3)[0], id);
-    let posts = deregister_feed(live, on_chain(0xAD, true), on_chain(0xC0, false), *id, OURS)
-        .expect("a live feed retires");
-    as_chain_leaves_it(&posts[0], id)
+#[test]
+fn a_retired_feed_refuses_submissions_as_retired() {
+    // Its own cause: "you deregistered this" rather than "never registered".
+    use verifier_core::test_support;
+
+    let mut chain = retired(b"BTC");
+    let keys: Vec<_> = (1..=3u8).map(test_support::signing_key).collect();
+    let claimed = FeedAccount {
+        signers: keys.iter().map(|k| test_support::address_of(k).0).collect(),
+        ..feed(b"BTC", 5, 3)
+    };
+    let now = 1_700_000_000_000u64;
+    let mut builder = test_support::PayloadBuilder::default();
+    for key in &keys {
+        builder = builder.signed_package(key, &[(b"BTC", &100u32.to_be_bytes())], now);
+    }
+    chain.now_ms = now;
+    let at = feed_account_id(&PROGRAM, &claimed.feed_id);
+    assert_eq!(
+        chain.run(
+            vec![
+                Chain::meta(at),
+                Chain::meta(price_account_id(&PROGRAM, &at))
+            ],
+            Instruction::SubmitPrice {
+                registration: claimed,
+                payload: builder.build(),
+            },
+            &GENESIS,
+        ),
+        Err(106)
+    );
 }

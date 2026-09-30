@@ -31,11 +31,9 @@ kanon-clock.workspace = true
 
 # `#[account_type]` for the accounts the IDL publishes, and `generate_idl!` for
 # the binary that emits it.
-spel-framework-macros.workspace = true
 # For `SpelError`, which the guest handler returns. The conversion lives here
 # rather than in the guest because the orphan rule puts it here: the errors are
 # this crate's and `SpelError` is not.
-spel-framework.workspace = true
 borsh = { workspace = true, features = ["derive"] }
 serde = { workspace = true }
 

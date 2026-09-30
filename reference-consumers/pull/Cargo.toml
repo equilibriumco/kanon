@@ -35,11 +35,9 @@ lee_core.workspace = true
 
 # `#[account_type]` for the order account the IDL publishes, and `generate_idl!`
 # for the binary that emits it.
-spel-framework-macros.workspace = true
 # For `SpelError`, which the guest handler returns. The conversion lives here
 # rather than in the guest because the orphan rule puts it here: the error is
 # this crate's and `SpelError` is not.
-spel-framework.workspace = true
 borsh = { workspace = true, features = ["derive"] }
 serde = { workspace = true }
 
