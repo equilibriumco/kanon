@@ -292,6 +292,19 @@ and still pays**, which is why the daemon reads the registration first and does
 not send to a paused or retired feed. A value outside `1..=10000000` is refused
 at load: above it no block can run the transaction, and zero runs nothing.
 
+**Each due feed costs one more read.** A submission carries the feed's
+registration, so a round reads the feed account once a feed is both due and
+signable -- one extra `getAccountView` per due feed per round, on top of the
+price read every configured feed already costs. On a large feed set that is
+sequencer load worth sizing for; on a round where nothing is due it is nothing.
+
+**A rotation can race a submission, and that is not an incident.** The
+registration is read when the round decides, and checked when the transaction
+executes. If the admin rotates the signer set, pauses or retires the feed in
+between, the program refuses the submission (107, or 103 or 106) and LEZ
+charges for it anyway. Expect one such refusal per feed per change; the next
+round reads the new registration and carries on.
+
 The signer's account needs a balance for any of this to happen, which is what
 `[wallet]` watches:
 

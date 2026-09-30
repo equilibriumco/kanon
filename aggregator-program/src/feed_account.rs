@@ -193,4 +193,17 @@ mod tests {
         };
         assert!(RETIRED.len() < borsh::to_vec(&smallest).expect("serialises").len());
     }
+
+    #[test]
+    fn a_registration_is_111_bytes_plus_20_per_signer() {
+        // The figure COSTS.md publishes for what a submission carries.
+        for n in [0u8, 5, 32] {
+            let account = FeedAccount {
+                signers: (0..n).map(|i| [i; 20]).collect(),
+                ..registered()
+            };
+            let bytes = borsh::to_vec(&account).expect("serialises");
+            assert_eq!(bytes.len(), 111 + 20 * usize::from(n), "{n} signers");
+        }
+    }
 }

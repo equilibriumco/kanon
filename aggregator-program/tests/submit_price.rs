@@ -320,19 +320,78 @@ fn the_published_pair_outlives_the_registration_it_belonged_to() {
 fn the_registration_a_submission_claims_has_to_be_the_one_stored() {
     // New on v0.3: plan verifies against the registration the instruction
     // carries, so a submitter could claim a roster the feed does not have. The
-    // feed account's apply refuses anything but what is stored.
+    // feed account's apply refuses anything but what is stored. Every field,
+    // not one: the comparison is whole-struct today, and this is what holds it
+    // there if it is ever written field by field. SEC2 rests on it.
     let v = vectors::named("BTC");
     let stored = feed_state(&v);
+    // Claims the payload still verifies against, so only the claim check can
+    // refuse them: each has to answer 107 exactly.
+    let verifying = [
+        (
+            "a laxer threshold",
+            FeedAccount {
+                threshold: 1,
+                ..stored.clone()
+            },
+        ),
+        (
+            "another scale",
+            FeedAccount {
+                decimals: 6,
+                ..stored.clone()
+            },
+        ),
+        (
+            "a wider window",
+            FeedAccount {
+                max_age_ms: 5 * MAX_AGE_MS,
+                ..stored.clone()
+            },
+        ),
+        (
+            "another base asset",
+            FeedAccount {
+                base_asset: [0xEE; 32],
+                ..stored.clone()
+            },
+        ),
+        (
+            "another quote asset",
+            FeedAccount {
+                quote_asset: [0xEE; 32],
+                ..stored.clone()
+            },
+        ),
+        (
+            "a roster with one more signer",
+            FeedAccount {
+                signers: [stored.signers.clone(), vec![[0xAA; 20]]].concat(),
+                ..stored.clone()
+            },
+        ),
+    ];
+    for (label, claimed) in verifying {
+        let mut chain = chain_with(&stored, v.timestamp_ms);
+        assert_eq!(
+            submit(&mut chain, &claimed, &v.payload),
+            Err(107),
+            "{label}"
+        );
+        assert!(
+            chain.shard(&price_at(&stored)).is_empty(),
+            "{label}: nothing written"
+        );
+    }
+    // A roster missing one of the payload's signers fails verification first
+    // (601), because every package for the feed is checked strictly; refused
+    // either way, which is the property.
     let mut chain = chain_with(&stored, v.timestamp_ms);
-    let lax = FeedAccount {
-        threshold: 1,
+    let fewer = FeedAccount {
+        signers: stored.signers[..4].to_vec(),
         ..stored.clone()
     };
-    assert_eq!(submit(&mut chain, &lax, &v.payload), Err(107));
-    assert!(
-        chain.shard(&price_at(&stored)).is_empty(),
-        "nothing written"
-    );
+    assert_eq!(submit(&mut chain, &fewer, &v.payload), Err(601));
 }
 
 #[test]
