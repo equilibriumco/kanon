@@ -155,12 +155,14 @@ fn the_json_rendering_is_an_object_a_script_can_parse() {
     assert_eq!(parsed["timestamp_ms"], 1_800_000_000_000_u64);
     assert_eq!(
         parsed["account"],
-        serde_json::Value::String(
-            price_account("BTC")
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect()
-        )
+        serde_json::Value::String(price_account("BTC").iter().fold(
+            String::new(),
+            |mut text, byte| {
+                use std::fmt::Write as _;
+                write!(text, "{byte:02x}").expect("writing to a String");
+                text
+            }
+        ))
     );
 }
 

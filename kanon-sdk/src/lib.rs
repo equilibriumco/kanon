@@ -34,6 +34,17 @@ pub mod pull;
 pub mod push;
 
 pub use call::Call;
+
+/// Where the chain's time lives: the clock program's shard of the every-block
+/// clock account, as a caller asks the sequencer for it and hands the bytes to
+/// [`LezClock::from_account`].
+#[must_use]
+pub fn clock_selector() -> lee_core::account::ProgramShardSelector {
+    lee_core::account::ProgramShardSelector::new(
+        lee_core::account::AccountId::new(kanon_clock::CLOCK_ACCOUNT_ID),
+        lee_core::account::AccountId::new(kanon_clock::CLOCK_PROGRAM_ACCOUNT_ID),
+    )
+}
 pub use feed::{Feed, Price};
 /// The chain's clock, as [`push::read_price`] takes it. Re-exported for the reason
 /// the address helpers are: a caller of this crate should not need a second

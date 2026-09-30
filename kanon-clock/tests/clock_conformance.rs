@@ -10,7 +10,7 @@
 //! CI.
 
 use clock_core::{ClockAccountData, CLOCK_01_PROGRAM_ACCOUNT_ID};
-use kanon_clock::{LezClock, CLOCK_ACCOUNT_ID};
+use kanon_clock::{LezClock, CLOCK_ACCOUNT_ID, CLOCK_PROGRAM_ACCOUNT_ID};
 use verifier_core::time::TimeSource;
 
 #[test]
@@ -54,4 +54,15 @@ fn the_fields_are_not_read_in_the_wrong_order() {
 
     assert_eq!(clock.now_ms(), Ok(u64::from(u32::MAX)));
     assert_eq!(clock.block_id(), 1);
+}
+
+#[test]
+fn the_declared_program_is_the_clocks() {
+    // `clock_core::clock_account_id` is, despite its name, the clock
+    // *program's* account: the built-in named `clock`, whose shard of the
+    // every-block account holds the time.
+    assert_eq!(
+        *clock_core::clock_account_id().value(),
+        CLOCK_PROGRAM_ACCOUNT_ID
+    );
 }

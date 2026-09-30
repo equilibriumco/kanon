@@ -17,6 +17,12 @@
 //! with the decoder's number (4xx) and a bad signature with the primitives'
 //! (5xx), exactly as a rejected submission would.
 //!
+//! Staleness is the one place the two differ on LEZ v0.3. A submission is
+//! verified at the moment its packages were signed, and the chain refuses one
+//! outside its timestamp window before the program runs, with no program code
+//! at all. This command reads the chain's clock and answers 605 or 606 instead,
+//! which are the numbers the program still reserves for exactly those causes.
+//!
 //! # Against the feed as registered
 //!
 //! The configuration is read from the chain rather than retyped as flags. A
@@ -55,6 +61,10 @@ pub struct Args {
 
 /// What the dry run concluded.
 #[derive(Debug, serde::Serialize)]
+#[allow(
+    clippy::struct_field_names,
+    reason = "the field names are the keys of the JSON the command prints"
+)]
 struct Verified {
     feed: String,
     verified: bool,
@@ -106,10 +116,10 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
 
     let payload = payload(args, registered.decimals).await?;
 
-    // Through the SDK rather than by taking a dependency on `kanon-clock`, which
-    // is what that re-export exists for: one import rather than two.
-    let clock_account = kanon_sdk::clock_account_id();
-    let clock = clock(&client, sequencer, clock_account.value()).await?;
+    // The clock program's shard of the every-block clock account, through the
+    // SDK rather than by taking a dependency on `kanon-clock`.
+    let clock_at = kanon_sdk::clock_selector();
+    let clock = clock(&client, sequencer, &clock_at).await?;
 
     let signers: Vec<SignerAddress> = registered
         .signers
@@ -129,7 +139,7 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
         &payload,
         &feed,
         &args.data_service,
-        clock_account.value(),
+        clock_at.account_id.value(),
         &clock,
     )
     .map_err(|error| {
@@ -238,7 +248,8 @@ async fn payload(args: &Args, decimals: u8) -> Result<Vec<u8>, Failure> {
         })
 }
 
-/// The clock account's bytes, exactly as a transaction would supply them.
+/// The chain's clock: the clock program's shard of the every-block clock
+/// account, which is the time the chain holds a submission's window to.
 ///
 /// Read rather than taken from this machine's clock, and that is the point:
 /// `pull-lib` refuses to verify without a trustworthy clock because verifying
@@ -248,9 +259,9 @@ async fn payload(args: &Args, decimals: u8) -> Result<Vec<u8>, Failure> {
 async fn clock(
     client: &reqwest::Client,
     sequencer: &str,
-    account: &[u8; 32],
+    selector: &lee_core::account::ProgramShardSelector,
 ) -> Result<Vec<u8>, Failure> {
-    kanon_chain::account_data(client, sequencer, account, TIMEOUT)
+    kanon_chain::account_data(client, sequencer, selector, TIMEOUT)
         .await
         .map_err(|error| Failure::Chain(error.to_string()))?
         .ok_or_else(|| {

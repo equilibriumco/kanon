@@ -129,7 +129,7 @@ pub async fn register(args: &RegisterArgs, endpoint: &Endpoint, json: bool) -> R
     let key = args.key.read()?;
     let admin = lee_core::account::AccountId::new(signing_account(&key)?);
     let call = kanon_sdk::call::register_feed(&program, admin, &feed);
-    let accepted = chain::sign_and_send(sequencer, program, &call, key).await?;
+    let accepted = chain::sign_and_send(sequencer, program, &call, key, endpoint.gas_limit).await?;
 
     if !json {
         println!(
@@ -155,7 +155,7 @@ pub async fn deregister(args: &FeedArgs, endpoint: &Endpoint, json: bool) -> Res
 
     let admin = lee_core::account::AccountId::new(signing_account(&key)?);
     let call = kanon_sdk::call::deregister_feed(&program, admin, feed_id);
-    let accepted = chain::sign_and_send(sequencer, program, &call, key).await?;
+    let accepted = chain::sign_and_send(sequencer, program, &call, key, endpoint.gas_limit).await?;
 
     if !json {
         println!("feed       {}", args.feed);
@@ -212,7 +212,7 @@ pub async fn signers(args: &SignersArgs, endpoint: &Endpoint, json: bool) -> Res
         set.iter().map(|signer| signer.0).collect(),
         args.threshold,
     );
-    let accepted = chain::sign_and_send(sequencer, program, &call, key).await?;
+    let accepted = chain::sign_and_send(sequencer, program, &call, key, endpoint.gas_limit).await?;
 
     if !json {
         println!(
@@ -227,7 +227,11 @@ pub async fn signers(args: &SignersArgs, endpoint: &Endpoint, json: bool) -> Res
 
 /// An Ethereum address as it is written, without the prefix.
 fn hex(address: &[u8; SignerAddress::LEN]) -> String {
-    address.iter().map(|byte| format!("{byte:02x}")).collect()
+    address.iter().fold(String::new(), |mut text, byte| {
+        use std::fmt::Write as _;
+        write!(text, "{byte:02x}").expect("writing to a String");
+        text
+    })
 }
 
 fn feed_id(feed: &str) -> Result<[u8; 32], Failure> {

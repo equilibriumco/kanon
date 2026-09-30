@@ -27,10 +27,24 @@ pub struct Endpoint {
     #[arg(long, env = "KANON_SEQUENCER_URL", global = true)]
     pub sequencer: Option<String>,
 
-    /// The deployed aggregator's program id, hex, as `TESTNET.md` publishes it.
+    /// The deployed aggregator's program account, hex, as `TESTNET.md`
+    /// publishes it. On LEZ v0.3 that is the account its program header lives
+    /// in, not its image id.
     #[arg(long, env = "KANON_PROGRAM_ID", global = true)]
     pub program: Option<String>,
+
+    /// The most cycles a signed transaction may run.
+    ///
+    /// LEZ v0.3 charges gas as cycles and refuses a transaction without a
+    /// limit. The default leaves room for a submission (about 3.1M over five
+    /// signers) under the 10M a transaction may declare; what is charged is what
+    /// ran, so a generous limit costs only the reservation.
+    #[arg(long, env = "KANON_GAS_LIMIT", global = true, default_value_t = DEFAULT_GAS_LIMIT)]
+    pub gas_limit: u64,
 }
+
+/// The gas limit a signed transaction declares unless told otherwise.
+pub const DEFAULT_GAS_LIMIT: u64 = 8_000_000;
 
 impl Endpoint {
     /// The sequencer URL, checked against the transport rule before it is used.
@@ -61,7 +75,7 @@ impl Endpoint {
     /// # Errors
     ///
     /// [`Failure::Refused`] when it is absent or is not 32 bytes of hex.
-    pub fn program(&self) -> Result<lee::ProgramId, Failure> {
+    pub fn program(&self) -> Result<lee::AccountId, Failure> {
         let hex = self.program.as_deref().ok_or_else(|| {
             Failure::Refused("no program: pass --program or set KANON_PROGRAM_ID".to_owned())
         })?;
@@ -109,28 +123,30 @@ impl Key {
 pub async fn registered_feed(
     client: &reqwest::Client,
     sequencer: &str,
-    program: lee::ProgramId,
+    program: lee::AccountId,
     feed_id: &[u8; 32],
     named: &str,
 ) -> Result<aggregator_program::FeedAccount, Failure> {
-    use borsh::BorshDeserialize as _;
+    use kanon_sdk::push::RegistrationError;
 
-    let account = kanon_sdk::feed_account_id(&program, feed_id);
-    let data = kanon_chain::account_data(client, sequencer, account.value(), TIMEOUT)
+    let selector = kanon_sdk::push::feed_selector(&program, feed_id);
+    let data = kanon_chain::account_data(client, sequencer, &selector, TIMEOUT)
         .await
         .map_err(|error| Failure::Chain(error.to_string()))?
-        .ok_or_else(|| {
-            Failure::Absent(format!(
-                "{named} is not registered: the feed account has no data. `kanon register` \
-                 first, or check --program"
-            ))
-        })?;
+        .unwrap_or_default();
 
-    aggregator_program::FeedAccount::try_from_slice(&data).map_err(|error| {
-        Failure::Refused(format!(
-            "the account for {named} does not decode as a feed, so it is somebody else's: \
-             {error}"
-        ))
+    kanon_sdk::push::registration(&data).map_err(|error| match error {
+        RegistrationError::Unregistered => Failure::Absent(format!(
+            "{named} is not registered: the feed account has no data. `kanon register` \
+             first, or check --program"
+        )),
+        RegistrationError::Retired => Failure::Absent(format!(
+            "{named} was deregistered: `kanon register` it again to use it"
+        )),
+        RegistrationError::Undecodable => Failure::Refused(format!(
+            "the aggregator's shard of {named}'s feed account does not decode as a feed; \
+             check --program"
+        )),
     })
 }
 
@@ -157,7 +173,8 @@ pub struct Accepted {
 /// `sendTransaction` means *queued*, not executed, so a transaction built at a
 /// stale nonce is dropped by the block builder with nothing said. One nonce per
 /// **signer**, not one per account in the call: any other count is refused by the
-/// block builder with `InvalidInput`, invisibly, at the same place.
+/// block builder with `InvalidInput`, invisibly, at the same place. The signer
+/// is also the fee payer, which LEZ v0.3 requires every transaction to name.
 ///
 /// # Errors
 ///
@@ -165,9 +182,10 @@ pub struct Accepted {
 /// [`Failure::Refused`] when the key will not sign or the call will not encode.
 pub async fn sign_and_send(
     endpoint: &str,
-    program: lee::ProgramId,
+    program: lee::AccountId,
     call: &kanon_sdk::Call,
     key: [u8; 32],
+    gas_limit: u64,
 ) -> Result<Accepted, Failure> {
     let signer = kanon_chain::submit::signing_account(&key)
         .map_err(|error| Failure::Refused(error.to_string()))?;
@@ -191,9 +209,15 @@ pub async fn sign_and_send(
                 )
             })?;
 
-    let transaction =
-        kanon_chain::submit::signed(program, call, vec![lee_core::account::Nonce(nonce)], &key)
-            .map_err(|error| Failure::Refused(error.to_string()))?;
+    // The signing key pays, and signs whether or not the call names it.
+    let transaction = kanon_chain::submit::signed(
+        program,
+        call,
+        vec![lee_core::account::Nonce(nonce)],
+        &key,
+        kanon_chain::submit::Fees::for_gas(gas_limit),
+    )
+    .map_err(|error| Failure::Refused(error.to_string()))?;
 
     let hash = kanon_chain::send_transaction(&client, endpoint, &transaction, TIMEOUT)
         .await
@@ -233,5 +257,9 @@ pub fn report_accepted(accepted: &Accepted, json: bool, what: &str) -> Result<()
 /// 32 bytes as the hex `TESTNET.md` publishes.
 #[must_use]
 pub fn hex(bytes: &[u8; 32]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    bytes.iter().fold(String::new(), |mut text, byte| {
+        use std::fmt::Write as _;
+        write!(text, "{byte:02x}").expect("writing to a String");
+        text
+    })
 }
