@@ -19,6 +19,11 @@
 #   ci:<job>     a job id in `.github/workflows/`
 #   doc:<path>   a delivered document, checked to exist
 #
+# M5-00 moved the product to LEZ v0.3. The evidence below names the v0.3 tests;
+# where a row's note describes a mechanism in v0.2 terms -- ownership claims,
+# SPEL's generated validators, a clock account -- the port's ADR records what
+# replaced it, and the note is due for rewriting with the M5 notes.
+#
 # M1-06 seeded this file and its checker. M5-06 is the task that has to leave
 # every row `verified`, which is why the checker is strict about evidence now
 # rather than at the end: a row cannot be quietly marked verified without
@@ -29,19 +34,18 @@
 [[row]]
 id = "F1"
 status = "partial"
-tasks = ["M1-10", "M1-11", "M2-01", "M2-02"]
+tasks = ["M1-10", "M1-11", "M2-01", "M2-02", "M5-00"]
 implemented_in = ["verifier-core", "aggregator-program", "methods/guest"]
 verified_by = [
   "test:the_trait_is_object_safe",
   "test:a_signature_round_trips_to_the_signing_key_address",
   "test:keccak256_matches_the_known_digest_of_the_empty_input",
   "test:a_registered_feed_verifies_against_what_it_stores",
-  "test:the_committed_idl_matches_the_guest_source",
   "test:a_captured_payload_creates_the_price_account_on_the_first_submission",
-  "test:a_newer_round_updates_the_account_this_program_already_owns",
-  "test:the_post_states_pass_validate_execution",
-  "test:a_wrong_price_account_pda_is_refused_by_the_generated_validator",
-  "test:a_feed_account_this_program_does_not_own_is_not_a_feed",
+  "test:a_newer_round_updates_the_price_account",
+  "test:the_push_path_verifies_and_publishes_across_a_real_sequencer",
+  "test:a_submission_to_the_wrong_accounts_is_refused_before_verification",
+  "test:a_paused_retired_or_unregistered_feed_publishes_nothing",
 ]
 note = "Two halves. The verification half landed in M1: the `VerifierBackend` trait (M1-10) is the localised-swap structure, and `InProgramBackend` (M1-11) implements it with the same k256 and tiny-keccak M0 measured. The guest patches in the *mixed* accelerator configuration -- recovery accelerated, keccak in software -- which is M0's recommendation rather than a default. The aggregator half is now standing but empty. M2-01 settled the surface: the instruction set and the feed state in `aggregator-program`, so the host can test them, and the `#[lez_program]` module in `methods/guest/src/bin/aggregator.rs`, because the guest is what LEZ executes -- the shape Logos's own programs use. The guest cross-compiles to riscv32 with SPEL and LEZ linked, which is what proves the surface is buildable rather than only well-formed, and ADR 31 records why the SPEL pin cannot move independently of the LEZ one. The IDL is generated from the guest's own source and `the_committed_idl_matches_the_guest_source` regenerates and compares, so a changed instruction cannot ship an SDK built against a surface the program no longer has. It is a test rather than a CI step because that is what makes the generator addressable from one -- `CARGO_BIN_EXE_generate-idl` reaches a binary and not an example -- and it puts the check on the same `cargo test` a contributor already runs. M2-02 then filled the one instruction that writes a price. `submit_price` reads the clock from the pinned account, decodes the feed it was given, refuses a paused one, verifies through `verifier-core` and publishes -- in that order, so every reachable rejection decidable from the accounts, the stored configuration or the payload's framing lands before the first signature recovery. The rest cannot: an invalid signature and an unmet threshold are what verification exists to answer, and a replayed payload reaches `NotNewer` only afterwards, because that check compares against a timestamp verification has to derive first. The two identifier checks inside `publish` are each after it for a different reason. Its pair check is already done earlier and by someone else, because the pair passed to `verify_feed` is the account's own: a mismatched account answers before `publish` is entered, and by the time it runs its own comparison cannot fail. Its source check is only there, and stays there -- an account derived from the feed and writable only by this program cannot name another source, so hoisting it would buy cycles on a path no caller can reach. The five feeds of the committed capture each go end to end in `a_captured_payload_creates_the_price_account_on_the_first_submission`, on signatures RedStone produced, and the resulting states are handed to LEZ's own `validate_execution` rather than checked against a restatement of its rules. ADR 32 records what the instruction had to decide beyond the verification: one price account per feed at an address derived from the feed's own, created by the first submission that fills it, and open to any caller. The derivation is the part that carries a security property -- without it two feeds registered against the same pair could each write the other's account, which `publish`'s pair check cannot see -- and `a_wrong_price_account_pda_is_refused_by_the_generated_validator` asserts it against the constraint SPEL generates, from the guest workspace, because that code exists only after macro expansion. What is left is the admin half: M2-06 for the gate and M2-07 to M2-10 for registration, signer-set updates, deregistration and pausing. Until M2-07 lands nothing in this repository can register the feed `submit_price` reads, so the push path is exercised and not yet operable."
 
@@ -137,15 +141,15 @@ verified_by = [
   "test:the_timestamp_is_the_round_every_counted_package_shares",
   "test:the_vendored_idl_declares_the_fields_we_expect",
   "test:field_order_is_part_of_the_standard",
-  "test:the_reexported_type_is_constructible_with_the_documented_shape",
+  "test:the_type_is_constructible_with_the_documented_shape",
   "test:the_account_encodes_to_the_bytes_a_foreign_decoder_expects",
   "test:the_encoded_length_is_what_the_idl_field_types_add_up_to",
-  "test:a_round_trip_through_the_on_chain_container_recovers_every_field",
+  "test:a_round_trip_through_borsh_recovers_every_field",
   "test:a_seventh_field_would_be_a_break_rather_than_something_consumers_ignore",
   "test:a_captured_payload_creates_the_price_account_on_the_first_submission",
   "test:an_update_moves_price_and_timestamp_and_nothing_else",
   "test:replaying_the_same_payload_cannot_move_the_price",
-  "test:a_submission_to_an_account_another_source_populated_is_refused",
+  "test:a_price_account_another_source_populated_is_refused",
 ]
 note = "The account is RFP-019's, re-exported rather than forked (M1-09), and `publish` decides what goes in its six fields. `source_id` is the constant F5 names: `RedStone`, ASCII right-padded, so a consumer checking where a price came from needs nothing from this repository to construct it. ADR 22 records the decision, including why the writer's own identity was the wrong answer: `source_id` is one of the three identifiers `publish` refuses to overwrite, so an identifier that moved with the program id would leave a rebuilt adaptor unable to update the accounts it created. The pair comes from the registration claim (M1-16), the price is the median on the account's Q64.64 scale (M1-17), the timestamp is the observation's and not the write's, and the confidence interval is zero because RedStone publishes none. M1-26 conforms the layout in both directions. M2-02 supplied the caller: `submit_price` writes the account inside a transaction, and `a_captured_payload_creates_the_price_account_on_the_first_submission` asserts all six fields against packages RedStone signed -- the pair from the registration, the median on the account's scale from the capture's own decoded values, the round's timestamp, the `RedStone` constant and a zero interval. `an_update_moves_price_and_timestamp_and_nothing_else` is the other half: the four identifiers survive an update, and so do the owner, balance and nonce that are the account rather than its contents. What is still open is what a consumer does with it, which is M2-04's read path."
 
@@ -155,56 +159,29 @@ status = "verified"
 tasks = ["M1-07", "M2-06", "M2-07", "M2-08", "M2-09", "M2-10"]
 implemented_in = ["aggregator-program", "methods/guest/src/bin/aggregator.rs"]
 verified_by = [
-  "test:pausing_stops_submissions_and_changes_nothing_else",
-  "test:unpausing_restores_exactly_the_feed_that_was_paused",
-  "test:a_paused_feed_is_refused_by_the_submission_path",
+  "test:pausing_is_a_toggle_that_refuses_to_repeat",
+  "test:a_paused_retired_or_unregistered_feed_publishes_nothing",
   "test:a_feed_id_survives_being_retired",
-  "test:a_deregistration_empties_the_account_and_keeps_it",
-  "test:an_already_deregistered_feed_cannot_be_deregistered_again",
+  "test:a_retired_feed_cannot_be_managed_or_retired_again",
   "test:a_feed_id_may_not_change_its_pair_once_it_has_published",
   "test:the_same_pair_re_registers_after_a_retirement",
-  "test:a_rotation_replaces_the_set_and_the_threshold",
-  "test:a_rotation_lands_on_a_feed_that_was_registered",
-  "test:a_rotation_refuses_a_feed_account_at_another_address",
-  "test:only_the_stored_authority_can_rotate_a_signer_set",
-  "test:a_feed_that_is_not_the_one_named_is_refused",
-  "test:pausing_and_resuming_accept_only_the_feed_at_the_derived_address",
-  "test:a_registration_stores_the_configuration_it_was_given",
-  "test:the_stored_feed_is_one_the_verifier_accepts",
-  "test:the_feed_is_claimed_at_the_address_its_id_derives",
-  "test:the_feed_address_the_constraint_accepts_is_the_one_its_id_derives",
-  "test:a_feed_address_derived_from_another_id_is_refused",
-  "test:the_registered_feed_is_the_one_a_submission_reads",
-  "test:the_stored_admin_is_authorised",
-  "test:a_signer_who_is_not_the_stored_admin_is_refused",
-  "test:a_config_account_this_program_does_not_own_is_refused",
+  "test:the_rotated_feed_verifies_against_the_new_set",
+  "test:a_registered_feed_cannot_be_rotated_under_another_id",
+  "test:only_the_authority_manages_a_feed",
+  "test:a_feed_named_by_another_id_is_refused",
+  "test:a_registration_writes_the_feed_a_submission_reads",
+  "test:the_derived_addresses_have_not_moved",
+  "test:a_registration_to_the_wrong_accounts_is_refused",
+  "test:the_genesis_key_establishes_the_authority_once",
+  "test:only_the_authority_registers",
+  "test:an_admin_instruction_to_another_config_account_is_refused",
   "test:an_admin_that_did_not_sign_is_refused",
-  "test:an_authority_nothing_can_exercise_refuses_everyone",
-  "test:the_genesis_key_holder_establishes_the_authority",
-  "test:a_signer_who_is_not_the_genesis_key_cannot_establish_the_authority",
-  "test:a_build_with_no_genesis_authority_cannot_be_initialised_by_anyone",
-  "test:an_authority_already_established_is_not_established_again",
-  "test:a_nomination_is_recorded_without_handing_the_authority_over",
-  "test:nobody_but_the_authority_can_nominate",
-  "test:the_zero_key_cannot_be_nominated",
-  "test:a_second_nomination_replaces_the_first",
-  "test:the_nominee_takes_the_authority_by_signing_for_it",
-  "test:nobody_but_the_nominee_can_accept",
-  "test:there_is_nothing_to_accept_without_a_nomination",
-  "test:the_authority_can_be_given_up_permanently",
-  "test:nobody_but_the_authority_can_give_it_up",
-  "test:giving_up_the_authority_also_cancels_a_pending_nomination",
-  "test:establishing_the_authority_claims_the_config_account",
-  "test:an_initialisation_lands_and_claims_the_address_the_constraint_checks",
-  "test:the_authority_an_initialisation_writes_can_administer_a_feed",
+  "test:a_revocation_leaves_nobody_able_to_administer_for_good",
+  "test:a_build_without_a_genesis_key_cannot_initialise",
   "test:a_handover_lands_in_two_transactions_and_moves_the_authority_once",
-  "test:a_revocation_lands_and_leaves_nobody_able_to_administer",
-  "test:an_unowned_admin_that_has_transacted_cannot_be_used",
-  "test:a_pristine_admin_cannot_establish_the_authority",
-  "test:a_pristine_nominee_cannot_accept_the_authority",
-  "test:the_admin_config_address_the_constraint_accepts_is_the_derived_one",
-  "test:an_account_that_is_not_the_admin_config_is_refused_by_the_generated_validator",
-  "test:every_administrative_instruction_refuses_an_admin_that_did_not_sign",
+  "test:the_zero_key_cannot_be_nominated",
+  "test:a_second_nomination_replaces_the_first_and_revoking_cancels_it",
+  "test:every_administrative_call_needs_its_signer",
   "test:an_unconfigured_build_refuses_to_establish_an_authority",
 ]
 note = "The authority has landed and all five operations it guards. `register_feed` is M2-07: a feed lives at the address its id derives (ADR 33), so a client finds one without being told where it is and one feed id has one account. Its parameters are refused by `FeedConfig::try_new` rather than by a second set of rules, so a registration and a submission agree about what a usable feed is by construction. `update_signer_set` is M2-08: the set and the threshold move together, and a rotation names its feed as well as addressing it so the wrong account cannot be handed. `deregister_feed` is M2-09, and it is where ADR 33's address decision had to be paid for: LEZ forbids handing an account back, so retirement empties the data and keeps the account, and `register_feed` grew a third pre-state so a feed id is not spent the first time it is retired. A retirement leaves the *price* account alone, though, and `submit_price` reads the expected pair from it on every write but the first -- so `register_feed` also reads it and refuses a re-registration that would change the pair (`PairChanged`), which would otherwise produce a feed whose every submission answers `AssetMismatch`. `pause_feed` and `unpause_feed` are M2-10, and pausing is the one lever that does not change what a price means -- the set, threshold, window and pair are untouched, so resuming restores exactly the feed that was paused. `submit_price` enforces it before any cryptography. All five operations are now behind the gate and every one names its feed as well as addressing it, so no administrative instruction can reach an account `register_feed` did not claim. All five also answer `FeedDeregistered` rather than `FeedUndecodable` on a retired feed, which is the state a retirement leaves and not a damaged account -- one state, one answer, whichever instruction meets it. `[M2-06:01]` records what M1-07 could not settle: RFP-001's library is written but unmerged, and the surface it needs is larger than the check M2-06 was scoped as -- an authority has to be stored somewhere, and none of the six instructions M2-01 declared could establish one. So it is an account this program owns, at an address the constraint publishes rather than the program explains, and `authorise` is what the administrative instructions call; each takes that account beside the signer. The bodies are M2-07 to M2-10 and all of them have landed. Establishing it is gated on a genesis key the build carries rather than on being first, because a PDA hashes the program id and the program id is the image id: a build that moves the image id presents a fresh default config account, so an unguarded first write is a race once per build whose winner sets the signer sets that decide what a price means. Not once per deployment -- a rebuild from unchanged inputs reproduces the id and lands on the config account it already established, measured in `[M2-06:01]`. A handover is two steps, nominate then accept, because a one-step transfer makes any mistyped key the authority immediately and that state is terminal -- every administrative instruction stops, `initialise` refuses a config account that is no longer default, and rebuilding to recover strands the accounts the build created. The nominee's own signature is what a key nobody controls can never produce. Revocation is exposed because F6 names RFP-001's authority and revocation is one of its hard requirements, and it clears any pending nomination so a nominee cannot accept an authority its holder gave up; what it costs a serviced feed is in the ADR. The check is Rust here and not `#[require_admin]`, because a gate injected into macro-expanded dispatcher code has no reachable host test -- the four admin tests in the guest workspace, six in all, are the shape that forces -- and SEC2 asks for the unauthorised-caller reject to be tested rather than asserted. `tests/admin.rs` is the other half of that: the post-states go to LEZ's own `validate_execution`, and the claim is checked against the address the constraint derives rather than against a restatement of the rule. Its signer fixture is an account some program owns -- owned, funded, having signed before -- because a fixture built from `Account::default()` would pass every assertion while describing a state no real key is in after its first transaction. Ownership is the property and not existence, so `initialise` and `accept` refuse a default-owned key outright (`AdminUnowned`): LEZ strands such an account after one transaction, and on `accept` the authority has already moved by then: LEZ bumps every signer's nonce outside program execution, and rule 7 refuses a post-state whose owner is the default one unless the pre-state was pristine. `an_unowned_admin_that_has_transacted_cannot_be_used` pins both directions, so the deployment property the ADR states -- the admin key is an existing account and not a fresh address -- is asserted here rather than assumed."
@@ -273,9 +250,8 @@ verified_by = [
   "test:the_heartbeat_does_not_grow_by_the_time_a_round_takes",
   "test:only_the_configured_feeds_are_reconstructed",
   "test:a_rejection_carries_the_gateway_that_served_it",
-  "test:the_relayers_envelope_is_the_one_common_builds",
   "test:the_push_path_verifies_and_publishes_across_a_real_sequencer",
-  "test:a_program_id_round_trips_through_the_rendering_testnet_md_publishes",
+  "test:a_program_id_is_the_account_its_hex_names",
   "test:every_code_the_daemon_emits_is_documented_and_nothing_else_is",
   "doc:RELAYER.md",
   "doc:CENTRALISATION.md",
@@ -288,7 +264,7 @@ verified_by = [
   "test:an_answer_too_large_to_be_one_is_refused_rather_than_buffered",
   "test:a_sequencer_that_accepts_and_goes_quiet_is_a_timeout_not_an_unreachable_one",
   "test:a_sequencer_that_is_not_listening_is_unreachable",
-  "test:the_balance_call_the_relayer_hand_rolls_still_exists",
+  "test:the_balance_call_the_relayer_makes_answers_a_real_balance",
   "test:the_inventory_covers_every_variant",
   "test:a_configured_signer_reads_a_nonce_and_then_sends",
   "test:two_feeds_due_in_one_round_share_a_single_nonce_read",
@@ -324,7 +300,7 @@ verified_by = [
   "test:a_pair_the_consumer_did_not_expect_is_refused_before_any_recovery",
   "test:the_data_service_label_changes_nothing_about_a_verification",
   "test:a_captured_payload_fills_an_order_the_market_has_reached",
-  "test:a_clock_account_the_caller_chose_cannot_fill_an_order",
+  "test:freshness_is_the_registered_window_and_the_chain_enforces_it",
   "ci:no-std",
   "ci:pull-independence",
   "test:the_pull_path_verifies_and_settles_across_a_real_sequencer",
@@ -341,7 +317,7 @@ implemented_in = ["kanon-sdk"]
 verified_by = [
   "test:one_payload_handling_path_serves_both_modes",
   "test:only_pull_can_say_how_many_signed",
-  "test:submit_price_hands_over_the_feed_its_price_account_and_the_clock",
+  "test:a_submission_names_the_feed_and_its_price_account_and_nobody_signs",
   "test:the_two_reads_agree_on_every_verdict_they_share",
   "test:the_cli_registers_submits_reads_and_retires",
 ]
@@ -352,7 +328,7 @@ id = "U2"
 status = "verified"
 tasks = ["M4-18", "M4-19", "M4-20", "M4-21"]
 implemented_in = ["kanon-app", "kanon-module/rust-lib/src/reads.rs"]
-verified_by = ["test:a_published_feed_reads_as_its_registration_and_its_price", "test:a_stale_price_is_still_shown_and_called_stale", "test:a_registered_feed_that_never_published_reads_as_unpublished", "test:a_payload_the_registered_roster_signed_verifies_to_its_price", "test:a_payload_signed_by_strangers_is_refused_with_the_aggregators_code", "test:the_dashboards_fixtures_are_what_the_module_answers", "test:the_feed_account_is_the_one_the_testnet_deployment_published", "ci:mini-app", "doc:kanon-app/README.md"]
+verified_by = ["test:a_published_feed_reads_as_its_registration_and_its_price", "test:a_stale_price_is_still_shown_and_called_stale", "test:a_registered_feed_that_never_published_reads_as_unpublished", "test:a_payload_the_registered_roster_signed_verifies_to_its_price", "test:a_payload_signed_by_strangers_is_refused_with_the_aggregators_code", "test:the_dashboards_fixtures_are_what_the_module_answers", "test:the_feed_account_is_the_one_the_aggregator_derives", "ci:mini-app", "doc:kanon-app/README.md"]
 note = "Built from the M4-18 designs rather than ahead of them. Every figure the dashboard shows is read by the kanon_relayer module, whose feed_status and dry_run compose kanon-sdk's push read and kanon_sdk::pull::verify, so the dashboard's verdict is the one a consumer program would reach and a refusal carries the aggregator's own code. The view is QML only, because a Basecamp view has no network. Its presentation logic runs in node against answers the module's own test writes, and the app runs in the builder's Logos host against that same module over a loopback chain: each feed's state, the detail, a verified dry run, and a downed sequencer leaving no price on screen. M4-21 runs the same test in Basecamp 0.3.0, the host Logos ships: the two packages installed into its user directory with its own lgpm, and the app opened from its sidebar. That found what the builder's host could not: Basecamp resolves Logos.* from its own, older copy of the design system, which lacks LogosStatCard, so the view did not compile there; `qml/StatCard.qml` replaces it. CI's mini-app job runs the unit tests and both hosts."
 
 [[row]]
@@ -408,21 +384,15 @@ note = "The dry-run has to report the same typed error codes the on-chain pull l
 
 [[row]]
 id = "U4"
-status = "verified"
+status = "partial"
 tasks = ["M2-01", "M4-12"]
 implemented_in = ["kanon-idl", "aggregator-program", "reference-consumers/pull"]
 verified_by = [
-  "test:the_committed_idl_matches_the_guest_source",
-  "test:each_variant_decodes_to_the_instruction_the_idl_names_at_its_index",
-  "test:each_variants_fields_are_the_arguments_the_idl_lists_in_that_order",
-  "test:the_enum_and_the_idl_describe_the_same_number_of_instructions",
   "test:the_vendored_idl_declares_the_fields_we_expect",
-  "test:every_address_the_idl_derives_is_the_one_the_program_derives",
-  "test:the_idl_document_lists_exactly_the_instructions_the_artefact_declares",
   "ci:idl-cli",
   "doc:IDL.md",
 ]
-note = "Two IDLs, and only one of them is this repository's to define. The price account's stays RFP-019's: re-exported, not forked, with `reference/twap_oracle-idl.json` vendored at a named commit so the conformance test can notice the two disagreeing. The adaptor's own is M2-01's, at `kanon-idl/aggregator-idl.json`, and it is generated from the guest program's source rather than written, so it cannot describe a surface the program does not have. Five entries hold it, because the surface is declared twice and SPEL joins the halves positionally: `spel-cli` encodes an instruction's discriminant as its index in the IDL while the guest decodes it as the declaration index of `Instruction`, so two variants of the same shape could be swapped in one place only and a caller's deregistration would arrive as a pause. The parity tests assert the discriminant and the per-variant argument order against `risc0_zkvm::serde`, which is the codec the transaction actually uses. Reference consumer B now carries the same three parity tests and its own regeneration check, so four of the five names above resolve in more than one crate: `the_committed_idl_matches_the_guest_source` in three, the three parity tests in two each, and only `the_vendored_idl_declares_the_fields_we_expect` in one. The two programs declare their surfaces the same way, so they are held to it the same way, against one implementation of the check that both include by path. One limit of that worth stating rather than leaving to be discovered: `every_piece_of_evidence_resolves` matches a `test:` name by searching every Rust source for the function, with no crate qualifier, so a name cited here is satisfied by any crate declaring it. For the four above that means this row would still read as evidenced if the aggregator's copy were deleted and the consumer's left standing. The citations are accurate today and the gate is weaker than they look; scoping a citation to a crate is a change to the matrix format rather than to this row. The consumer earned them by moving its instruction enum out of `#[lez_program]` and into its library, which M3-07 needs and which took the ordering out of the macro's hands -- `[M3-06:01]` records that. What was left for M4-12 was publishing the artefact as a standalone deliverable and generating the CLI from it. The first is `IDL.md`: both artefacts, where the aggregator's comes from, what keeps it true, and how to use it. The second turned out to exist already, in SPEL's own terms: `spel-cli` reads an IDL and becomes a command line for that program, a subcommand per instruction, and it does so against the committed artefact with the SPEL Kanon pins -- measured, not assumed, including `--dry-run=json` resolving a call's instruction data and accounts. That measurement found a gap nothing covered. The accounts are declared twice too, as seeds in the IDL and by hand in `address.rs`, and `the_idl_declares_the_seeds_and_writability_the_program_relies_on` compared one account's seed list with a constant -- which cannot see a reordering, although the seeds are hashed in order, and never looks at `address.rs` at all. `every_address_the_idl_derives_is_the_one_the_program_derives` derives every PDA from the IDL's own seeds, sixteen across three accounts, and compares the address; reordering the feed account's seeds in `address.rs` fails it, and so does seeding the price account with the wrong constant. What is not done, and is recorded rather than worked around: SPEL's typed-client generator, `spel-client-gen`. Its output targets `nssa`, which does not exist at Kanon's LEZ pin -- the crate is `lee` -- and SPEL v0.7.0's generator does the same, so the LEZ v0.2.4 bump will not fix it; and its client depends on `wallet`, `common` and `sequencer_service_rpc`, which the source boundary keeps out of every delivered lockfile. The revisit trigger is `spel-client-gen` generating against `lee`, not the version bump. The operator CLI, `kanon`, is hand-written on the instruction enum the parity tests tie to this IDL, because an operator needs a gateway fetch and a dry run with the aggregator's own error codes, and an IDL describes neither. **What each half of M4-12 rests on, after review on #88.** @diogofriggo pointed out that the row first moved on `doc:IDL.md`, which the gate checks only for existence, and on a hand run of `spel` pasted into it, in a PR whose other two rows were held to a run. Both halves are machine-checked now. *Published as a standalone deliverable*: `IDL.md`'s `spel --help` transcript is complete, and `the_idl_document_lists_exactly_the_instructions_the_artefact_declares` fails if it and the artefact disagree about which instructions exist, in either direction. Dropping an instruction from the transcript, adding one, or eliding the list with `...` as the first version did each fails it. *A CLI generated from it*: the `idl-cli` CI job builds `spel` at the manifest's SPEL tag and runs `scripts/spel-cli-check.sh`, which asserts a command for every instruction and that a dry run derives, from the IDL alone, the BTC feed and admin config addresses the testnet deployment uses. Those were read back from the chain, so neither the IDL nor this repository's derivation wrote them. Changing one seed constant in the IDL fails it with the wrong address named."
+note = "M5-00: delivered on milestone4 against LEZ v0.2, and frozen there. The IDL and SPEL extensions are generated by SPEL, which has no LEZ v0.3 support, so on this line the committed IDL describes the v0.2 program and nothing regenerates it; it comes back when SPEL does. Two IDLs, and only one of them is this repository's to define. The price account's stays RFP-019's: re-exported, not forked, with `reference/twap_oracle-idl.json` vendored at a named commit so the conformance test can notice the two disagreeing. The adaptor's own is M2-01's, at `kanon-idl/aggregator-idl.json`, and it is generated from the guest program's source rather than written, so it cannot describe a surface the program does not have. Five entries hold it, because the surface is declared twice and SPEL joins the halves positionally: `spel-cli` encodes an instruction's discriminant as its index in the IDL while the guest decodes it as the declaration index of `Instruction`, so two variants of the same shape could be swapped in one place only and a caller's deregistration would arrive as a pause. The parity tests assert the discriminant and the per-variant argument order against `risc0_zkvm::serde`, which is the codec the transaction actually uses. Reference consumer B now carries the same three parity tests and its own regeneration check, so four of the five names above resolve in more than one crate: `the_committed_idl_matches_the_guest_source` in three, the three parity tests in two each, and only `the_vendored_idl_declares_the_fields_we_expect` in one. The two programs declare their surfaces the same way, so they are held to it the same way, against one implementation of the check that both include by path. One limit of that worth stating rather than leaving to be discovered: `every_piece_of_evidence_resolves` matches a `test:` name by searching every Rust source for the function, with no crate qualifier, so a name cited here is satisfied by any crate declaring it. For the four above that means this row would still read as evidenced if the aggregator's copy were deleted and the consumer's left standing. The citations are accurate today and the gate is weaker than they look; scoping a citation to a crate is a change to the matrix format rather than to this row. The consumer earned them by moving its instruction enum out of `#[lez_program]` and into its library, which M3-07 needs and which took the ordering out of the macro's hands -- `[M3-06:01]` records that. What was left for M4-12 was publishing the artefact as a standalone deliverable and generating the CLI from it. The first is `IDL.md`: both artefacts, where the aggregator's comes from, what keeps it true, and how to use it. The second turned out to exist already, in SPEL's own terms: `spel-cli` reads an IDL and becomes a command line for that program, a subcommand per instruction, and it does so against the committed artefact with the SPEL Kanon pins -- measured, not assumed, including `--dry-run=json` resolving a call's instruction data and accounts. That measurement found a gap nothing covered. The accounts are declared twice too, as seeds in the IDL and by hand in `address.rs`, and `the_idl_declares_the_seeds_and_writability_the_program_relies_on` compared one account's seed list with a constant -- which cannot see a reordering, although the seeds are hashed in order, and never looks at `address.rs` at all. `every_address_the_idl_derives_is_the_one_the_program_derives` derives every PDA from the IDL's own seeds, sixteen across three accounts, and compares the address; reordering the feed account's seeds in `address.rs` fails it, and so does seeding the price account with the wrong constant. What is not done, and is recorded rather than worked around: SPEL's typed-client generator, `spel-client-gen`. Its output targets `nssa`, which does not exist at Kanon's LEZ pin -- the crate is `lee` -- and SPEL v0.7.0's generator does the same, so the LEZ v0.2.4 bump will not fix it; and its client depends on `wallet`, `common` and `sequencer_service_rpc`, which the source boundary keeps out of every delivered lockfile. The revisit trigger is `spel-client-gen` generating against `lee`, not the version bump. The operator CLI, `kanon`, is hand-written on the instruction enum the parity tests tie to this IDL, because an operator needs a gateway fetch and a dry run with the aggregator's own error codes, and an IDL describes neither. **What each half of M4-12 rests on, after review on #88.** @diogofriggo pointed out that the row first moved on `doc:IDL.md`, which the gate checks only for existence, and on a hand run of `spel` pasted into it, in a PR whose other two rows were held to a run. Both halves are machine-checked now. *Published as a standalone deliverable*: `IDL.md`'s `spel --help` transcript is complete, and `the_idl_document_lists_exactly_the_instructions_the_artefact_declares` fails if it and the artefact disagree about which instructions exist, in either direction. Dropping an instruction from the transcript, adding one, or eliding the list with `...` as the first version did each fails it. *A CLI generated from it*: the `idl-cli` CI job builds `spel` at the manifest's SPEL tag and runs `scripts/spel-cli-check.sh`, which asserts a command for every instruction and that a dry run derives, from the IDL alone, the BTC feed and admin config addresses the testnet deployment uses. Those were read back from the chain, so neither the IDL nor this repository's derivation wrote them. Changing one seed constant in the IDL fails it with the wrong address named."
 
 [[row]]
 id = "U5"
@@ -483,8 +453,8 @@ verified_by = [
   "test:a_consumer_handed_bytes_that_are_not_a_payload_is_told_so",
   "test:a_clock_past_the_consumers_window_reports_a_stale_package",
   "test:every_shared_cause_is_the_same_value_in_both_modes",
-  "test:an_asset_mismatch_is_the_same_refusal_from_two_carriers",
-  "test:a_clock_failure_is_one_cause_under_two_wrappers",
+  "test:an_asset_mismatch_is_one_cause_under_two_codes",
+  "test:freshness_is_the_programs_refusal_in_pull_and_the_chains_in_push",
   "test:every_submit_cause_is_classified",
 ]
 note = "One error enum in `verifier-core` is what makes push and pull report the same failure the same way; M3-04 asserts the parity. M1-18 defines the payload and configuration failures, while later hardening added `TooManyPackages` and `TimestampMismatch`. ADR 15 requires strict package rejection: `InvalidSignature`, `UnauthorisedSigner`, `StalePackage`, `FuturePackage`, `ValueOutOfRange` and `TimestampMismatch` return immediately for any package carrying the requested feed, before threshold evaluation. Every public variant has a producer. Duplicate packages cannot fill another signer slot and ADR 24 keeps them non-fatal, so they are not represented as an unreachable error. M1-22 provides the contract-shaped suite and asserts that no two causes collapse onto the same variant. M3-01 puts the second caller behind that enum: `pull-lib` returns `VerifyError` unchanged rather than wrapping it, so the parity M3-04 asserts is an identity and not two taxonomies kept in step. `pull-lib/tests/pull.rs` reads the shared cases back through the pull path, which is what makes the claim about both modes rather than about the crate the enum lives in. M3-04 asserts the identity itself, over the same inputs put to both callers: `every_shared_cause_is_the_same_value_in_both_modes` covers a malformed payload, an unauthorised signer, a threshold the payload cannot reach, a stale package and one dated past the allowed skew, and `an_asset_mismatch_is_the_same_refusal_from_two_carriers` covers the sixth, separately because the pair a caller claims is account state in push and an argument in pull. What is measured in both modes is those six; `InvalidSignature`, `ValueOutOfRange`, `ScalingOutOfRange`, `TimestampMismatch` and `TooManyPackages` need a crafted payload that only `verifier-core`'s `cfg(test)` builder produces (ADR 21), so for those the identity rests on `verify_feed` taking no argument naming its caller (ADR 23) and on `pull-lib` returning the error unchanged -- structural rather than measured, which is worth stating rather than implying every mode was compared. Four asymmetries are named, and two of them asserted rather than described: the clock is `SubmitError::Clock` in push and `VerifyError::NoClock` in pull, one leaf cause under two wrappers routed through the same `clock_code`; a configuration failure reaches push when it decodes a stored feed and reached a pull consumer earlier, at `FeedConfig::try_new`; the claimed pair arrives by different carriers; and the account layer is push's alone. The clock has `a_clock_failure_is_one_cause_under_two_wrappers`, which pins the two leaf values, the difference in wrapper and the number they share; the carrier has `an_asset_mismatch_is_the_same_refusal_from_two_carriers`. The configuration moment has no test, and the account layer has only `every_submit_cause_is_classified`, whose value is the wildcard-free match forcing the next `SubmitError` variant to be classified rather than its assertions, which restate the match above them. That gate matters because the push taxonomy grew four times during M3. `[M3-04:01]` records why the test lives in `aggregator-program` with `pull-lib` as a dev-dependency: a dev-dependency sits outside `--edges normal,build`, so it cannot enter `pull-lib`'s closure. The `pull-independence` job is what refuses the reverse, and it has been run against this edge: both closures still come back as the allow-list with this dependency in place. The two reasons are recorded separately because a reader who takes the second for the first will look to CI for a guarantee that is cargo's."
@@ -501,34 +471,24 @@ implemented_in = [
 ]
 verified_by = [
   "test:a_captured_payload_fills_an_order_the_market_has_reached",
-  "test:no_refusal_returns_a_post_state",
+  "test:the_claims_a_settlement_carries_are_held_to_what_is_stored",
   "test:a_price_below_the_limit_leaves_the_order_open",
-  "test:a_payload_past_the_registered_window_cannot_fill_an_order",
-  "test:a_payload_dated_past_the_clock_cannot_fill_an_order",
-  "test:a_clock_account_the_caller_chose_cannot_fill_an_order",
+  "test:freshness_is_the_registered_window_and_the_chain_enforces_it",
   "test:bytes_that_are_not_a_payload_cannot_fill_an_order",
-  "test:the_order_decides_which_feed_it_is_settled_against",
+  "test:a_trust_for_another_feed_cannot_be_substituted",
   "test:a_rotation_changes_which_payloads_verify_without_a_redeployment",
-  "test:an_order_opened_before_a_rotation_is_settled_under_the_roster_in_force",
   "test:no_two_causes_answer_with_the_same_number",
-  "test:the_number_a_caller_sees_is_the_frameworks_offset_one",
-  "test:a_configuration_fault_has_one_number_by_every_route",
-  "test:the_post_states_pass_lez",
-  "test:a_settlement_returns_one_post_state_per_account_it_was_given",
-  "test:the_declared_accounts_pass_every_generated_validator",
+  "test:a_cause_keeps_its_number_by_every_route",
+  "test:the_pull_path_verifies_and_settles_across_a_real_sequencer",
+  "test:a_settlement_to_the_wrong_accounts_is_refused",
   "test:a_published_price_fills_an_order_the_market_has_reached",
   "test:a_price_account_the_caller_chose_cannot_fill_an_order",
-  "test:an_account_that_is_not_this_feeds_price_account_is_refused_first",
-  "test:an_account_squatting_the_address_is_not_the_aggregators",
   "test:a_price_account_pricing_another_pair_is_refused",
-  "test:an_order_cannot_be_filled_under_a_pair_its_owner_never_signed_for",
-  "test:one_millisecond_past_the_window_is_stale",
-  "test:a_price_dated_further_ahead_than_skew_explains_is_refused",
+  "test:a_re_registration_on_other_terms_cannot_fill_an_order_priced_on_the_old_ones",
+  "test:freshness_is_the_sources_window_and_the_chain_enforces_it",
+  "test:the_freshness_window_is_the_verifiers",
   "test:a_feed_nothing_has_been_published_for_cannot_fill_an_order",
-  "test:an_order_survives_the_aggregator_being_rebuilt",
-  "test:the_price_account_carries_no_pda_constraint",
-  "test:the_generated_validator_does_not_check_the_price_account",
-  "test:the_pull_path_verifies_and_settles_across_a_real_sequencer",
+  "test:an_order_survives_the_aggregator_being_redeployed",
 ]
 note = "Two consumers, one per mode, and both have landed. Refuse-on-unavailable is the pattern being demonstrated: a consumer must never fall back to an unsafe default. They hold the same limit order on purpose, so the two differ in one thing -- where a price comes from -- and a reader can put them side by side. M3-06 is a limit order in the smallest program that can hold one and still govern what it trusts -- `open_order` records a price somebody will trade at, `settle` fills it if a payload the program verifies itself says the market reached it -- and the domain is thin so that what a reader takes from it is the seam rather than the trade. Two of its eight instructions are that domain; the other six are the authority and the per-feed trust accounts the roster lives in, which is the ratio the requirement actually implies: the verification call is one line, and everything around it is what makes the roster the consumer's rather than its caller's. All four things the requirement names are there. Asset-pair verification is worth stating in full, because the obvious way to satisfy the words does not satisfy the requirement: passing the trust account's own pair as `verify_feed`'s expected one holds a value against itself, so `AssetMismatch` is unreachable and nothing is being verified. Nothing on the wire says which assets a feed prices -- no signer attests to it -- so a registration labelling RedStone's `BTC` feed as ETH/USD verifies real BTC packages, meets the threshold, passes every freshness check, and fills an order whose owner believed it was trading ether. The owner's own expectation is the only thing that can catch it, so `open_order` takes the pair the owner is signing for, refuses the order if the registration disagrees (`a_mislabelled_registration_cannot_fill_an_order_its_owner_did_not_intend`), and stores it; a settlement compares that against the registration. `an_order_cannot_be_filled_under_a_pair_its_owner_never_signed_for` is what makes it a live check rather than a described one, and it is reachable because a registration is retirable: the authority may retire a feed and register the id again under another pair, and an order opened before that must not fill under the new meaning. Passing the trust account's pair instead fails that test and no other. Staleness is `FeedTrust::max_age_ms`, what the authority registered for the feed and not something a payload or its sender can widen, with both edges covered: `a_payload_past_the_registered_window_cannot_fill_an_order` asserts the far edge is inside the window and one millisecond past it is `StalePackage`, and `a_payload_dated_past_the_clock_cannot_fill_an_order` is the other side, a different cause because an operator chasing a clock skew needs to be told which. Typed-error handling is `SettleError`, one number per leaf cause with no wildcard arm over `VerifyError`, so a variant added upstream stops the consumer compiling until somebody decides what to tell its callers; `no_two_causes_answer_with_the_same_number` covers every leaf including the configuration and verification blocks, and `the_number_a_caller_sees_is_the_frameworks_offset_one` pins the value a caller actually reads. Refuse-on-unavailable is `no_refusal_returns_a_post_state`, and it is named for what would break it rather than for what it checks: a consumer that answered a failed verification with `Ok` and an unchanged account would leave a caller unable to tell 'the market has not reached your limit' from 'nobody could verify a price', and a caller that cannot tell those apart retries the wrong one. Six real causes are put through it, and each is an error rather than a quiet no-op. One of them is a roster the authority narrowed, which is the case a consumer with a compiled configuration could not have. The numbers are this consumer's own and are deliberately not the aggregator's -- `[M3-06:02]` records why an integer space is per program while the typed value is shared, which is the identity U6's row is about. M3-05 is the other consumer, and it holds the same limit order so the two crates differ in one thing and can be read side by side: where B verifies a payload, this one reads the account the push mode wrote. Which account is the question the mode turns on, and it was never M2-04's -- that row is about the price account not being writable by consumers, and a read in push mode is an account read that sends this adaptor no transaction. Nothing in the six published fields says who wrote one: `source_id` is the constant `RedStone` on every Kanon feed, so it names the data's origin rather than a program. The only binding is the address, which hashes the aggregator's program id, which is its image id -- so `read_price` derives that address from the feed's registration and refuses any other account before it reads a field. `a_price_account_the_caller_chose_cannot_fill_an_order` and `an_account_that_is_not_this_feeds_price_account_is_refused_first` are the two halves of that, and the owner is checked as well as the address because an address is not a guarantee about who filled it: `an_account_squatting_the_address_is_not_the_aggregators` covers the third state. All four things the requirement names are here too, and each answers differently from B's. The pair is three records and two comparisons -- the account's is the aggregator's claim, the source account's is this consumer's authority's, the order's is its owner's -- so `a_price_account_pricing_another_pair_is_refused` and `an_order_cannot_be_filled_under_a_pair_its_owner_never_signed_for` are both live, and removing either fails only its own test. Staleness is the consumer's own window rather than the aggregator's, because a published price starts ageing when it is written: `one_millisecond_past_the_window_is_stale` holds the far edge and `a_price_dated_further_ahead_than_skew_explains_is_refused` the near one, a different cause because an operator chasing a clock skew needs to be told which direction it is out. Typed errors are `ReadError` and `SettleError` with no wildcard arm, and `no_two_causes_answer_with_the_same_number` counts every leaf across all six blocks rather than per module, since a collision between blocks is the one a per-module test cannot see. Refuse-on-unavailable is `no_refusal_returns_a_post_state`, and `a_feed_nothing_has_been_published_for_cannot_fill_an_order` is the case the name is about: a registered feed before its first submission is a pristine account, and answering that with a zero price rather than an error is exactly the unsafe default U7 forbids. `an_order_survives_the_aggregator_being_rebuilt` is the one that makes the arrangement more than plumbing, and `[M3-05:01]` records why: a compiled aggregator id fails safely -- the address goes dead and every read refuses -- and recovers badly, because following the rebuild means rebuilding the consumer, which moves the consumer's own accounts and abandons every open order. The sequencer was what remained, and M3-07 has run reference consumer B against a standalone one: it establishes an authority, registers a roster, opens an order and settles it against a payload it verifies itself, all on chain. The second half is what a compiled roster could not have done -- the authority rotates to a disjoint signer set and an order opened afterwards settles against a payload only the new signers signed, which is `[M3-06:02]`'s decision working rather than described."
 
@@ -544,11 +504,10 @@ implemented_in = [
   "reference-consumers/aggregator-read",
 ]
 verified_by = [
-  "test:only_a_submission_may_write_a_price",
-  "test:the_post_states_are_the_feed_then_the_three_it_passes_through",
+  "test:a_submission_writes_only_its_own_feeds_price_account",
+  "test:a_submission_reads_the_feed_and_writes_only_the_price_account",
   "test:an_update_moves_price_and_timestamp_and_nothing_else",
-  "test:this_program_never_asks_to_write_a_price_account",
-  "test:a_settlement_returns_one_post_state_per_account_it_was_given",
+  "test:a_price_account_the_caller_chose_cannot_fill_an_order",
 ]
 note = "In push mode a read is an account read: a consumer decodes the canonical `OraclePriceAccount` and sends this program no transaction at all, so there is no read instruction to make read-only and none to test. The requirement is therefore asserted from the other side, on the surface a caller actually sees -- of the ten instructions the IDL declares, exactly one takes a price account it may write, and it is `submit_price`. `only_a_submission_may_write_a_price` pins that against the committed artefact. `register_feed` is why it is a test rather than a glance: it does take the price account, because it reads the pair a feed id has already published so a re-registration cannot repoint the id at another pair (ADR 33), and it takes it read-only and returns it untouched -- `the_post_states_are_the_feed_then_the_three_it_passes_through` asserts the post-state equals the pre-state. An instruction that acquired a *writable* price account merely to read it would pass every test that checks what a body returns, since a post-state equal to its pre-state satisfies them all; the IDL is where that becomes visible. `an_update_moves_price_and_timestamp_and_nothing_else` covers the converse for the one writer: the instruction that may write moves only the two fields a new observation changes. The pull side writes nothing by construction -- `verify_price` takes slices and returns a value -- and M3-01 carries it. M3-05 is the same claim from the consumer's side, which is where it is falsifiable rather than merely true: reference consumer A really does read a price account, and `this_program_never_asks_to_write_a_price_account` reads off its own published IDL that the account it reads is not writable, while `a_settlement_returns_one_post_state_per_account_it_was_given` asserts the account comes back from a settlement exactly as it was handed over. It could not write one in any case -- the account belongs to the aggregator and LEZ refuses a data change by a program that does not own it -- so what these pin is that the consumer never asks, which is the part a caller building a transaction can see."
 
@@ -558,11 +517,8 @@ status = "verified"
 tasks = ["M2-07"]
 implemented_in = ["aggregator-program"]
 verified_by = [
-  "test:a_derived_address_can_be_squatted_and_this_pins_the_refusal",
-  "test:a_squatted_feed_account_passes_the_validator_and_the_body_refuses_it",
   "test:registering_the_same_feed_id_twice_is_refused",
-  "test:a_feed_id_that_is_already_registered_is_refused",
-  "test:a_registration_lands_and_claims_the_address_the_constraint_checks",
+  "test:a_registration_writes_the_feed_a_submission_reads",
 ]
 note = "Atomicity is structural rather than engineered: LEZ applies a state diff whole, so a body that returns `Err` writes nothing at all and no registration can fail after writing part of itself. That is what R2 asks for and it holds for every instruction in this program, not only this one. Uniqueness is a separate property the address decision buys -- a feed lives at the address its id derives (ADR 33), so a second registration of one id is refused before anything is written and two ids cannot collide -- and it is why `register_feed` needs no rollback path. Both are asserted below; the atomicity reading is the one a reader checking the requirement should find first. What neither covers is a squatted address: the account can be made permanently unwritable by anyone, which is a platform question rather than this program's, recorded in `m0/versions.md` question 4 and pinned at both layers by `a_derived_address_can_be_squatted_and_this_pins_the_refusal` and `a_squatted_feed_account_passes_the_validator_and_the_body_refuses_it` -- the second recording which layer answers. The feed account carried `#[account(init)]` until M2-09 needed a third pre-state for it; the dispatcher answered `AccountAlreadyInitialized` then, and the body's `AlreadyRegistered` answers now. Permanent either way."
 
@@ -576,7 +532,6 @@ verified_by = [
   "test:every_upstream_failure_refuses_with_its_own_cause_and_writes_nothing",
   "test:two_feeds_are_two_accounts",
   "test:rotating_one_feed_leaves_another_alone",
-  "test:only_a_submission_may_write_a_price",
 ]
 note = "Isolation here is structural, and saying so is the honest version: `submit_price` is a pure function over the accounts it is handed, so two feeds share no state a test could corrupt from one side and observe from the other. What they could share is an *address*, and that is what the evidence is about. A submission takes three accounts -- the feed, its price account and the clock -- and the only writable one is that feed's own price account, which `only_a_submission_may_write_a_price` reads off the IDL. `a_submission_writes_only_its_own_feeds_price_account` holds each feed at the address its own id derives, asserts the two price accounts differ, and then has BTC publish and ETH publish and each get its own price; a derivation that ignored the feed id fails it, which was checked by making one. `two_feeds_are_two_accounts` pins the feed-account half and `rotating_one_feed_leaves_another_alone` the administrative one. `every_upstream_failure_refuses_with_its_own_cause_and_writes_nothing` covers the failures a payload can carry -- malformed, a roster authorising none of its signers, one the clock has left behind -- asserting the exact cause per case rather than that something failed, because an earlier version answered `Config(DuplicateSigner)` while claiming to exercise `UnauthorisedSigner`. That a refusal writes nothing at all is R2's atomicity and is the return type rather than a test: a body that refuses yields `Err` and not post-states, so nothing partial survives for another feed to inherit. What this row does not reach is the relayer: R3 names \"the same node\", and a node that stops submitting for every feed because one upstream is down is a failure this program cannot see. That is the relayer's isolation and it is M4's."
 
@@ -607,14 +562,9 @@ note = "Fault injection and restart, not just a retry loop: the requirement is a
 id = "P1"
 status = "partial"
 tasks = ["M2-02", "M2-19", "M3-06", "M3-08", "M3-10"]
-implemented_in = [
-  "m0/lez-probe",
-  "reference-consumers/pull/src/lib.rs",
-  "methods/tests/bytes.rs",
-  "methods/guest/src/bin/input_cost.rs",
-]
+implemented_in = ["m0/lez-probe", "reference-consumers/pull/src/lib.rs", "methods/tests/bytes.rs"]
 verified_by = [
-  "test:the_post_states_pass_lez",
+  "test:the_pull_path_verifies_and_settles_across_a_real_sequencer",
   "test:a_3_of_n_update_leaves_ample_budget_headroom",
   "test:the_most_a_payload_can_cost_still_fits_in_one_transaction",
   "test:the_largest_payload_the_decoder_accepts_is_read_and_verified_inside_the_budget",
@@ -636,17 +586,7 @@ note = "M0 measured a 3-of-N update at 1,906,737 cycles against LEZ's 32M per-tr
 id = "P2"
 status = "partial"
 tasks = ["M1-25", "M2-18", "M3-08", "M3-09", "M3-10", "M5-07"]
-implemented_in = [
-  "m0/cost-baseline",
-  "m0/lez-probe",
-  "methods/tests/bytes.rs",
-  "methods/guest/src/bin/input_cost.rs",
-  "methods/tests/cost.rs",
-  "methods/tests/read_cost.rs",
-  "reference-consumers/pull/guest/src/bin/pull_cost.rs",
-  "reference-consumers/aggregator-read/guest/src/bin/read_cost.rs",
-  "COSTS.md",
-]
+implemented_in = ["m0/cost-baseline", "m0/lez-probe", "methods/tests/bytes.rs", "methods/tests/cost.rs", "methods/tests/read_cost.rs", "COSTS.md"]
 verified_by = [
   "test:recovery_cycles_are_unchanged",
   "test:keccak_cycles_per_hash_are_unchanged",
@@ -696,14 +636,7 @@ note = "\"Reproducible from the test suite\" is satisfied the strict way: every 
 id = "P3"
 status = "partial"
 tasks = ["M3-08", "M3-09", "M5-07"]
-implemented_in = [
-  "m0/cost-baseline",
-  "methods/tests/cost.rs",
-  "methods/tests/read_cost.rs",
-  "reference-consumers/pull/tests/wire.rs",
-  "methods/tests/bytes.rs",
-  "COSTS.md",
-]
+implemented_in = ["m0/cost-baseline", "methods/tests/cost.rs", "methods/tests/read_cost.rs", "methods/tests/bytes.rs", "COSTS.md"]
 verified_by = [
   "test:a_pull_read_costs_what_is_published",
   "test:a_push_mode_read_costs_what_is_published",
@@ -714,8 +647,6 @@ verified_by = [
   "test:a_precompile_is_worth_nothing_to_a_push_read",
   "test:the_precompile_table_is_reproducible",
   "test:the_precompile_read_table_is_reproducible",
-  "test:a_settlement_carries_what_is_published",
-  "test:the_wire_size_is_reproducible",
   "test:what_each_mode_costs_as_a_transaction_is_what_is_published",
   "test:a_precompile_is_worth_less_against_a_transaction_than_against_a_body",
   "doc:m0/M0-report.pdf",
@@ -769,8 +700,8 @@ verified_by = [
   "test:the_representable_range_is_exactly_what_q64_64_can_hold",
   "test:the_median_does_not_depend_on_the_order_the_reports_arrived_in",
   "test:a_corrupted_payload_is_answered_rather_than_panicked_on",
-  "test:the_window_is_two_sided_and_both_edges_are_inclusive",
-  "test:only_the_stored_authority_can_rotate_a_signer_set",
+  "test:the_window_is_two_sided_both_edges_inclusive_and_the_chain_enforces_it",
+  "test:only_the_authority_manages_a_feed",
   "test:a_signature_that_cannot_be_recovered_is_refused_by_the_submission_path",
   "test:the_threshold_is_a_boundary_and_the_submission_path_holds_it",
   "test:no_registrable_scale_lets_a_captured_price_overflow_its_conversion",
@@ -837,29 +768,22 @@ implemented_in = [
   "reference-consumers/pull/src/trust.rs",
 ]
 verified_by = [
-  "test:a_rotation_replaces_the_set_and_the_threshold",
-  "test:a_rotation_changes_nothing_else_about_the_feed",
-  "test:a_feed_that_is_not_the_one_named_is_refused",
-  "test:a_rotation_lands_on_a_feed_that_was_registered",
   "test:the_rotated_feed_verifies_against_the_new_set",
-  "test:a_rotation_refuses_a_feed_account_at_another_address",
-  "test:only_the_stored_authority_can_rotate_a_signer_set",
+  "test:a_feed_named_by_another_id_is_refused",
+  "test:a_registered_feed_cannot_be_rotated_under_another_id",
+  "test:only_the_authority_manages_a_feed",
   "test:a_roster_narrower_than_the_payload_refuses_rather_than_narrowing",
   "test:a_roster_a_consumer_cannot_use_is_refused_when_it_builds_one",
   "test:a_package_the_consumer_did_not_authorise_is_refused_outright",
-  "test:nothing_in_settles_instruction_data_can_reach_the_signer_set",
-  "test:every_instruction_that_moves_what_the_program_trusts_declares_a_signer",
-  "test:every_instruction_that_moves_what_the_program_trusts_refuses_an_unsigned_caller",
-  "test:only_the_authority_can_register_a_feeds_trust",
-  "test:only_the_authority_can_rotate",
-  "test:a_rotation_replaces_the_set_and_the_threshold_together",
-  "test:a_rotation_changes_nothing_else_about_a_feed",
-  "test:a_rotation_names_the_feed_it_moves",
-  "test:a_registration_cannot_be_written_into_another_feeds_account",
-  "test:a_rotation_that_would_leave_a_feed_unverifiable_is_refused",
-  "test:a_trust_account_this_program_does_not_own_is_not_a_registration",
+  "test:only_the_consumers_own_roster_is_ever_verified_against",
+  "test:only_the_authority_changes_a_source",
+  "test:an_unsigned_authority_is_refused",
+  "test:only_the_authority_changes_a_feeds_trust",
+  "test:a_rotation_replaces_the_set_and_the_threshold_and_nothing_else",
+  "test:a_trust_instruction_names_its_account_by_the_feed",
+  "test:a_shard_that_does_not_decode_is_reported_as_such",
   "test:a_handover_takes_two_transactions_and_two_signers",
-  "test:anybody_but_the_genesis_key_is_refused",
+  "test:the_genesis_key_establishes_the_authority_once",
   "test:a_rotation_changes_which_payloads_verify_without_a_redeployment",
 ]
 note = "Two obligations, and both have landed in part. Push: M2-08 replaces a feed's signer set and threshold together, behind the M2-06 gate, and the update path is tested rather than asserted -- the unit tests cover what a rotation decides, `tests/update_signer_set.rs` runs one against a feed `register_feed` really created and hands the post-states to LEZ, and three guest tests cover the generated validator. The set and the threshold move as one because a threshold is only meaningful against the set it counts, so shrinking a set below its threshold is one refusal rather than a window. A rotation also names its feed as well as addressing it (ADR 33), so an operator rotating five feeds cannot move the wrong one. M2-14 asserts the admin-only property end to end rather than per function, and it has to live in the guest suite: the gate is a Rust call inside the handler rather than a constraint the dispatcher applies, so a handler that dropped it would pass every host test and every generated-validator test. `only_the_stored_authority_can_rotate_a_signer_set` calls the handler twice over one config account -- a stranger is refused with the gate's own code, and the authority gets past it and is stopped by the next check instead, so what differs between the two calls is the signer and the gate is what noticed. Pull, library side: `pull-lib` never derives or extends the authorised roster from the payload. Verification does read signers out of the payload -- recovering one from each package that carries the requested feed is the whole mechanism, and packages carrying only other feeds are skipped before that cost -- but a recovered address is only ever a lookup key: it is accepted when it already appears in the separately supplied roster and is otherwise the refusal, and it never joins the roster or the set of addresses a later package is checked against. `verify_price` takes the roster and the payload as separate arguments, and the roster as a shared borrow, so nothing in the call can grow it. What M3-03 adds is naming and the configuration surface, not new verification coverage. `a_roster_narrower_than_the_payload_refuses_rather_than_narrowing` states the operational reading -- the set being the consumer's does not make it a dial, and `[M3-01:01]` records what that obliges an operator to coordinate -- but it is the membership check the test beside it already exercised. The threshold behaviour a wide roster turns on is `verifier-core`'s and is tested there once for both modes, which is what ADR 23 and F9's row say and what this row is not going to contradict. Neither are the roster guards: `FeedConfig::try_new` is `verifier-core`'s, `a_repeated_signer_is_rejected` and `more_signers_than_the_buffers_hold_is_rejected` assert both there, and the push path reaches the same function through `FeedAccount::config`. Being a pull consumer's only entry point to the signer set does not make the behaviour this crate's. What is this crate's is narrower and real: `a_roster_a_consumer_cannot_use_is_refused_when_it_builds_one` exercises those guards through `pull-lib`'s own re-exports, so dropping `ConfigError` or `MAX_SIGNERS` from them stops that file compiling. Nothing else in the suite names either, and CI runs no rustdoc, so the intra-doc links that mention them fail no build. Pull, consumer side: a shared borrow proves immutability during the call and says nothing about where the consumer got the roster. A consumer that copied it out of its own instruction data would satisfy every signature in `pull-lib` and defeat the requirement, so the boundary that had to be shown is a roster the caller cannot reach. M3-06 shows it, and shows it the way the push side does: what this consumer trusts for a feed -- its data service, its pair, its scale, its window, its roster and its threshold -- lives in a `FeedTrust` account the program owns, one per feed, written only behind an authority gate. `settle` takes an order account, a trust account, the clock and a payload; it writes neither of the two it reads for configuration, and there is no signer, threshold, window or pair parameter for instruction data to occupy. `nothing_in_settles_instruction_data_can_reach_the_signer_set` asserts that against the published IDL rather than against the source, because the IDL is what a caller builds against and an added parameter fails there rather than passing as a diff nobody read. What protects the roster is then the gate, asserted from both sides: `every_instruction_that_moves_what_the_program_trusts_declares_a_signer` over the IDL, the same name over SPEL's generated validators in the guest, and `only_the_authority_can_register_a_feeds_trust` and `only_the_authority_can_rotate` over the logic. The authority itself comes from a build input rather than from whoever arrives first -- `anybody_but_the_genesis_key_is_refused` -- and hands over in two steps, so a mistyped key costs a nomination rather than the program: `a_handover_takes_two_transactions_and_two_signers`. All of that is per feed, which is ADR 30's decision reaching its pull caller: a global roster cannot represent an estate where one feed's set has moved, and a threshold is only meaningful against the set it counts, so `FeedTrust` is the counterpart of the `FeedAccount` the push side stores rather than a second shape. Counterpart and not a copy: it carries the `dataServiceId` RFP-020 names in a pull consumer's configuration, and it has no pause flag, because pausing is an aggregator's lever over the feed it publishes and a consumer that wanted to stop acting stops sending settlements. A rotation moves the set and the threshold together and nothing else -- `a_rotation_replaces_the_set_and_the_threshold_together`, `a_rotation_changes_nothing_else_about_a_feed` -- names its feed as well as addressing it (ADR 33), and is refused before the write if the result would leave the feed unverifiable, so the old set is still in place when it fails. Every instruction that writes a feed's trust holds to ADR 33 that way, and a registration has to reach it differently: it may be handed a retired account, which is empty and remembers no feed id, so it compares the account's address against the one the named feed derives. `a_registration_cannot_be_written_into_another_feeds_account` is what pins that, and it is not decoration -- without the comparison a registration could write one feed's configuration into another's account, leaving the second answering `AlreadyRegistered` to a registration and `FeedMismatch` to a retirement, which are the only two ways out. `a_rotation_changes_which_payloads_verify_without_a_redeployment` is the one that makes the whole arrangement more than plumbing: over the captured signatures, narrowing the roster below the set that signed a payload refuses that payload and widening it invalidates nothing. `[M3-06:02]` records the rejected alternative and it is the instructive one: a compiled roster reads as the stricter choice and is worse than unnecessary. F9 asks for a configured tuple with no dependency on the aggregator's price account, not for a consumer that holds no state, so governed state satisfies it -- and since RedStone rotates on a multi-year schedule, a compiled roster would have met that certain event with a redeployment, which in LEZ moves every derived address and abandons every open order. Both halves are here."
