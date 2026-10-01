@@ -25,7 +25,7 @@ Not tracked here: the Servicing obligations from the proposal's *Servicing
 and SLA* section. They are contractual rather than code and have no test to
 name; monthly operating reports are their evidence.
 
-Right now: **16 verified, 15 partial, 5 planned**, of 36 requirements.
+Right now: **16 verified, 16 partial, 4 planned**, of 36 requirements.
 
 ## Functionality
 
@@ -169,7 +169,7 @@ Every published figure is asserted by exact equality in CI. Two tables. The comp
 | **S1** | partial | `M2‑11`, `M5‑01`, `M5‑02` | `e2e/tests/sequencer_e2e.rs` | `the_five_feeds_register_on_the_public_testnet`, `TESTNET.md` |
 | **S2** | partial | `M1‑03`, `M1‑04a`, `M1‑05`, `M2‑19`, `M3‑07` | `scripts/lez‑sequencer.sh`, `e2e/tests/sequencer_e2e.rs`, `e2e/tests/pull_consumer_e2e.rs` | CI job `sequencer`, `the_sequencer_is_there_and_producing_blocks`, `the_push_path_verifies_and_publishes_across_a_real_sequencer`, `the_pull_path_verifies_and_settles_across_a_real_sequencer` |
 | **S3** | partial | `M1‑06`, `M1‑21`, `M1‑22`, `M1‑23`, `M1‑24`, `M2‑13`, `M2‑14`, `M2‑15`, `M2‑16`, `M5‑06` | `traceability`, `verifier‑core`, `verifier‑core/src/properties.rs` | CI job `traceability`, `every_published_signature_recovers_to_the_signer_redstone_named`, `an_envelope_redstone_published_decodes_and_every_package_in_it_recovers`, `a_garbage_signature_rejects_even_when_quorum_is_present`, `a_signer_set_that_is_not_the_published_one_reaches_no_threshold`, `lowering_the_threshold_never_changes_the_price_and_never_loses_it`, `a_payload_decodes_back_to_what_was_written_into_it`, `the_scale_conversion_is_a_shift_and_a_truncating_divide`, `the_representable_range_is_exactly_what_q64_64_can_hold`, `the_median_does_not_depend_on_the_order_the_reports_arrived_in`, `a_corrupted_payload_is_answered_rather_than_panicked_on`, `the_window_is_two_sided_both_edges_inclusive_and_the_chain_enforces_it`, `only_the_authority_manages_a_feed`, `a_signature_that_cannot_be_recovered_is_refused_by_the_submission_path`, `the_threshold_is_a_boundary_and_the_submission_path_holds_it`, `no_registrable_scale_lets_a_captured_price_overflow_its_conversion`, `a_package_carrying_an_unusable_value_is_refused_by_the_submission_path` |
-| **S4** | planned | `M5‑03` | `README.md` | — |
+| **S4** | partial | `M5‑03` | `README.md` | `README.md`, `the_push_path_verifies_and_publishes_across_a_real_sequencer`, `the_pull_path_verifies_and_settles_across_a_real_sequencer` |
 | **S5** | planned | `M5‑04` | — | — |
 | **S6** | planned | `M5‑05` | — | — |
 | **S7** | partial | `M4‑18` | `kanon‑app/design` | `kanon‑app/design/README.md` |
@@ -188,7 +188,7 @@ This matrix is S3's instrument: `ci:traceability` fails if a row cites evidence 
 
 **S4** — README documenting end-to-end usage for both modes: deployment, addresses, day-one feed registrations, submitting and querying, and integrating the pull library
 
-The current README documents the M0 measurement harnesses and how to reproduce their figures. The end-to-end operator and integrator README the requirement describes is M5-03.
+`README.md`'s *Using Kanon* is the path for both modes, in order: build, deploy through `program_loader` with a mutable header, establish the admin, register F7's five feeds against `FEEDS.md`'s roster, push with the relayer, query, read from a consumer program, and verify inline with `pull-lib`. The build and every `kanon` command in it are ones the e2e suites or the CLI's own tests run; the deploy step is LEZ's wallet, which `e2e/` stands in for with a helper sending the same loader instructions. Partial for two things it says rather than hides: there are no v0.3 addresses to publish until M5-01 deploys, and establishing the authority, pausing and moving the authority have SDK calls but no `kanon` command.
 
 **S5** — SDK doc packet covering both modes, with a Recommended Consumer Pattern section and a cost-grounded push-versus-pull decision guide
 
