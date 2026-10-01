@@ -37,6 +37,15 @@ no charge; what it costs is the round's gateway fetch, and one "failed
 settlement" line in the sequencer's log. Measured on a v0.3 sequencer at a
 7.5-second poll.
 
+The same overlap defers more than duplicates. The nonce is re-read at the top
+of every round, so anything a round sends while an earlier submission is still
+pending reuses a nonce and is dropped the same way -- including a feed that has
+only just become due, on a deviation. It goes out one poll later, once the
+nonce has moved, and nothing in the daemon's own log says it was dropped: the
+trace is the sequencer's "failed settlement" line. The default poll, a quarter
+of the heartbeat, is well clear of this; a poll set near the block time is not.
+@diogofriggo on #101.
+
 Omit `poll_ms` and it is a quarter of the heartbeat. That costs four times the
 bandwidth — each poll is the 1.8 MB every gateway serves, whatever you asked for
 — and it is the price of the deviation threshold doing anything at all. Set it
