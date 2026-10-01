@@ -28,10 +28,14 @@ the daemon **looks**, and it is what paces the loop. Two numbers on purpose:
 While the two were one value, the deviation threshold was configuration the code
 could not act on.
 
-Keep `poll_ms` above the time a submission takes to land in a block, about two
-blocks. The daemon remembers nothing between rounds, so one that runs first
-reads the old price and submits again; the daemon warns at startup below 30
-seconds (`poll_shorter_than_inclusion`).
+A poll shorter than the time a submission takes to land in a block, about two
+blocks, sends some submissions twice: the daemon remembers nothing between
+rounds, so a round that runs before the last submission landed reads the old
+price, finds the heartbeat still due, and submits again. The second carries the
+same nonce as the first, so it fails settlement and is dropped unexecuted, at
+no charge; what it costs is the round's gateway fetch, and one "failed
+settlement" line in the sequencer's log. Measured on a v0.3 sequencer at a
+7.5-second poll.
 
 Omit `poll_ms` and it is a quarter of the heartbeat. That costs four times the
 bandwidth — each poll is the 1.8 MB every gateway serves, whatever you asked for
@@ -178,7 +182,6 @@ Off unless `[signer]` is configured. See **Submitting, and how to turn it on**.
 | `submission_instruction_malformed` | The instruction would not encode. | A bug here, not a configuration error. |
 | `submission_envelope_malformed` | The transaction would not encode. | As above. |
 | `feed_paused` | A submission was due and the feed is paused on chain, so nothing was sent. | Nothing, unless the pause is a mistake: the admin runs `kanon unpause <feed>`. Not sent because the program would refuse it and LEZ charges for a refused transaction. |
-| `poll_shorter_than_inclusion` | Said once at startup: a `[signer]` is configured and `poll_ms` is under 30 seconds, which is shorter than a submission can take to land in a block. | Nothing is wrong, but the daemon remembers nothing between rounds, so a round that runs before the last submission landed submits again: twice per heartbeat, both paid. Raise `poll_ms` if that matters. |
 | `feed_not_registered` | A submission was due and the feed account holds no registration. | `kanon register` the feed, or check `program_id`. |
 | `feed_retired` | A submission was due and the feed was deregistered. | Register it again, or remove it from the configuration. |
 | `feed_account_undecodable` | The aggregator's shard of the feed account holds bytes that are not a registration. | Check `program_id`. |
