@@ -55,10 +55,9 @@ SPEL has no v0.3 support. The code is authoritative where the LIP specification 
    - Moved: a price account for another pair is now 701 (it was 607). The admin
      initialisation checks the genesis key (806) before the stored authority (807).
 
-6. **Fees.** Every signed transaction declares the signing key as payer. The relayer and the
-   CLI take a gas limit of 8M by default (the wallet's 2M is below a submission). The
-   relayer skips a paused or retired feed, because v0.3 charges for a refused transaction.
-
+6. **Fees.** Every signed transaction declares the signing key as payer, and a
+   gas limit sized to what it runs (decision 12). The relayer skips a paused or
+   retired feed, because v0.3 charges for a refused transaction.
 7. **SPEL-dependent deliverables are frozen.** The IDL (U4) and the SPEL extensions (U5)
    stay as delivered on milestone4. Their CI jobs are disabled until SPEL supports v0.3.
 
@@ -82,8 +81,8 @@ SPEL has no v0.3 support. The code is authoritative where the LIP specification 
     feed's service publishes from, because ADR 15 refuses a package from anyone
     outside it, so a full roster is the largest honest payload. At 32 that
     measured 19,417,652 gas, past v0.3's 10,000,000 cap; at twelve it is
-    7,317,661, and 7,470,128 padded to `MAX_PAYLOAD_BYTES`, both under the
-    8,000,000 a submission declares by default
+    7,317,659, and 7,470,126 padded to `MAX_PAYLOAD_BYTES`, both under the
+    7,950,000 such a submission declares (decision 12)
     (`the_largest_roster_a_feed_may_register_fits_the_gas_a_submission_declares`,
     `the_longest_payload_a_full_roster_may_send_fits_as_well`).
     - `MAX_RECOVERIES` is `MAX_SIGNERS` now, held by a compile-time assertion:
@@ -94,6 +93,34 @@ SPEL has no v0.3 support. The code is authoritative where the LIP specification 
       does yet. That is the revisit trigger.
     - The stack buffers sized by `MAX_SIGNERS` shrank, which moved the component
       table by tens of cycles a row and a submission's plan by about 2,500.
+
+11. **A refusal is a non-zero exit, not a panic** (Jos, 2026-10-01). LEZ v0.3
+    meters a success or a non-zero exit at the cycles it ran, and charges a
+    panic or running out of gas the transaction's whole declared limit
+    (`validated_state_diff`'s metered execution). The programs refused with
+    `panic!("kanon:<code> ...")`, so every refusal -- a 107 after a rotation
+    race, `NotNewer`, a stale window -- cost the full limit.
+    - Each guest's `main` calls `try_plan` and `try_apply`; on a refusal it logs
+      `kanon:<code> <cause>` (`pull:`, `read:` for the consumers) and exits with
+      `exit_code(code)`, the code divided by 100, never zero. An exit code is a
+      `u8` and the codes are not, so the log carries the whole code and LEZ's
+      error the hundred.
+    - `a_refused_submission_exits_with_its_code_and_pays_for_what_it_ran` runs a
+      refused submission on the product ELF: `Halted(6)` for 601, after 619,531
+      cycles.
+    - What still panics is what cannot be a refusal: an `expect` on a value the
+      program wrote itself. Those pay the full limit, and should never happen.
+
+12. **The gas limit is sized to the call** (Jos, 2026-10-01). The declared limit
+    is also a cap per block: a block admits a transaction only while the gas it
+    has already charged plus that limit fits 10,000,000. A flat 8,000,000 let
+    one submission into a block. `kanon_sdk::call::submission_gas` declares
+    150,000 plus 650,000 per registered signer (3,400,000 for five), and
+    `ADMIN_GAS`, 1,000,000, covers every other call.
+    `the_submission_gas_covers_every_roster_a_feed_may_register` measures every
+    roster size from one to twelve and holds the declared figure above the cost
+    and within a quarter of it. `[chain] gas_limit` and `--gas-limit` remain as
+    overrides.
 
 ## Consequences
 

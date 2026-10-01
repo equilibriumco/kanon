@@ -56,12 +56,12 @@ program's own `plan` produced, on the BTC capture:
 
 | operation | plan | applies | total |
 | --- | ---: | --- | ---: |
-| submit, first write, 5 signers | 3,063,439 | 15,652 + 8,949 | 3,088,040 |
-| submit, update, 5 signers | 3,063,439 | 15,652 + 12,076 | 3,091,167 |
-| submit, update, 3 signers | 1,854,577 | 15,652 + 12,076 | 1,882,305 |
-| register a feed | 28,707 | 8,520 + 11,699 + 7,280 | 56,206 |
-| pull settle, 5 signers | 3,071,344 | 14,224 + 17,465 | 3,103,033 |
-| aggregator-read settle | 32,858 | 14,200 + 13,305 + 10,439 | 70,802 |
+| submit, first write, 5 signers | 3,063,441 | 15,652 + 8,951 | 3,088,044 |
+| submit, update, 5 signers | 3,063,441 | 15,652 + 12,072 | 3,091,165 |
+| submit, update, 3 signers | 1,854,579 | 15,652 + 12,072 | 1,882,303 |
+| register a feed | 28,709 | 8,522 + 11,696 + 7,282 | 56,209 |
+| pull settle, 5 signers | 3,071,346 | 14,509 + 17,645 | 3,103,500 |
+| aggregator-read settle | 32,860 | 14,492 + 13,311 + 10,449 | 71,112 |
 
 What the table says:
 
@@ -69,7 +69,7 @@ What the table says:
   submission's plan is the table above plus the zkVM's floor and the
   instruction decode; the two applies -- holding the claimed registration to the
   stored one, and writing the price -- are about 1% of it. v0.2's whole
-  submission was 3,483,749; v0.3's is 3,091,167 for an update, because there is
+  submission was 3,483,749; v0.3's is 3,091,165 for an update, because there is
   no longer a transaction-wide account read or a clock account to decode.
 - **A push-mode read is about 1/44 of a pull-mode read.** Aggregator-read's
   settlement never verifies anything: it reads the aggregator's shard as a
@@ -85,10 +85,10 @@ submission is a full roster, and that is what `MAX_SIGNERS` is sized to:
 
 | submission | total |
 | --- | ---: |
-| 12 signers, the most a feed may register | 7,317,661 |
-| the same, padded to `MAX_PAYLOAD_BYTES` with unsigned metadata | 7,470,128 |
+| 12 signers, the most a feed may register | 7,317,659 |
+| the same, padded to `MAX_PAYLOAD_BYTES` with unsigned metadata | 7,470,126 |
 
-Both are under the 8,000,000 a submission declares by default, which
+Both are under the 7,950,000 a full roster's submission declares, which
 `the_largest_roster_a_feed_may_register_fits_the_gas_a_submission_declares` and
 `the_longest_payload_a_full_roster_may_send_fits_as_well` assert. At the
 milestone4 limit of 32 a full roster measured 19,417,652 and could not have been
@@ -103,16 +103,21 @@ the rest of the transaction's bytes, and it is read in the plan's decode.
 
 What a submission is charged is these cycles at the execution base fee, plus
 storage gas for its bytes on the storage market; both base fees start at 8 and
-move per block (`getFeeState`). The relayer and the CLI declare 8,000,000 by
-default, which sizes the fee *reservation*. What is charged is what ran **only
-for a transaction that succeeds or exits with a code**: LEZ charges a panic, or
-running out of gas, the whole declared limit (`validated_state_diff`'s metered
-execution), and Kanon's programs refuse by panicking, so a refused submission is
-charged 8,000,000. The same limit is also a cap per block -- the gas already
-charged in a block plus the next transaction's declared limit must fit
-10,000,000 -- so at 8,000,000 one submission fits a block. Not in these figures:
-the fee program's reserve and refund runs and the per-block tail, which the
-chain runs unmetered.
+move per block (`getFeeState`). What is charged is what ran **for a transaction
+that succeeds or exits with a code**; a panic, or running out of gas, is charged
+the whole declared limit (`validated_state_diff`'s metered execution). Kanon's
+programs refuse with a non-zero exit for that reason, so a refusal is charged
+what it ran: `a_refused_submission_exits_with_its_code_and_pays_for_what_it_ran`
+executes one on the product ELF and finds 619,531.
+
+The declared limit is also a cap per block -- the gas already charged in a block
+plus the next transaction's declared limit must fit 10,000,000 -- so the
+relayer and the CLI size it to the roster rather than declaring a flat ceiling:
+`kanon_sdk::call::submission_gas`, 150,000 plus 650,000 a signer, which
+`the_submission_gas_covers_every_roster_a_feed_may_register` holds above every
+measured roster size. Admin calls declare 1,000,000. Not in these figures: the
+fee program's reserve and refund runs and the per-block tail, which the chain
+runs unmetered.
 
 > **The sections below measured LEZ v0.2** -- its transaction model, and the
 > `submit_cost`, `register_cost`, `input_cost`, `pull_cost` and `read_cost`

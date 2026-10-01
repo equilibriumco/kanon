@@ -57,9 +57,23 @@ const fn nibble(character: u8) -> u8 {
 
 fn main() {
     lee_core::program::run_program(
-        |input, instruction| aggregator_program::plan(input, instruction, &GENESIS_ADMIN),
-        aggregator_program::apply,
+        |input, instruction| {
+            aggregator_program::try_plan(input, instruction, &GENESIS_ADMIN)
+                .unwrap_or_else(|refusal| refuse(refusal.code(), &refusal))
+        },
+        |effect: aggregator_program::Effect, shard: &[u8]| {
+            aggregator_program::try_apply(effect, shard)
+                .unwrap_or_else(|refusal| refuse(refusal.code(), &refusal))
+        },
     );
+}
+
+/// Ends the run on a refusal: the whole code in the log, its hundred as the
+/// exit code. An exit and not a panic, because LEZ charges a panic the
+/// transaction's whole gas limit (`aggregator_program::exit_code`).
+fn refuse(code: u32, cause: &impl core::fmt::Display) -> ! {
+    risc0_zkvm::guest::env::log(&format!("kanon:{code} {cause}"));
+    risc0_zkvm::guest::env::exit(aggregator_program::exit_code(code))
 }
 
 #[cfg(test)]

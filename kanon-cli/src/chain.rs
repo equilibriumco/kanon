@@ -33,18 +33,17 @@ pub struct Endpoint {
     #[arg(long, env = "KANON_PROGRAM_ID", global = true)]
     pub program: Option<String>,
 
-    /// The most cycles a signed transaction may run.
+    /// The most cycles a signed transaction may run, overriding what the
+    /// command would declare.
     ///
     /// LEZ v0.3 charges gas as cycles and refuses a transaction without a
-    /// limit. The default leaves room for a submission (about 3.1M over five
-    /// signers) under the 10M a transaction may declare; what is charged is what
-    /// ran, so a generous limit costs only the reservation.
-    #[arg(long, env = "KANON_GAS_LIMIT", global = true, default_value_t = DEFAULT_GAS_LIMIT)]
-    pub gas_limit: u64,
+    /// limit. Unset, `submit` declares what the feed's roster needs
+    /// (`kanon_sdk::call::submission_gas`) and every other command
+    /// `kanon_sdk::call::ADMIN_GAS`, because the limit is also what a block
+    /// reserves for the transaction and what running out of gas is charged.
+    #[arg(long, env = "KANON_GAS_LIMIT", global = true)]
+    pub gas_limit: Option<u64>,
 }
-
-/// The gas limit a signed transaction declares unless told otherwise.
-pub const DEFAULT_GAS_LIMIT: u64 = 8_000_000;
 
 impl Endpoint {
     /// The sequencer URL, checked against the transport rule before it is used.

@@ -36,7 +36,7 @@ pub use address::{admin_config_id, feed_account_id, price_account_id, price_acco
 pub use feed_account::{FeedAccount, FeedState, RETIRED};
 pub use instruction::Instruction;
 pub use manage::ManageError;
-pub use program::{apply, plan, try_apply, try_plan, AccountsError, Effect, Refusal};
+pub use program::{exit_code, try_apply, try_plan, AccountsError, Effect, Refusal};
 pub use register::RegisterError;
 pub use submit::SubmitError;
 

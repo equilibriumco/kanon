@@ -112,7 +112,10 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
     // verifies against it and refuses one that is not what is stored.
     let call =
         kanon_sdk::call::submit_price(&program, &registered, kanon_sdk::payload::payload(packages));
-    let accepted = chain::sign_and_send(sequencer, program, &call, key, endpoint.gas_limit).await?;
+    let gas_limit = endpoint
+        .gas_limit
+        .unwrap_or_else(|| kanon_sdk::call::submission_gas(registered.signers.len()));
+    let accepted = chain::sign_and_send(sequencer, program, &call, key, gas_limit).await?;
 
     if !json {
         println!(

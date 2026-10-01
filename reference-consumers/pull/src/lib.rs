@@ -130,7 +130,7 @@ pub use address::{config_address, order_address, trust_address};
 pub use authority::{AuthorityError, ConfigAccount};
 pub use instruction::Instruction;
 pub use order::{OpenError, OrderAccount, SettleError};
-pub use program::{apply, plan, try_apply, try_plan, AccountsError, Effect, Refusal};
+pub use program::{exit_code, try_apply, try_plan, AccountsError, Effect, Refusal};
 pub use trust::{FeedTrust, TrustError, TrustState, RETIRED};
 
 /// The library this consumer's verification is: `verify_price`, the error types

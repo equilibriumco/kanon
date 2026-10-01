@@ -59,12 +59,12 @@ impl AssetPair {
 /// package from anyone outside it refuses the payload (ADR 15), so a full
 /// roster is also the largest honest payload -- one package per signer -- and
 /// each package costs a signature recovery, about 604,000 cycles. On LEZ v0.3 a
-/// transaction may spend at most 10,000,000 gas, one per cycle, and the relayer
-/// and the CLI declare 8,000,000 by default. Twelve signers measure about 7.3M
-/// for a whole submission (7,317,661), which
+/// transaction may spend at most 10,000,000 gas, one per cycle, and the same
+/// figure caps a block. Twelve signers measure 7,317,659 for a whole
+/// submission and declare 7,950,000 (`kanon_sdk::call::submission_gas`), which
 /// `the_largest_roster_a_feed_may_register_fits_the_gas_a_submission_declares`
-/// asserts against the default; thirteen would leave about 1% of it. ADR
-/// M5-00:01, decision 10.
+/// asserts, leaving a fifth of the block to everyone else; fifteen is the most
+/// whose declared gas would fit a transaction at all. ADR M5-00:01, decision 10.
 ///
 /// `redstone-primary-prod` publishes every feed from five (`FEEDS.md`). A
 /// service with more than twelve cannot be registered whole, and a roster that

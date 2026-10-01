@@ -132,21 +132,30 @@ fn message_of(envelope: &str) -> lee::public_transaction::Message {
     transaction.message
 }
 
-/// The message the command should have sent, built from the SDK call.
-fn expected(call: &kanon_sdk::Call) -> lee::public_transaction::Message {
+/// The message the command should have sent, built from the SDK call, at the
+/// gas the command should have declared.
+fn expected(call: &kanon_sdk::Call, gas_limit: u64) -> lee::public_transaction::Message {
     message_of(
         &kanon_chain::submit::signed(
             program(),
             call,
             vec![lee_core::account::Nonce(NONCE)],
             &key_bytes(),
-            // The CLI's documented default, stated rather than imported: the
-            // binary is not a library, and a changed default should fail here.
-            kanon_chain::submit::Fees::for_gas(8_000_000),
+            kanon_chain::submit::Fees::for_gas(gas_limit),
         )
         .expect("the fixture key signs"),
     )
 }
+
+// The CLI's documented defaults, stated rather than imported: the binary is not
+// a library, and a changed default should fail here.
+
+/// A submission against the fixture's two registered signers: 150,000 plus
+/// 650,000 a signer (`CLI.md`).
+const SUBMIT_GAS: u64 = 1_450_000;
+
+/// Every other signed command (`CLI.md`).
+const ADMIN_GAS: u64 = 1_000_000;
 
 /// Every message the fixture was sent.
 fn sent(chain: &fake_sequencer::FakeSequencer) -> Vec<lee::public_transaction::Message> {
@@ -233,7 +242,7 @@ fn submit_pushes_the_payload_the_gateway_served() {
         &registration,
         kanon_sdk::payload::payload(packages),
     );
-    assert_eq!(sent(&chain), vec![expected(&call)]);
+    assert_eq!(sent(&chain), vec![expected(&call, SUBMIT_GAS)]);
 
     assert!(stdout(&output).contains(HASH), "{}", stdout(&output));
 }
@@ -372,7 +381,7 @@ fn register_sends_the_feed_the_arguments_describe() {
 
     // Base and quote are adjacent and identically typed: swapping them compiles,
     // registers, and fails much later in a consumer as `AssetMismatch`.
-    assert_eq!(sent(&chain), vec![expected(&call)]);
+    assert_eq!(sent(&chain), vec![expected(&call, ADMIN_GAS)]);
 }
 
 #[test]
@@ -394,7 +403,7 @@ fn deregister_sends_the_retirement_for_the_feed_named() {
 
     let feed_id = kanon_chain::padded_feed_id("BTC").expect("a short feed id");
     let call = kanon_sdk::call::deregister_feed(&program(), admin(), feed_id);
-    assert_eq!(sent(&chain), vec![expected(&call)]);
+    assert_eq!(sent(&chain), vec![expected(&call, ADMIN_GAS)]);
 }
 
 #[test]
@@ -423,7 +432,7 @@ fn signers_replaces_the_set_rather_than_adding_to_it() {
         kanon_sdk::call::update_signer_set(&program(), admin(), feed_id, vec![signer(SIGNER_A)], 1);
     assert_eq!(
         sent(&chain),
-        vec![expected(&call)],
+        vec![expected(&call, ADMIN_GAS)],
         "one address and threshold 1 must reach the chain as exactly that"
     );
 }

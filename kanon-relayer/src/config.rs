@@ -232,28 +232,26 @@ pub struct Chain {
     /// here: the daemon submits to whatever is deployed, which is not necessarily
     /// what this checkout would compile.
     pub program_id: String,
-    /// The most cycles a submission may run. LEZ v0.3 charges gas as cycles, one
-    /// for one, and refuses a transaction without a limit; a submission that
-    /// runs out reverts and still pays. [`DEFAULT_GAS_LIMIT`] when absent.
+    /// The most cycles a submission may run, for every feed. LEZ v0.3 charges
+    /// gas as cycles, one for one, and refuses a transaction without a limit.
+    /// When absent, each submission declares what its feed's roster needs
+    /// ([`kanon_sdk::call::submission_gas`]), which is what to want: the limit
+    /// is also what a block reserves for the transaction, and running out of
+    /// gas is charged the whole of it.
     #[serde(default)]
     pub gas_limit: Option<u64>,
 }
-
-/// The gas limit a submission declares when `[chain] gas_limit` is absent.
-///
-/// Room for a submission over five signers, which runs about 3.1M cycles, with
-/// the headroom a larger roster needs. What is charged is what ran; the limit
-/// only sizes the fee reservation.
-pub const DEFAULT_GAS_LIMIT: u64 = 8_000_000;
 
 /// The most a transaction may declare: LEZ's `MAX_GAS_EXEC`.
 pub const MAX_GAS_LIMIT: u64 = 10_000_000;
 
 impl Chain {
-    /// The gas limit a submission declares.
+    /// The gas limit a submission to a feed registered with `signers` signers
+    /// declares: `[chain] gas_limit` if set, otherwise what the roster needs.
     #[must_use]
-    pub fn gas_limit(&self) -> u64 {
-        self.gas_limit.unwrap_or(DEFAULT_GAS_LIMIT)
+    pub fn gas_limit(&self, signers: usize) -> u64 {
+        self.gas_limit
+            .unwrap_or_else(|| kanon_sdk::call::submission_gas(signers))
     }
 }
 
@@ -595,8 +593,12 @@ impl RelayerConfig {
         // At load, for the reason `program_id` is: a limit above the cap is
         // refused at the door on every submission, and one of zero runs nothing,
         // and either way the daemon would look healthy while publishing nothing.
-        if !(1..=MAX_GAS_LIMIT).contains(&self.chain.gas_limit()) {
-            return Err(ConfigError::GasLimitOutOfRange(self.chain.gas_limit()));
+        if let Some(gas_limit) = self
+            .chain
+            .gas_limit
+            .filter(|g| !(1..=MAX_GAS_LIMIT).contains(g))
+        {
+            return Err(ConfigError::GasLimitOutOfRange(gas_limit));
         }
         if let Some(signer) = &self.signer {
             if signer.key_file.is_empty() {
