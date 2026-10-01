@@ -39,7 +39,7 @@ figures are `COSTS.md`'s v0.3 phase table, asserted by `methods/tests/phases.rs`
 - **Runtime target:** local (a standalone LEZ v0.3 sequencer), until the
   testnet deployment.
 - **Prerequisites:** `cli.md`'s, and a feed registered and published as its
-  steps 1 to 6 leave one. Rust 1.97.1.
+  steps 1 to 6 leave one.
 
 ### 3. Happy path
 
@@ -97,9 +97,17 @@ test the_pull_path_verifies_and_settles_across_a_real_sequencer ... ok
 
 - **Success command:** the `read-a-price` run in step 1.
 - **Expected result:** two lines, `push` and `pull`, each with a price at the
-  feed's decimals. A `refused:` line names the cause in the SDK's own terms:
-  `Stale` when the published price is older than the feed's window, which means
-  nothing has pushed recently; `Unavailable` when nothing ever has.
+  feed's decimals, and exit 0. A mode that refuses prints a `refused:` line
+  naming the cause in the SDK's own terms, and the run exits 1: `Stale` when
+  the published price is older than the feed's window, which means nothing has
+  pushed recently; `Unavailable` when nothing ever has. Captured, a few hours
+  after the last publication:
+
+  ```
+  push  refused: Stale { timestamp_ms: 1790852880000, now_ms: 1790887141542 }
+  pull  84679.02215904 at 1790887140000 ms, 5 signers
+  Error: "a mode refused; see the line above"
+  ```
 
 ---
 

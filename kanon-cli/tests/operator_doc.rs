@@ -250,3 +250,89 @@ fn the_exit_codes_the_document_publishes_are_the_ones_the_binary_uses() {
         );
     }
 }
+
+/// The doc packets, which quote `kanon` invocations a docs team will publish.
+const PACKETS: [(&str, &str); 2] = [
+    (
+        "doc-packets/cli.md",
+        include_str!("../../doc-packets/cli.md"),
+    ),
+    (
+        "doc-packets/sdk.md",
+        include_str!("../../doc-packets/sdk.md"),
+    ),
+];
+
+/// Every `kanon` invocation inside a fenced block: its subcommand and the long
+/// flags it is given. A line ending in `\` continues on the next, and a leading
+/// `$ ` (a captured prompt) is dropped.
+fn invocations(doc: &str) -> Vec<(String, Vec<String>)> {
+    let mut found = Vec::new();
+    let mut fenced = false;
+    let mut pending = String::new();
+    for line in doc.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            pending.clear();
+            continue;
+        }
+        if !fenced {
+            continue;
+        }
+        let line = line.trim();
+        if let Some(head) = line.strip_suffix('\\') {
+            pending.push_str(head);
+            pending.push(' ');
+            continue;
+        }
+        pending.push_str(line);
+        let logical = std::mem::take(&mut pending);
+        let mut words = logical
+            .trim_start_matches("$ ")
+            .split_whitespace()
+            .take_while(|word| !word.starts_with('#'));
+        if words.next() != Some("kanon") {
+            continue;
+        }
+        let Some(command) = words.next() else {
+            continue;
+        };
+        let flags = words
+            .filter(|word| word.starts_with("--"))
+            .map(|flag| flag.split('=').next().unwrap_or(flag).to_owned())
+            .collect();
+        found.push((command.to_owned(), flags));
+    }
+    found
+}
+
+#[test]
+fn every_kanon_invocation_a_doc_packet_quotes_is_one_the_binary_accepts() {
+    // The packets' *outputs* are a dated capture and are not checked; the
+    // commands are the part that must not drift, because a docs team turns
+    // them into instructions. The same check CLI.md gets, pointed at what is
+    // quoted there. @diogofriggo on #102.
+    let commands = commands();
+    let mut seen = 0;
+    let mut wrong = Vec::new();
+    for (path, doc) in PACKETS {
+        for (command, given) in invocations(doc) {
+            seen += 1;
+            if !commands.contains(&command) {
+                wrong.push(format!("{path}: `kanon {command}` is not a command"));
+                continue;
+            }
+            let accepted = flags(&command);
+            for flag in given {
+                if !accepted.contains(&flag) {
+                    wrong.push(format!("{path}: `kanon {command}` does not take {flag}"));
+                }
+            }
+        }
+    }
+    assert!(
+        seen >= 8,
+        "only {seen} `kanon` invocations were found in the packets, so this checks almost nothing"
+    );
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

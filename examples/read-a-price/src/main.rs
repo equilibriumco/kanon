@@ -82,7 +82,7 @@ async fn main() -> Result<(), String> {
         .await
         .map_err(fail)?
         .unwrap_or_default();
-    report(
+    let pushed = report(
         "push",
         &feed,
         push::read_price(&program, &feed, &selector, &published, &now).map_err(fail),
@@ -112,11 +112,20 @@ async fn main() -> Result<(), String> {
         &clock_data,
     )
     .map_err(fail);
-    report("pull", &feed, verified);
-    Ok(())
+    let pulled = report("pull", &feed, verified);
+    // A refusal is printed, and is also the run's answer: this is the check
+    // the SDK packet names as its success command, so it exits non-zero
+    // unless both modes produced a price. @diogofriggo on #102.
+    if pushed && pulled {
+        Ok(())
+    } else {
+        Err("a mode refused; see the line above".into())
+    }
 }
 
-fn report(mode: &str, feed: &Feed<'_>, price: Result<Price, String>) {
+/// Prints one mode's answer, and says whether it was a price.
+fn report(mode: &str, feed: &Feed<'_>, price: Result<Price, String>) -> bool {
+    let produced = price.is_ok();
     match price {
         Ok(price) => println!(
             "{mode}  {} at {} ms{}",
@@ -128,6 +137,7 @@ fn report(mode: &str, feed: &Feed<'_>, price: Result<Price, String>) {
         ),
         Err(why) => println!("{mode}  refused: {why}"),
     }
+    produced
 }
 
 /// The SDK's errors are `no_std` types that implement `Debug` only.

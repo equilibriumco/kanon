@@ -47,7 +47,11 @@ account ids are that run's; prices are RedStone's live ones at the time.
   comes from `TESTNET.md`.
 - **Prerequisites:**
   - Linux x86_64. Docker with the compose and buildx plugins.
-  - Rust 1.97.1 and RISC Zero's `rzup` toolchain 3.0.5 (`m0/versions.md`).
+  - RISC Zero's toolchain at **3.0.5**, installed with `rzup`: cargo-risczero
+    and r0vm 3.0.5, guest Rust 1.97.0. That is what the product's guests pin
+    (`risc0-zkvm = "=3.0.5"`) and what CI installs
+    (`.github/actions/risc0-toolchain`).
+  - A stable Rust for the host. Its version does not affect the build.
   - git, curl, python3.
   - Disk: LEZ's checkout and build came to 6.4 GB on the machine this was
     captured on. Kanon's own build directories grow to tens of GB across its
@@ -272,10 +276,23 @@ kanon unpause BTC
 ```
 feed       BTC
 paused
-...
+signer     5b0e4f6dddea8b9ef3118d6002a25c09ab379653ffb60586f4604f1fa6a0b392
+nonce      3
+hash       cfbf6b3b4d1c9c1368081aca5cf5e950ea6f397301730eea5b789ba773f7aa38
+
+Queued, not executed. `kanon query` after the next block to see the effect.
+
 feed       BTC
 unpaused
+signer     5b0e4f6dddea8b9ef3118d6002a25c09ab379653ffb60586f4604f1fa6a0b392
+nonce      4
+hash       10292e953e1606bf89b67ba0aa4151535e1889bbfca1f4b84f1fdbf921ca0375
+
+Queued, not executed. `kanon query` after the next block to see the effect.
 ```
+
+Each refuses a lever already where it was asked to go -- `kanon pause` on a
+paused feed exits 2 before signing anything.
 
 ### 4. Verification
 
