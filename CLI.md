@@ -68,10 +68,11 @@ The file must be readable by nobody but its owner — `chmod 600` — and the co
 refuses to run otherwise, before it touches the network. A trailing newline is
 fine, which is how a file written by `echo` arrives.
 
-Every one of these prints the account it signed as. That is the field to compare
-against the admin config when a transaction is accepted and nothing happens: the
-aggregator checks the signature against the admin it stores, and a wrong key is
-refused on chain rather than here.
+Every one of these prints the account it signed as. The admin commands also
+read the stored admin config first, and refuse here, exit 2, when the key is not
+the admin's -- on LEZ v0.3 a refusal on chain is still charged. `pause` and
+`unpause` read the feed too, and refuse a lever already in the position asked
+for. If a read fails, the command says so and sends anyway.
 
 > **`sendTransaction` returning a hash means queued, not executed.** Every
 > writing command says so and stops there. `kanon query` after the next block is
