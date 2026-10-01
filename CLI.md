@@ -58,7 +58,7 @@ Needs no key and signs nothing.
 
 ## Writing
 
-All four writing commands need a key, and three of them need the **admin's** key.
+Every writing command needs a key, and all but `submit` need the **admin's** key -- or, for `init` and `accept`, the genesis key's and the nominee's.
 
 | flag | environment | what it is |
 | --- | --- | --- |
@@ -172,7 +172,7 @@ Replace a feed's signer set and threshold.
 authorised signer for the feed.
 
 Before it replaces anything it reads the current set and prints it, because this
-is the highest blast radius of the four commands and a sentence in `--help` is
+is the highest blast radius of the feed commands and a sentence in `--help` is
 not where the mistake happens:
 
 ```
@@ -181,6 +181,59 @@ replacing  5 signers, threshold 3
            0xdd682daec5a90dd295d14da4b0bec9281017b5be
            ...
 ```
+
+### `kanon pause <feed>` — admin only
+
+Stop a feed accepting submissions, reversibly. Nothing else about the feed
+moves -- its roster, threshold, window and pair stay as they were -- so
+`kanon unpause` restores exactly the feed that was paused. The price account
+keeps its last price, which consumers then see age. The relayer reads the
+registration before it submits and skips a paused feed rather than paying for
+the refusal.
+
+### `kanon unpause <feed>` — admin only
+
+Let a paused feed accept submissions again.
+
+## The admin authority
+
+One account holds the authority, in the aggregator's config, and every admin
+command above is checked against it. It is established once and moves in two
+steps, because a one-step transfer would make a mistyped key the admin at once,
+and that cannot be undone (`[M2-06:01]`).
+
+Each of these reads the stored config first and refuses here, exit 2, when the
+chain would certainly refuse: an authority already established, a signer that
+is not the admin, a signer that is not the nominee. On LEZ v0.3 a refused
+transaction is still charged, so this saves paying to be told no. If the config
+cannot be read, the command says so and sends anyway. With no authority
+established, `nominate`, `accept` and `revoke` exit 3.
+
+### `kanon init` — genesis key only
+
+Establish the authority, once, as the signing key. The key must be the genesis
+key the deployed guest was built with (`KANON_GENESIS_ADMIN`); that is
+compiled in and only the program can check it, so a wrong key is refused on
+chain (806) rather than here.
+
+### `kanon nominate <account>` — admin only
+
+Nominate a successor, as 32 bytes of hex. Nothing moves until they accept: the
+current admin stays the admin, and a second nomination replaces the first.
+The zero account is refused, since nobody could ever accept for it.
+
+### `kanon accept` — the nominee only
+
+Accept a nomination, signing with the nominee's own `--key-file`. That
+signature is the point of the two steps: a key nobody holds cannot accept.
+
+### `kanon revoke --permanently` — admin only
+
+Give the authority up for good. Afterwards nobody can register, rotate, pause
+or retire a feed on this deployment, and no instruction can establish an
+authority again. Submissions and reads carry on against the feeds as they
+stand. It also cancels a pending nomination, so a nominee cannot accept an
+authority its holder gave up. Without `--permanently` it refuses.
 
 ## Checking
 

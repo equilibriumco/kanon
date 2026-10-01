@@ -86,7 +86,13 @@ fn every_command_is_documented_and_nothing_else_is() {
         let Some(rest) = line.strip_prefix("### `kanon ") else {
             continue;
         };
-        let named = rest.split_whitespace().next().unwrap_or_default();
+        // `### `kanon init`` has no argument, so the closing backtick is on the
+        // name itself.
+        let named = rest
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches('`');
         assert!(
             commands.iter().any(|command| command == named),
             "CLI.md documents `kanon {named}` and the binary has no such command; it has \
@@ -153,6 +159,7 @@ fn every_flag_the_document_mentions_is_one_that_command_accepts() {
                 .split_whitespace()
                 .next()
                 .unwrap_or_default()
+                .trim_end_matches('`')
                 .to_owned();
             section = commands
                 .iter()

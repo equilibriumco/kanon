@@ -58,6 +58,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 
 mod admin;
+mod authority;
 mod chain;
 mod dry_run;
 mod gateway;
@@ -95,6 +96,24 @@ enum Command {
 
     /// Replace a feed's signer set and threshold (M4-15). Admin only.
     Signers(admin::SignersArgs),
+
+    /// Stop a feed accepting submissions, reversibly. Admin only.
+    Pause(admin::FeedArgs),
+
+    /// Let a paused feed accept submissions again. Admin only.
+    Unpause(admin::FeedArgs),
+
+    /// Establish the deployment's admin authority, once. Genesis key only.
+    Init(authority::KeyArgs),
+
+    /// Nominate a successor admin; nothing moves until they accept. Admin only.
+    Nominate(authority::NominateArgs),
+
+    /// Accept a nomination, as the nominee.
+    Accept(authority::KeyArgs),
+
+    /// Give the admin authority up for good. Admin only.
+    Revoke(authority::RevokeArgs),
 
     /// Verify a payload off chain, the way a pull consumer would (M4-16).
     DryRun(dry_run::Args),
@@ -171,6 +190,12 @@ fn main() -> ExitCode {
             Command::Register(args) => admin::register(args, &cli.endpoint, cli.json).await,
             Command::Deregister(args) => admin::deregister(args, &cli.endpoint, cli.json).await,
             Command::Signers(args) => admin::signers(args, &cli.endpoint, cli.json).await,
+            Command::Pause(args) => admin::pause(args, &cli.endpoint, cli.json).await,
+            Command::Unpause(args) => admin::unpause(args, &cli.endpoint, cli.json).await,
+            Command::Init(args) => authority::init(args, &cli.endpoint, cli.json).await,
+            Command::Nominate(args) => authority::nominate(args, &cli.endpoint, cli.json).await,
+            Command::Accept(args) => authority::accept(args, &cli.endpoint, cli.json).await,
+            Command::Revoke(args) => authority::revoke(args, &cli.endpoint, cli.json).await,
             Command::DryRun(args) => dry_run::run(args, &cli.endpoint, cli.json).await,
         }
     });

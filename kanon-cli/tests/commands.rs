@@ -721,3 +721,191 @@ fn signers_says_what_it_is_about_to_replace() {
         "the signer about to lose its authority is not named: {printed}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Pausing, and the admin authority (M5-03).
+// ---------------------------------------------------------------------------
+
+/// Runs `kanon <args> --key-file <key> --sequencer <chain> --program <PROGRAM>`.
+fn signed(name: &str, chain: &fake_sequencer::FakeSequencer, args: &[&str]) -> Output {
+    let path = key_file(name, KEY, 0o600);
+    let mut all: Vec<&str> = args.to_vec();
+    let path = path.to_str().expect("a utf-8 path").to_owned();
+    all.extend([
+        "--key-file",
+        &path,
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ]);
+    kanon(&all)
+}
+
+/// The admin config the fixture serves, at the account the program derives.
+fn serving_config(
+    config: &aggregator_program::admin::AdminAccount,
+) -> fake_sequencer::FakeSequencer {
+    let account = aggregator_program::admin_config_id(&program());
+    fake_sequencer::serving(Answer::PerAccount(vec![(
+        fake_sequencer::wire(account.value()),
+        borsh::to_vec(config).expect("a config encodes"),
+    )]))
+}
+
+/// An authority held by the fixture key, with nobody nominated.
+fn held_by_the_key() -> aggregator_program::admin::AdminAccount {
+    aggregator_program::admin::AdminAccount {
+        admin: Some(*admin().value()),
+        pending: None,
+    }
+}
+
+/// Somebody who is not the fixture key.
+const STRANGER: [u8; 32] = [0x5A; 32];
+
+#[test]
+fn pause_and_unpause_send_the_lever_for_the_feed_named() {
+    let feed_id = kanon_chain::padded_feed_id("BTC").expect("a short feed id");
+    for (command, call) in [
+        (
+            "pause",
+            kanon_sdk::call::pause_feed(&program(), admin(), feed_id),
+        ),
+        (
+            "unpause",
+            kanon_sdk::call::unpause_feed(&program(), admin(), feed_id),
+        ),
+    ] {
+        let chain = fake_sequencer::serving(Answer::Empty);
+        let output = signed(command, &chain, &[command, "BTC"]);
+        assert_eq!(code(&output), 0, "{command}: {}", stderr(&output));
+        assert_eq!(sent(&chain), vec![expected(&call, ADMIN_GAS)], "{command}");
+    }
+}
+
+#[test]
+fn init_establishes_the_authority_as_the_signing_key() {
+    let chain = fake_sequencer::serving(Answer::Empty);
+    let output = signed("init", &chain, &["init"]);
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    let call = kanon_sdk::call::initialise_admin(&program(), admin());
+    assert_eq!(sent(&chain), vec![expected(&call, ADMIN_GAS)]);
+}
+
+#[test]
+fn init_over_an_established_authority_is_refused_before_anything_is_sent() {
+    let chain = serving_config(&held_by_the_key());
+    let output = signed("init-again", &chain, &["init"]);
+    assert_eq!(code(&output), 2, "stderr: {}", stderr(&output));
+    assert!(
+        stderr(&output).contains("already established"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
+        chain.submissions().is_empty(),
+        "a refusal the chain would charge was sent"
+    );
+}
+
+#[test]
+fn nominate_names_the_successor_and_signs_as_the_admin() {
+    let chain = serving_config(&held_by_the_key());
+    let successor = kanon_chain::submit::signing_account(&[0x22; 32]).expect("a key");
+    let output = signed("nominate", &chain, &["nominate", &chain_hex(&successor)]);
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    let call = kanon_sdk::call::nominate_admin(&program(), admin(), successor);
+    assert_eq!(sent(&chain), vec![expected(&call, ADMIN_GAS)]);
+}
+
+#[test]
+fn nominate_by_a_key_that_is_not_the_admin_is_refused_before_anything_is_sent() {
+    let chain = serving_config(&aggregator_program::admin::AdminAccount {
+        admin: Some(STRANGER),
+        pending: None,
+    });
+    let output = signed(
+        "nominate-stranger",
+        &chain,
+        &["nominate", &chain_hex(&[0x22; 32])],
+    );
+    assert_eq!(code(&output), 2, "stderr: {}", stderr(&output));
+    assert!(
+        stderr(&output).contains("is not the admin"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(chain.submissions().is_empty());
+}
+
+#[test]
+fn the_zero_account_cannot_be_nominated() {
+    let chain = fake_sequencer::serving(Answer::Empty);
+    let output = signed("nominate-zero", &chain, &["nominate", &chain_hex(&[0; 32])]);
+    assert_eq!(code(&output), 2, "stderr: {}", stderr(&output));
+    assert!(chain.asked().is_empty(), "refused after asking the chain");
+}
+
+#[test]
+fn accept_signs_as_the_nominee_and_nobody_else_may() {
+    let mut config = aggregator_program::admin::AdminAccount {
+        admin: Some(STRANGER),
+        pending: Some(*admin().value()),
+    };
+    let chain = serving_config(&config);
+    let output = signed("accept", &chain, &["accept"]);
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    let call = kanon_sdk::call::accept_admin(&program(), admin());
+    assert_eq!(sent(&chain), vec![expected(&call, ADMIN_GAS)]);
+
+    config.pending = Some([0x33; 32]);
+    let chain = serving_config(&config);
+    let output = signed("accept-stranger", &chain, &["accept"]);
+    assert_eq!(code(&output), 2, "stderr: {}", stderr(&output));
+    assert!(
+        stderr(&output).contains("not the pending nominee"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(chain.submissions().is_empty());
+}
+
+#[test]
+fn revoke_needs_permanently_and_then_sends_the_revocation() {
+    let chain = serving_config(&held_by_the_key());
+    let output = signed("revoke-unmeant", &chain, &["revoke"]);
+    assert_eq!(code(&output), 2, "stderr: {}", stderr(&output));
+    assert!(chain.asked().is_empty(), "refused after asking the chain");
+
+    let output = signed("revoke", &chain, &["revoke", "--permanently"]);
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    let call = kanon_sdk::call::revoke_admin(&program(), admin());
+    assert_eq!(sent(&chain), vec![expected(&call, ADMIN_GAS)]);
+}
+
+#[test]
+fn moving_an_authority_that_was_never_established_exits_three() {
+    for args in [
+        vec![
+            "nominate",
+            "2222222222222222222222222222222222222222222222222222222222222222",
+        ],
+        vec!["accept"],
+        vec!["revoke", "--permanently"],
+    ] {
+        let chain = fake_sequencer::serving(Answer::Empty);
+        let output = signed("unestablished", &chain, &args);
+        assert_eq!(code(&output), 3, "{args:?}: {}", stderr(&output));
+        assert!(
+            stderr(&output).contains("kanon init"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+        assert!(chain.submissions().is_empty(), "{args:?}");
+    }
+}
+
+fn chain_hex(bytes: &[u8; 32]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}

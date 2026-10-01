@@ -149,6 +149,37 @@ pub async fn registered_feed(
     })
 }
 
+/// The aggregator's admin config as stored: `None` when no authority has been
+/// established yet.
+///
+/// # Errors
+///
+/// [`Failure::Chain`] when the sequencer would not answer, and
+/// [`Failure::Refused`] when the config shard holds something that is not one,
+/// which means `--program` names something else.
+pub async fn admin_config(
+    client: &reqwest::Client,
+    sequencer: &str,
+    program: lee::AccountId,
+) -> Result<Option<aggregator_program::admin::AdminAccount>, Failure> {
+    let selector = lee_core::account::ProgramShardSelector::new(
+        aggregator_program::admin_config_id(&program),
+        program,
+    );
+    let data = kanon_chain::account_data(client, sequencer, &selector, TIMEOUT)
+        .await
+        .map_err(|error| Failure::Chain(error.to_string()))?
+        .unwrap_or_default();
+    if data.is_empty() {
+        return Ok(None);
+    }
+    borsh::from_slice(&data).map(Some).map_err(|_| {
+        Failure::Refused(
+            "the aggregator's admin config does not decode as one; check --program".to_owned(),
+        )
+    })
+}
+
 /// What a signed, accepted submission leaves behind.
 #[derive(Debug, serde::Serialize)]
 pub struct Accepted {

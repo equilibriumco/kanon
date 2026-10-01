@@ -1,9 +1,9 @@
-//! `kanon register`, `kanon deregister` and `kanon signers` -- the admin half of
-//! U3 (M4-15).
+//! `kanon register`, `kanon deregister`, `kanon signers`, `kanon pause` and
+//! `kanon unpause` -- the feed-scoped admin half of U3 (M4-15, M5-03).
 //!
-//! Three commands rather than one with a mode flag, because they are three
-//! different decisions with three different blast radii: bringing a feed into
-//! existence, retiring one, and changing who is allowed to sign for it.
+//! One command per decision rather than one with a mode flag, because they
+//! have different blast radii: bringing a feed into existence, retiring one,
+//! changing who is allowed to sign for it, and stopping it for a while.
 //!
 //! # All three need the admin's key
 //!
@@ -14,11 +14,12 @@
 //! do to help is print the account they signed as, which is what an operator
 //! compares against the admin config when nothing happens.
 //!
-//! # What is not here
+//! Pausing is the one lever that does not change what a price means: the
+//! roster, threshold, window and pair stay as they are, so unpausing restores
+//! exactly the feed that was paused. The relayer skips a paused feed rather
+//! than paying for a refusal.
 //!
-//! `pause_feed` and `unpause_feed` exist in the SDK and are not commands. The
-//! milestone asks for registration, deregistration and signer-set updates, and a
-//! surface is easier to add to than to take away.
+//! Moving the authority itself is `authority.rs`.
 
 use clap::Args as ClapArgs;
 use verifier_core::{AssetPair, SignerAddress};
@@ -177,6 +178,65 @@ pub async fn deregister(args: &FeedArgs, endpoint: &Endpoint, json: bool) -> Res
     chain::report_accepted(&accepted, json, "deregistered")
 }
 
+/// Stops a feed accepting submissions, reversibly.
+///
+/// # Errors
+///
+/// As [`register`].
+pub async fn pause(args: &FeedArgs, endpoint: &Endpoint, json: bool) -> Result<(), Failure> {
+    feed_lever(args, endpoint, json, kanon_sdk::call::pause_feed, "paused").await
+}
+
+/// Lets a paused feed accept submissions again.
+///
+/// # Errors
+///
+/// As [`register`].
+pub async fn unpause(args: &FeedArgs, endpoint: &Endpoint, json: bool) -> Result<(), Failure> {
+    feed_lever(
+        args,
+        endpoint,
+        json,
+        kanon_sdk::call::unpause_feed,
+        "unpaused",
+    )
+    .await
+}
+
+/// The shape `pause` and `unpause` share: one feed, the admin's key, one call.
+async fn feed_lever(
+    args: &FeedArgs,
+    endpoint: &Endpoint,
+    json: bool,
+    call: fn(
+        &lee_core::account::AccountId,
+        lee_core::account::AccountId,
+        [u8; 32],
+    ) -> kanon_sdk::Call,
+    done: &str,
+) -> Result<(), Failure> {
+    let program = endpoint.program()?;
+    let sequencer = endpoint.sequencer()?;
+    let feed_id = feed_id(&args.feed)?;
+    let key = args.key.read()?;
+
+    let admin = lee_core::account::AccountId::new(signing_account(&key)?);
+    let call = call(&program, admin, feed_id);
+    let accepted = chain::sign_and_send(
+        sequencer,
+        program,
+        &call,
+        key,
+        endpoint.gas_limit.unwrap_or(kanon_sdk::call::ADMIN_GAS),
+    )
+    .await?;
+
+    if !json {
+        println!("feed       {}", args.feed);
+    }
+    chain::report_accepted(&accepted, json, done)
+}
+
 /// Replaces a feed's signer set and threshold.
 ///
 /// # Errors
@@ -263,11 +323,11 @@ fn feed_id(feed: &str) -> Result<[u8; 32], Failure> {
     })
 }
 
-fn signing_account(key: &[u8; 32]) -> Result<[u8; 32], Failure> {
+pub(crate) fn signing_account(key: &[u8; 32]) -> Result<[u8; 32], Failure> {
     kanon_chain::submit::signing_account(key).map_err(|error| Failure::Refused(error.to_string()))
 }
 
-fn account(flag: &str, hex: &str) -> Result<[u8; 32], Failure> {
+pub(crate) fn account(flag: &str, hex: &str) -> Result<[u8; 32], Failure> {
     kanon_chain::account_bytes(hex)
         .ok_or_else(|| Failure::Refused(format!("{flag} {hex:?} is not 32 bytes of hex")))
 }

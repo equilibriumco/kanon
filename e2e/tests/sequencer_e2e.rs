@@ -959,6 +959,35 @@ async fn the_cli_registers_submits_reads_and_retires(chain: &Deployment) {
          promises it does not do"
     );
 
+    // 5b. pause, then unpause: the lever that changes nothing else, read back
+    // as the flag and only the flag.
+    let before: FeedAccount = decode(&shard_now(chain.program, feed_account).await)
+        .expect("the CLI's feed is registered");
+    for (command, paused) in [("pause", true), ("unpause", false)] {
+        let (code, out, err) = kanon(
+            &binary,
+            &url,
+            &program,
+            &[command, CLI_FEED, "--key-file", key],
+        );
+        assert_eq!(code, 0, "kanon {command} failed: {err}{out}");
+        let now: FeedAccount = shard_when(
+            chain.program,
+            feed_account,
+            &format!("the CLI's {command} is on the chain"),
+            |shard| decode::<FeedAccount>(shard).filter(|feed| feed.paused == paused),
+        )
+        .await;
+        assert_eq!(
+            now,
+            FeedAccount {
+                paused,
+                ..before.clone()
+            },
+            "kanon {command} moved something other than the paused flag"
+        );
+    }
+
     // 6. deregister retires it, and leaves the chain as the next run expects
     let (code, out, err) = kanon(
         &binary,
