@@ -108,9 +108,11 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
             ))
         })?;
 
+    // The registration read above is what the submission carries: the program
+    // verifies against it and refuses one that is not what is stored.
     let call =
-        kanon_sdk::call::submit_price(&program, &feed_id, kanon_sdk::payload::payload(packages));
-    let accepted = chain::sign_and_send(sequencer, program, &call, key).await?;
+        kanon_sdk::call::submit_price(&program, &registered, kanon_sdk::payload::payload(packages));
+    let accepted = chain::sign_and_send(sequencer, program, &call, key, endpoint.gas_limit).await?;
 
     if !json {
         println!(

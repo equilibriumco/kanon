@@ -13,27 +13,28 @@
 //! *surrounding* code that has to be the same, and it is.
 
 use aggregator_program::kanon_idl::OraclePriceAccount;
+use aggregator_program::publish;
 use aggregator_program::publish::{NO_CONFIDENCE_INTERVAL, REDSTONE_SOURCE_ID};
-use aggregator_program::{price_account_id_for_feed, publish};
 use kanon_clock::{LezClock, CLOCK_ACCOUNT_ID};
 use kanon_sdk::feed::{Feed, Price};
 use kanon_sdk::{pull, push};
-use lee_core::program::ProgramId;
+use lee_core::account::AccountId;
 use verifier_core::{AssetPair, SignerAddress};
 
 #[path = "../../verifier-core/tests/support/vectors.rs"]
 mod vectors;
 
-const OURS: ProgramId = [7u32; 8];
+const OURS: AccountId = AccountId::new([7; 32]);
 const DECIMALS: u8 = 8;
 const DATA_SERVICE: &str = "redstone-primary-prod";
 
 /// Which mode a caller is using, and the only thing that changes between them.
+#[derive(Clone, Copy)]
 enum Mode<'a> {
     /// Verify the payload now.
     Pull,
-    /// Read what the aggregator published: the account's owner and bytes.
-    Push(&'a ProgramId, &'a [u8]),
+    /// Read what the aggregator published: its shard of the price account.
+    Push(&'a [u8]),
 }
 
 /// One payload-handling path, both modes.
@@ -50,19 +51,13 @@ fn price_for(feed: &Feed<'_>, payload: &[u8], clock_data: &[u8], mode: Mode<'_>)
     match mode {
         Mode::Pull => pull::verify(payload, feed, DATA_SERVICE, &CLOCK_ACCOUNT_ID, clock_data)
             .expect("the captured payload verifies"),
-        Mode::Push(owner, data) => {
-            let on_chain = lee_core::account::Account {
-                program_owner: *owner,
-                balance: 0,
-                data: lee_core::account::Data::try_from(data.to_vec()).expect("fits"),
-                nonce: lee_core::account::Nonce(0),
-            };
+        Mode::Push(shard) => {
             let clock = LezClock::from_account(&CLOCK_ACCOUNT_ID, clock_data).expect("the clock");
             push::read_price(
                 &OURS,
                 feed,
-                &price_account_id_for_feed(&OURS, feed.feed_id),
-                &on_chain,
+                &push::price_selector(&OURS, feed.feed_id),
+                shard,
                 &clock,
             )
             .expect("the published account reads")
@@ -125,7 +120,7 @@ fn one_payload_handling_path_serves_both_modes() {
     )
     .expect("the capture verifies");
     let account = published(&feed, &verified);
-    let pushed = price_for(&feed, &vector.payload, &clock, Mode::Push(&OURS, &account));
+    let pushed = price_for(&feed, &vector.payload, &clock, Mode::Push(&account));
 
     assert_eq!(
         pulled.price_q64, pushed.price_q64,
@@ -163,7 +158,7 @@ fn only_pull_can_say_how_many_signed() {
     let pulled = price_for(&feed, &vector.payload, &clock, Mode::Pull);
     assert_eq!(
         pulled.signers,
-        Some(signers.len() as u8),
+        Some(u8::try_from(signers.len()).expect("five signers")),
         "pull recovers every signer for the requested feed and counts them"
     );
 }

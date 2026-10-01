@@ -1,7 +1,7 @@
 # Reference consumer B: the public-mode pull half.
 #
-# The logic is here so the host workspace can test it; the SPEL program is the
-# guest binary under `guest/`, because that is what LEZ executes. The same split
+# The logic is here so the host workspace can test it; the guest binary under
+# `guest/` hands its `plan` and `apply` to LEZ, because that is what LEZ executes. The same split
 # `aggregator-program` uses, and for the same reason.
 #
 # The guest is its own workspace rather than a binary under `methods/guest/`, and
@@ -27,33 +27,13 @@ license.workspace = true
 [dependencies]
 pull-lib.workspace = true
 
-# LEZ's account and post-state types. A consumer program that means to bind a
-# clock's bytes to the account they came from has to name the type its dispatcher
-# hands it, which is what `pull-lib` cannot do from `no_std` and what this crate
-# exists to demonstrate.
+# LEZ's program model: `PlanInput`, `Plan`, the account and PDA types.
 lee_core.workspace = true
+# The seed hash behind every derived address. See `src/address.rs`.
+sha2.workspace = true
 
-# `#[account_type]` for the order account the IDL publishes, and `generate_idl!`
-# for the binary that emits it.
-spel-framework-macros.workspace = true
-# For `SpelError`, which the guest handler returns. The conversion lives here
-# rather than in the guest because the orphan rule puts it here: the error is
-# this crate's and `SpelError` is not.
-spel-framework.workspace = true
 borsh = { workspace = true, features = ["derive"] }
 serde = { workspace = true }
-
-# A binary rather than an example, so `tests/idl.rs` can reach it through
-# `CARGO_BIN_EXE_generate-pull-consumer-idl` and assert the committed artefact is
-# current.
-#
-# Not `generate-idl`, which is what `aggregator-program` calls its own. Binary
-# names share one directory under `target/`, so two packages emitting the same
-# one overwrite each other: the aggregator's IDL test passed alone and failed
-# under `--workspace`, because it had run this program instead.
-[[bin]]
-name = "generate-pull-consumer-idl"
-path = "src/bin/generate-pull-consumer-idl.rs"
 
 [dev-dependencies]
 # Named by the shared fixture reader rather than by any test here: that file is
@@ -67,8 +47,3 @@ verifier-core.workspace = true
 # through a crate, so its dependencies are declared by each consumer.
 serde_json = "1"
 hex = "0.4"
-# The codec the wire actually uses. `read_lee_inputs` deserialises the
-# instruction with `risc0_zkvm::serde`, so encoding with it in
-# `tests/instruction_parity.rs` is what makes that test a statement about the
-# transaction rather than about Rust.
-risc0-zkvm.workspace = true

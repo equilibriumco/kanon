@@ -1,29 +1,22 @@
 //! Watching the balance the daemon submits from (M4-07).
 //!
-//! # What this can and cannot mean today
+//! # What it means on LEZ v0.3
 //!
-//! F8 asks for wallet-balance monitoring, and the honest starting point is that
-//! **at the pinned LEZ nothing spends the balance**. `FeeDeclaration` -- payer,
-//! gas limit, tip, maximum fee -- exists in `lee/state_machine/src/fees.rs` at
-//! v0.2.5-rc1 and in no released version; there is no fee field at v0.2.4, and
-//! the public testnet answers no `getFeeState`. A transaction costs nothing, so
-//! the number this module watches does not move because of anything the relayer
-//! does.
-//!
-//! That makes monitoring worth having for two reasons rather than none. Fees are
-//! coming -- Logos has said v0.2.5 reaches the testnet at some point -- and a
-//! relayer that discovers its wallet is empty by having submissions rejected has
-//! discovered it far too late, in the one window where prices stop updating. And
-//! until then, a balance that moves at all means something other than this daemon
-//! moved it, which is worth a line in a log either way.
+//! F8 asks for wallet-balance monitoring, and on v0.3 the balance is what the
+//! daemon spends: every submission declares a fee, paid by the signing key, and
+//! a transaction without one is refused at the sequencer. A relayer that
+//! discovers its wallet is empty by having its submissions refused has
+//! discovered it too late, in the one window where prices stop updating, so the
+//! point of this module is to say so first.
 //!
 //! # Off unless configured, deliberately
 //!
-//! There is no default threshold, because there is no unit to pick one in: no
-//! fee schedule exists to size it against. A default would be a number invented
-//! to look responsible, and it would page an operator about a balance nothing
-//! consumes. So [`crate::config::Wallet`] is optional, monitoring is off when it
-//! is absent, and the daemon says so at startup rather than staying quiet.
+//! There is still no default threshold. What a round spends depends on the
+//! roster, the cadence and the fee market, none of which this crate can know,
+//! and a default would be a number invented to look responsible. So
+//! [`crate::config::Wallet`] is optional, monitoring is off when it is absent,
+//! and the daemon says so at startup rather than staying quiet. `RELAYER.md`
+//! says how to size one.
 
 use crate::config;
 

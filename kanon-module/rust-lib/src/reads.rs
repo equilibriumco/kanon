@@ -19,9 +19,9 @@ use aggregator_program::verifier_core::backend::SignerAddress;
 use aggregator_program::verifier_core::error::VerifyError;
 use aggregator_program::verifier_core::feed::AssetPair;
 use aggregator_program::verifier_core::time::TimeError;
-use aggregator_program::{FeedAccount, SubmitError};
+use aggregator_program::SubmitError;
 use borsh::BorshDeserialize as _;
-use kanon_sdk::push::ReadError;
+use kanon_sdk::push::{ReadError, RegistrationError};
 use kanon_sdk::{Feed, LezClock};
 
 use crate::generated::{DryRun, FeedStatus};
@@ -29,8 +29,8 @@ use crate::generated::{DryRun, FeedStatus};
 /// How long one chain or gateway call may take.
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 
-/// LEZ's program id: eight words.
-type ProgramId = [u32; 8];
+/// A program on LEZ v0.3: the account its header lives in.
+type ProgramId = kanon_sdk::lee_core::account::AccountId;
 
 /// A count as the contract's `int`, saturating as `crate::int` does.
 fn int(value: u64) -> i64 {
@@ -83,7 +83,6 @@ fn verdict(error: &ReadError) -> &'static str {
         ReadError::Stale { .. } => "stale",
         ReadError::AheadOfClock { .. } => "ahead_of_clock",
         ReadError::WrongAccount => "wrong_account",
-        ReadError::NotTheAggregators => "not_the_aggregators",
         ReadError::Undecodable => "undecodable",
         ReadError::NotRedStone => "not_redstone",
         ReadError::AssetMismatch => "asset_mismatch",
@@ -194,36 +193,38 @@ async fn read_status(
     feed: &str,
 ) -> Result<FeedStatus, String> {
     let client = kanon_chain::client().map_err(|error| error.to_string())?;
-    let read = |id: [u8; 32]| {
+    let read = |selector: kanon_sdk::lee_core::account::ProgramShardSelector| {
         let client = client.clone();
         async move {
-            kanon_chain::rpc::account(&client, sequencer, &id, TIMEOUT)
+            kanon_chain::account_data(&client, sequencer, &selector, TIMEOUT)
                 .await
+                .map(Option::unwrap_or_default)
                 .map_err(|error| error.to_string())
         }
     };
 
-    // All three addresses follow from the arguments alone, so the reads go out at
+    // All three shards follow from the arguments alone, so the reads go out at
     // once: one TIMEOUT in the worst case rather than three, on the host's
     // dispatch thread. The answers are still taken in this order, so a feed
     // nobody registered is `unregistered` whatever the other two reads did.
-    let feed_account_id = aggregator_program::feed_account_id(&program, &feed_id);
-    let clock_id = kanon_sdk::clock_account_id();
-    let price_id = aggregator_program::price_account_id_for_feed(&program, &feed_id);
-    let (feed_account, clock_account, price_account) = tokio::join!(
-        read(*feed_account_id.value()),
-        read(*clock_id.value()),
-        read(*price_id.value())
+    let clock_at = kanon_sdk::clock_selector();
+    let price_at = kanon_sdk::push::price_selector(&program, &feed_id);
+    let (feed_data, clock_data, price_data) = tokio::join!(
+        read(kanon_sdk::push::feed_selector(&program, &feed_id)),
+        read(clock_at),
+        read(price_at)
     );
-    let feed_account = feed_account?;
-    if feed_account.data.as_ref().is_empty() {
-        return Ok(unavailable(feed, "unregistered", None));
-    }
-    let registered = FeedAccount::try_from_slice(feed_account.data.as_ref()).map_err(|error| {
-        format!(
-            "the feed account does not decode as a feed, so it is not this aggregator's: {error}"
-        )
-    })?;
+    let registered = match kanon_sdk::push::registration(&feed_data?) {
+        Ok(registered) => registered,
+        Err(RegistrationError::Unregistered) => return Ok(unavailable(feed, "unregistered", None)),
+        Err(RegistrationError::Retired) => return Ok(unavailable(feed, "retired", None)),
+        Err(RegistrationError::Undecodable) => {
+            return Err(
+                "the feed account does not decode as a feed, so it is not this aggregator's"
+                    .to_owned(),
+            )
+        }
+    };
 
     let mut status = FeedStatus {
         feed: feed.to_owned(),
@@ -245,9 +246,8 @@ async fn read_status(
         error: None,
     };
 
-    let clock_account = clock_account?;
     let clock =
-        LezClock::from_account(clock_id.value(), clock_account.data.as_ref()).map_err(|error| {
+        LezClock::from_account(clock_at.account_id.value(), &clock_data?).map_err(|error| {
             format!(
                 "the chain's clock account cannot be read: {}",
                 clock_problem(error)
@@ -255,11 +255,11 @@ async fn read_status(
         })?;
     status.now_ms = Some(int(clock.timestamp_ms()));
 
-    let price_account = price_account?;
+    let price_data = price_data?;
 
     // Shown whenever the account decodes, fresh or not: a stale price is exactly
     // what an operator opens the dashboard to see.
-    if let Ok(published) = OraclePriceAccount::try_from_slice(price_account.data.as_ref()) {
+    if let Ok(published) = OraclePriceAccount::try_from_slice(&price_data) {
         status.price_q64 = Some(published.price.to_string());
         status.price = Some(kanon_sdk::feed::decimal_at(
             published.price,
@@ -285,7 +285,7 @@ async fn read_status(
         threshold: registered.threshold,
     };
     status.verdict =
-        match kanon_sdk::push::read_price(&program, &config, &price_id, &price_account, &clock) {
+        match kanon_sdk::push::read_price(&program, &config, &price_at, &price_data, &clock) {
             Ok(_) => "fresh".to_owned(),
             Err(error) => verdict(&error).to_owned(),
         };
@@ -354,13 +354,20 @@ async fn run_dry(
 
     // The registration first: its decimals are what the payload is reconstructed
     // at, as `kanon dry-run` does it.
-    let feed_account_id = aggregator_program::feed_account_id(&program, &feed_id);
-    let data = kanon_chain::account_data(&client, sequencer, feed_account_id.value(), TIMEOUT)
-        .await
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| format!("{feed} is not registered"))?;
-    let registered = FeedAccount::try_from_slice(&data)
-        .map_err(|error| format!("the feed account does not decode as a feed: {error}"))?;
+    let data = kanon_chain::account_data(
+        &client,
+        sequencer,
+        &kanon_sdk::push::feed_selector(&program, &feed_id),
+        TIMEOUT,
+    )
+    .await
+    .map_err(|error| error.to_string())?
+    .unwrap_or_default();
+    let registered = kanon_sdk::push::registration(&data).map_err(|error| match error {
+        RegistrationError::Unregistered => format!("{feed} is not registered"),
+        RegistrationError::Retired => format!("{feed} was deregistered"),
+        RegistrationError::Undecodable => "the feed account does not decode as a feed".to_owned(),
+    })?;
 
     let body = kanon_relayer::gateway::fetch_latest(&client, gateway, data_service, TIMEOUT)
         .await
@@ -377,8 +384,8 @@ async fn run_dry(
         .ok_or_else(|| format!("the gateway served no usable package for {feed}"))?;
     let payload = kanon_relayer::gateway::payload(packages);
 
-    let clock_id = kanon_sdk::clock_account_id();
-    let clock = kanon_chain::account_data(&client, sequencer, clock_id.value(), TIMEOUT)
+    let clock_at = kanon_sdk::clock_selector();
+    let clock = kanon_chain::account_data(&client, sequencer, &clock_at, TIMEOUT)
         .await
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "the chain's clock account has no data".to_owned())?;
@@ -398,7 +405,13 @@ async fn run_dry(
     };
 
     Ok(
-        match kanon_sdk::pull::verify(&payload, &config, data_service, clock_id.value(), &clock) {
+        match kanon_sdk::pull::verify(
+            &payload,
+            &config,
+            data_service,
+            clock_at.account_id.value(),
+            &clock,
+        ) {
             Ok(price) => DryRun {
                 feed: feed.to_owned(),
                 verified: true,

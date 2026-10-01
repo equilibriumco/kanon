@@ -17,7 +17,8 @@ Built from `kanon-cli/`, which is its own workspace. `cargo build --release
 | flag | environment | what it is |
 | --- | --- | --- |
 | `--sequencer` | `KANON_SEQUENCER_URL` | The LEZ sequencer's JSON-RPC endpoint. |
-| `--program` | `KANON_PROGRAM_ID` | The deployed aggregator, hex, as `TESTNET.md` publishes it. |
+| `--program` | `KANON_PROGRAM_ID` | The deployed aggregator's program account, hex, as `TESTNET.md` publishes it. On LEZ v0.3 that is the account its program header lives in, not its image id. |
+| `--gas-limit` | `KANON_GAS_LIMIT` | The most cycles a signed transaction may run; 8,000,000 by default. LEZ v0.3 charges gas as cycles and refuses a transaction without a limit; a submission over five signers runs about 3.1M, and what is charged is what ran. The signing key pays. |
 
 Both are global: they may appear before or after the subcommand. Setting them in
 the environment once is the expected way to use this.

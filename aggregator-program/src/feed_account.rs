@@ -1,75 +1,45 @@
-//! The state one registered feed keeps, and the configuration it verifies with.
-//!
-//! One account per feed, holding everything `verifier_core` needs to check a
-//! payload against it: the asset pair, the scale, the staleness window, the
-//! signer set and the threshold. Nothing here is global, which is
-//! [ADR 30](../../adr/0030-the-signer-set-stays-per-feed.md)'s decision rather
-//! than a convenience -- a feed's parameters are governed in one place, on one
-//! update path.
+//! A feed's registration, as the aggregator's shard of its feed account holds it.
 
 use borsh::{BorshDeserialize, BorshSerialize};
 use serde::{Deserialize, Serialize};
-use spel_framework_macros::account_type;
 use verifier_core::{AssetPair, ConfigError, FeedConfig, SignerAddress};
 
-/// One feed's registration, as the aggregator stores it.
-///
-/// The fields are `FeedConfig`'s, plus the pause flag, which is administrative
-/// rather than cryptographic: a paused feed still has a valid configuration and
-/// refuses submissions anyway.
-///
-/// Signer addresses are stored as raw bytes rather than as
-/// [`SignerAddress`], because that type belongs to a `no_std` crate that carries
-/// no serialisation. [`Self::signer_addresses`] converts, and
-/// [`Self::config`] borrows the result.
-#[account_type]
+/// One registered feed: which RedStone feed, priced in what, at what scale, how
+/// fresh a price must be, and who must sign it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
 pub struct FeedAccount {
-    /// The RedStone feed id, right-padded to the wire width.
+    /// The RedStone feed id, right-padded to 32 bytes.
     pub feed_id: [u8; 32],
-    /// The base asset of the pair this feed prices.
+    /// The priced asset.
     pub base_asset: [u8; 32],
-    /// The quote asset of the pair this feed prices.
+    /// The asset the price is denominated in.
     pub quote_asset: [u8; 32],
-    /// The power of ten the signers scale values by.
+    /// The scale RedStone's values are published at.
     pub decimals: u8,
     /// How old the oldest package behind a price may be.
     pub max_age_ms: u64,
-    /// The authorised signers, in registration order.
-    ///
-    /// The width is a literal because the IDL generator reads this file as text
-    /// and cannot evaluate a path constant: written as
-    /// `[u8; SignerAddress::LEN]` it publishes `[u8; 0]`, and a client
-    /// generating code from that gets a zero-length address. The assertion below
-    /// is what keeps the literal tied to the type it mirrors.
+    /// The authorised signers, as 20-byte Ethereum addresses.
     pub signers: Vec<[u8; 20]>,
     /// How many distinct authorised signers a price needs.
     pub threshold: u8,
-    /// Whether the feed currently refuses submissions.
+    /// A paused feed accepts no submissions.
     pub paused: bool,
 }
 
-/// The literal width in [`FeedAccount::signers`] is the one `verifier_core` uses.
 const _: () = assert!(SignerAddress::LEN == 20);
 
 impl FeedAccount {
-    /// The stored signer set, in the form `verifier_core` takes.
+    /// The signer set as `verifier-core` takes it.
     #[must_use]
     pub fn signer_addresses(&self) -> Vec<SignerAddress> {
         self.signers.iter().copied().map(SignerAddress).collect()
     }
 
-    /// The configuration this feed verifies against.
-    ///
-    /// Takes the signer slice rather than producing it, because [`FeedConfig`]
-    /// borrows the set for as long as it lives, and a temporary built inside
-    /// this call would not outlive the return.
+    /// This feed as `verifier-core` verifies against it.
     ///
     /// # Errors
     ///
-    /// [`ConfigError`] when the stored fields do not describe a usable feed.
-    /// Registration checks them, so reaching this is a corrupt or
-    /// out-of-band-written account rather than a bad submission.
+    /// [`ConfigError`] if the stored configuration is not a usable feed.
     pub fn config<'a>(&self, signers: &'a [SignerAddress]) -> Result<FeedConfig<'a>, ConfigError> {
         FeedConfig::try_new(
             &self.feed_id,
@@ -79,6 +49,50 @@ impl FeedAccount {
             signers,
             self.threshold,
         )
+    }
+}
+
+/// What a retired feed's shard holds instead of a registration.
+///
+/// On LEZ v0.2 a retired feed was an account the program owned with no data,
+/// and a never-registered one was the default account; the owner told them
+/// apart. v0.3 has no owner, and an empty shard is the only unregistered state,
+/// so retirement writes this marker. It is not a valid borsh [`FeedAccount`]
+/// (too short), so no decode can mistake it for one.
+pub const RETIRED: &[u8] = b"KANON_FEED_RETIRED";
+
+/// A feed account's shard, read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FeedState {
+    /// Nothing was ever registered here.
+    Unregistered,
+    /// A feed was registered here and retired.
+    Retired,
+    /// A live registration.
+    Registered(FeedAccount),
+}
+
+/// The shard's data is none of the three.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Undecodable;
+
+impl FeedState {
+    /// Reads a feed account's shard.
+    ///
+    /// # Errors
+    ///
+    /// [`Undecodable`] for data that is neither empty, the retired marker, nor
+    /// exactly one borsh [`FeedAccount`].
+    pub fn read(shard: &[u8]) -> Result<Self, Undecodable> {
+        if shard.is_empty() {
+            return Ok(Self::Unregistered);
+        }
+        if shard == RETIRED {
+            return Ok(Self::Retired);
+        }
+        FeedAccount::try_from_slice(shard)
+            .map(Self::Registered)
+            .map_err(|_| Undecodable)
     }
 }
 
@@ -154,5 +168,42 @@ mod tests {
         let read = FeedAccount::try_from_slice(&bytes).expect("deserialises");
 
         assert_eq!(read, account);
+    }
+
+    #[test]
+    fn the_three_states_are_told_apart() {
+        assert_eq!(FeedState::read(&[]), Ok(FeedState::Unregistered));
+        assert_eq!(FeedState::read(RETIRED), Ok(FeedState::Retired));
+        let account = registered();
+        assert_eq!(
+            FeedState::read(&borsh::to_vec(&account).expect("serialises")),
+            Ok(FeedState::Registered(account))
+        );
+        assert_eq!(FeedState::read(&[1, 2, 3]), Err(Undecodable));
+    }
+
+    #[test]
+    fn the_retired_marker_cannot_be_a_feed() {
+        // Shorter than the smallest feed borsh can encode, so no registration
+        // reads as retired, and the marker never reads as a registration.
+        assert!(FeedAccount::try_from_slice(RETIRED).is_err());
+        let smallest = FeedAccount {
+            signers: Vec::new(),
+            ..registered()
+        };
+        assert!(RETIRED.len() < borsh::to_vec(&smallest).expect("serialises").len());
+    }
+
+    #[test]
+    fn a_registration_is_111_bytes_plus_20_per_signer() {
+        // The figure COSTS.md publishes for what a submission carries.
+        for n in [0u8, 5, 32] {
+            let account = FeedAccount {
+                signers: (0..n).map(|i| [i; 20]).collect(),
+                ..registered()
+            };
+            let bytes = borsh::to_vec(&account).expect("serialises");
+            assert_eq!(bytes.len(), 111 + 20 * usize::from(n), "{n} signers");
+        }
     }
 }

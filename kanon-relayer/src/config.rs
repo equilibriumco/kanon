@@ -77,6 +77,13 @@ pub enum ConfigError {
     )]
     ProgramIdMalformed(String),
 
+    #[error(
+        "gas_limit {0} is outside 1..={max}: LEZ refuses a transaction declaring more than a \
+         block may execute, and one declaring none cannot run",
+        max = MAX_GAS_LIMIT
+    )]
+    GasLimitOutOfRange(u64),
+
     #[error("the signer key file path is empty, so there is no key to sign with")]
     SignerKeyFileEmpty,
 
@@ -220,10 +227,34 @@ const DERIVED_TIMEOUT_CEILING_MS: u64 = 30_000;
 pub struct Chain {
     /// The sequencer's JSON-RPC endpoint.
     pub sequencer_url: String,
-    /// The aggregator's program id, hex, as `TESTNET.md` publishes it. Not derived
-    /// from a build here: the daemon submits to whatever is deployed, which is not
-    /// necessarily what this checkout would compile.
+    /// The aggregator's program account, hex, as `TESTNET.md` publishes it: on
+    /// LEZ v0.3 the account its program header lives in. Not derived from a build
+    /// here: the daemon submits to whatever is deployed, which is not necessarily
+    /// what this checkout would compile.
     pub program_id: String,
+    /// The most cycles a submission may run. LEZ v0.3 charges gas as cycles, one
+    /// for one, and refuses a transaction without a limit; a submission that
+    /// runs out reverts and still pays. [`DEFAULT_GAS_LIMIT`] when absent.
+    #[serde(default)]
+    pub gas_limit: Option<u64>,
+}
+
+/// The gas limit a submission declares when `[chain] gas_limit` is absent.
+///
+/// Room for a submission over five signers, which runs about 3.1M cycles, with
+/// the headroom a larger roster needs. What is charged is what ran; the limit
+/// only sizes the fee reservation.
+pub const DEFAULT_GAS_LIMIT: u64 = 8_000_000;
+
+/// The most a transaction may declare: LEZ's `MAX_GAS_EXEC`.
+pub const MAX_GAS_LIMIT: u64 = 10_000_000;
+
+impl Chain {
+    /// The gas limit a submission declares.
+    #[must_use]
+    pub fn gas_limit(&self) -> u64 {
+        self.gas_limit.unwrap_or(DEFAULT_GAS_LIMIT)
+    }
 }
 
 /// When to submit, independent of what changed.
@@ -560,6 +591,12 @@ impl RelayerConfig {
             return Err(ConfigError::ProgramIdMalformed(
                 self.chain.program_id.clone(),
             ));
+        }
+        // At load, for the reason `program_id` is: a limit above the cap is
+        // refused at the door on every submission, and one of zero runs nothing,
+        // and either way the daemon would look healthy while publishing nothing.
+        if !(1..=MAX_GAS_LIMIT).contains(&self.chain.gas_limit()) {
+            return Err(ConfigError::GasLimitOutOfRange(self.chain.gas_limit()));
         }
         if let Some(signer) = &self.signer {
             if signer.key_file.is_empty() {

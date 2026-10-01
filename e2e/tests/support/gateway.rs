@@ -26,6 +26,7 @@
 #![allow(dead_code)] // Each test drives a different subset.
 
 use std::sync::{Arc, Mutex};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use base64::Engine as _;
 use k256::ecdsa::SigningKey;
@@ -181,7 +182,6 @@ pub fn serving(body: String) -> FakeGateway {
                 let Ok((mut socket, _)) = accepted else {
                     return;
                 };
-                use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
                 let mut scratch = vec![0_u8; 8192];
                 let read = socket.read(&mut scratch).await.unwrap_or(0);

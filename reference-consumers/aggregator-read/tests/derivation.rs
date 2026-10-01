@@ -9,16 +9,17 @@
 //! `aggregator-program` is a dev-dependency, so none of this reaches the crate a
 //! consumer links.
 
+use aggregator_program::address::FEED_ACCOUNT_SEED as AGGREGATORS_FEED_SEED;
+use aggregator_program::address::PRICE_ACCOUNT_SEED as AGGREGATORS_PRICE_SEED;
 use aggregator_program::publish::REDSTONE_SOURCE_ID as AGGREGATORS_SOURCE_ID;
-use aggregator_program::register::FEED_ACCOUNT_SEED as AGGREGATORS_FEED_SEED;
-use aggregator_program::submit::PRICE_ACCOUNT_SEED as AGGREGATORS_PRICE_SEED;
-use lee_core::program::ProgramId;
+use lee_core::account::AccountId;
 use reference_consumer_aggregator_read::read::{
-    price_account_address, FEED_ACCOUNT_SEED, MAX_AHEAD_MS, PRICE_ACCOUNT_SEED, REDSTONE_SOURCE_ID,
+    fresh_while, price_account_address, FEED_ACCOUNT_SEED, MAX_AHEAD_MS, PRICE_ACCOUNT_SEED,
+    REDSTONE_SOURCE_ID,
 };
 use reference_consumer_aggregator_read::source::MAX_MAX_AGE_MS;
 
-const AGGREGATOR: ProgramId = [11u32; 8];
+const AGGREGATOR: AccountId = AccountId::new([11; 32]);
 const FEED_ID: [u8; 32] = {
     let mut id = [0u8; 32];
     id[0] = b'B';
@@ -56,12 +57,12 @@ fn a_consumer_derives_the_address_the_aggregator_writes_to() {
     );
 }
 
-/// The property `update_aggregator` exists to serve, stated as an assertion: a
-/// different build is a different set of addresses, so a consumer that could not
-/// be told about the new one could not follow.
+/// The property `UpdateAggregator` exists to serve, stated as an assertion: a
+/// different deployment is a different set of addresses, so a consumer that
+/// could not be told about the new one could not follow.
 #[test]
 fn another_aggregator_build_puts_the_same_feed_at_another_address() {
-    let rebuilt: ProgramId = [12u32; 8];
+    let rebuilt = AccountId::new([12; 32]);
 
     assert_ne!(
         price_account_address(&AGGREGATOR, &FEED_ID),
@@ -87,6 +88,20 @@ fn two_feeds_under_one_aggregator_are_two_price_accounts() {
 #[test]
 fn the_skew_allowance_is_the_verifiers() {
     assert_eq!(MAX_AHEAD_MS, verifier_core::feed::MAX_AHEAD_MS);
+}
+
+/// The freshness window is the verifier's rule, at every edge, so a price the
+/// aggregator was entitled to publish is one this consumer will read for as
+/// long as its own window allows.
+#[test]
+fn the_freshness_window_is_the_verifiers() {
+    let at = 1_700_000_000_000u64;
+    for max_age_ms in [1, 60_000, MAX_MAX_AGE_MS] {
+        assert_eq!(
+            fresh_while(at, max_age_ms),
+            verifier_core::fresh_while(at, max_age_ms)
+        );
+    }
 }
 
 /// A ceiling, and only a ceiling.

@@ -1,8 +1,10 @@
-//! A sequencer that answers the four calls a round makes.
+//! A sequencer that answers the calls a round makes.
 //!
-//! The round reads the chain now: the clock account for the time a heartbeat is
-//! measured against, the price account for what is published, the signer's nonce,
-//! and `sendTransaction` to submit. Pointing a test fixture at the public testnet
+//! The round reads the chain now: the clock for the time a heartbeat is
+//! measured against, the price account for what is published, the feed account
+//! for the registration a submission carries, the signer's nonce, and
+//! `sendTransaction` to submit. Every read is a `getAccountView` of one
+//! program's shard, and the fake answers in LEZ's own serialisation. Pointing a test fixture at the public testnet
 //! would make every round cost a network trip and every cadence assertion a
 //! measurement of somebody else's latency -- which is exactly what happened the
 //! first time this was wired.
@@ -84,6 +86,8 @@ struct Behaviour {
     /// what most of these suites want. Populated makes the feed already
     /// published, so a trigger has something to hold against.
     price_data: Vec<u8>,
+    /// Whether the feeds the fixture registers are paused.
+    paused: bool,
 }
 
 impl Default for Behaviour {
@@ -93,6 +97,7 @@ impl Default for Behaviour {
             refuse_price_reads: false,
             send_result: "\"0xaccepted\"",
             price_data: Vec::new(),
+            paused: false,
         }
     }
 }
@@ -215,6 +220,80 @@ pub async fn stalling_the_balance(now_ms: u64, stall: std::time::Duration) -> Fa
     .await
 }
 
+/// Every feed registered, and paused: a submission is due and must not be sent.
+pub async fn serving_paused_feeds(now_ms: u64) -> FakeSequencer {
+    spawn(
+        now_ms,
+        Behaviour {
+            paused: true,
+            ..Behaviour::default()
+        },
+    )
+    .await
+}
+
+/// The program every suite configures.
+const PROGRAM: [u8; 32] = [
+    0x91, 0x66, 0xc6, 0xf3, 0xf0, 0x31, 0x93, 0x4e, 0x58, 0x15, 0x69, 0xc5, 0x44, 0xdf, 0xf7, 0x13,
+    0x6c, 0x67, 0xfd, 0xb8, 0x37, 0x0b, 0x80, 0xc1, 0x66, 0x82, 0x3e, 0x8a, 0xe1, 0x13, 0xc1, 0xf7,
+];
+
+/// The registration the fixture serves for a feed account, if `account` is
+/// one: every feed the gateway capture carries, at `PROGRAM`, registered with
+/// the capture's own signers.
+fn registration(account: &str, paused: bool) -> Option<Vec<u8>> {
+    let served: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/gateway-latest.json")).ok()?;
+    let program = lee_core::account::AccountId::new(PROGRAM);
+    served.as_object()?.iter().find_map(|(name, packages)| {
+        let feed_id = kanon_chain::padded_feed_id(name)?;
+        if base58(kanon_sdk::feed_account_id(&program, &feed_id).value()) != account {
+            return None;
+        }
+        let signers = packages
+            .as_array()?
+            .iter()
+            .filter_map(|package| {
+                let hex = package["signerAddress"].as_str()?.strip_prefix("0x")?;
+                let bytes: Vec<u8> = (0..20)
+                    .map(|at| u8::from_str_radix(hex.get(at * 2..at * 2 + 2)?, 16).ok())
+                    .collect::<Option<_>>()?;
+                <[u8; 20]>::try_from(bytes).ok()
+            })
+            .collect();
+        borsh::to_vec(&aggregator_program::FeedAccount {
+            feed_id,
+            base_asset: [1; 32],
+            quote_asset: [2; 32],
+            decimals: 8,
+            max_age_ms: 900_000,
+            signers,
+            threshold: 3,
+            paused,
+        })
+        .ok()
+    })
+}
+
+/// An account whose shard of `program` (base58) holds `data`, as LEZ
+/// serialises one.
+fn account_json(program: &str, data: &[u8]) -> String {
+    use lee_core::account::{Account, AccountId, ShardData};
+
+    let mut account = Account::default();
+    if let Some(id) = bs58::decode(program)
+        .into_vec()
+        .ok()
+        .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+    {
+        account = account.with_shard(
+            AccountId::new(id),
+            ShardData::try_from(data.to_vec()).expect("a fixture fits a shard"),
+        );
+    }
+    serde_json::to_string(&account).expect("an account serialises")
+}
+
 async fn spawn(now_ms: u64, behaviour: Behaviour) -> FakeSequencer {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -260,30 +339,22 @@ async fn spawn(now_ms: u64, behaviour: Behaviour) -> FakeSequencer {
             }
 
             let result = match method.as_str() {
-                "getAccount" => {
-                    // The clock account carries data; everything else is default,
-                    // which is what an unwritten price account looks like.
-                    if request.contains(&base58(&kanon_clock::CLOCK_ACCOUNT_ID)) {
-                        let data: Vec<String> = clock_data(now_ms)
-                            .into_iter()
-                            .map(|byte| byte.to_string())
-                            .collect();
-                        format!(
-                            r#"{{"program_owner":[0,0,0,0,0,0,0,0],"balance":0,"data":[{}],"nonce":0}}"#,
-                            data.join(",")
-                        )
+                "getAccountView" => {
+                    // A selector: `{"account_id":..,"program_account_id":..}`.
+                    let account =
+                        between(&request, "\"account_id\":\"", "\"").unwrap_or_default();
+                    let program =
+                        between(&request, "\"program_account_id\":\"", "\"").unwrap_or_default();
+                    if account == base58(&kanon_clock::CLOCK_ACCOUNT_ID) {
+                        account_json(&program, &clock_data(now_ms))
                     } else if behaviour.refuse_price_reads {
                         String::new()
+                    } else if let Some(feed) = registration(&account, behaviour.paused) {
+                        account_json(&program, &feed)
                     } else {
-                        let data: Vec<String> = behaviour
-                            .price_data
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect();
-                        format!(
-                            r#"{{"program_owner":[0,0,0,0,0,0,0,0],"balance":0,"data":[{}],"nonce":0}}"#,
-                            data.join(",")
-                        )
+                        // Everything else is a price account: empty is the
+                        // unwritten one, the first-publication case.
+                        account_json(&program, &behaviour.price_data)
                     }
                 }
                 "getAccountsNonces" => "[0]".to_owned(),

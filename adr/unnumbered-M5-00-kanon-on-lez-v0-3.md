@@ -1,0 +1,87 @@
+# M5-00:01. Kanon on LEZ v0.3
+
+- **Status**: accepted
+- **Milestone**: M5, task M5-00
+- **Requirements**: F1, F5, F6, F8, F9, U2, U4, U5, U6, U7, SEC2, P1–P3
+- **Artefacts**: `aggregator-program/src/program.rs`, `reference-consumers/*/src/program.rs`,
+  `verifier-core::verify_feed_as_signed`, `kanon-chain/src/submit.rs`, `e2e/`
+
+## Context
+
+LEZ v0.3.0 (db66590, 2026-09-30) is a new program model:
+
+- A program is `plan` plus `apply`. `plan` sees the instruction and each account's metadata,
+  never its data. `apply` runs once per account the plan named, with that account's shard
+  only.
+- An account holds one shard per program and has no owner.
+- A program is named by its program-loader header account, not by its image id.
+- Every user transaction declares a fee, and gas is cycles, 1:1, capped at 10M.
+
+SPEL has no v0.3 support. The code is authoritative where the LIP specification lags.
+
+## Decisions
+
+1. **Claim and check.** Where `plan` needs stored state, the instruction carries it as the
+   caller read it. The owning account's `apply` then refuses anything but what is stored:
+   - a submission's registration (107)
+   - pull's order (1409) and trust (2009)
+   - aggregator-read's order (1409) and source (2012)
+
+   SEC2 rests on the trust check. `only_the_consumers_own_roster_is_ever_verified_against`
+   shows that a roster the payload satisfies but the consumer does not store is refused.
+
+2. **Freshness is the chain's.** Verification runs at the packages' own moment
+   (`verify_feed_as_signed`). The staleness rule is handed back as `AsSigned::fresh` and
+   stated as the transaction's timestamp window. There is no clock account on chain, and
+   605/606 (1604/1605 in pull) now come only from `kanon dry-run`.
+   `the_freshness_window_is_the_clock_rule_solved_for_the_clock` holds the window to the
+   verifier's rule.
+
+3. **A foreign read is an `inspect`.** Aggregator-read names the aggregator's shard of the
+   price account. Its own `apply` reads it and can refuse, but cannot write it. The shard,
+   not an owner check, is what makes the bytes the aggregator's. The guard accepts the
+   claimed observation or a newer one (2109), so a settlement does not race the next
+   submission.
+
+4. **Retirement writes a marker.** A shard cannot be handed back, so each program keeps a
+   `RETIRED` constant shorter than any encoded record. That keeps a retired id from reading
+   as never registered.
+
+5. **Codes.**
+   - New: aggregator 107–111; consumers 1101–1104, 1307, 1409; pull 2009; aggregator-read
+     2012, 2109.
+   - Reserved, with tests saying so: aggregator 104, 2xx, 801, 812; consumers 1207, 1212,
+     1303, 1306; pull 2002 and 19xx; aggregator-read 2005, 2103, 2107 and 2108.
+   - Moved: a price account for another pair is now 701 (it was 607). The admin
+     initialisation checks the genesis key (806) before the stored authority (807).
+
+6. **Fees.** Every signed transaction declares the signing key as payer. The relayer and the
+   CLI take a gas limit of 8M by default (the wallet's 2M is below a submission). The
+   relayer skips a paused or retired feed, because v0.3 charges for a refused transaction.
+
+7. **SPEL-dependent deliverables are frozen.** The IDL (U4) and the SPEL extensions (U5)
+   stay as delivered on milestone4. Their CI jobs are disabled until SPEL supports v0.3.
+
+8. **The harness uses the product's transport.** e2e drops `common` and the typed RPC client.
+   At v0.3 they pull in the Bedrock node, whose libp2p needs `k256` 0.13.4, while
+   `verifier-core` pins 0.13.3 for the guests' accelerated fork.
+
+9. **The program header is mutable until it is frozen** (Jos, 2026-09-30).
+   Mutable lets a fix keep every derived address: feeds, prices, configs and orders.
+   The cost is that the header's key can replace the program, which CENTRALISATION.md
+   records as claim 8.
+   - The header key is held apart from the admin key.
+   - `UpdateHeader { immutable: true }` freezes the header for good, once the code is
+     audited or at mainnet, whichever comes first.
+   - Freezing is one-way, which is why the header starts mutable rather than
+     immutable.
+
+## Consequences
+
+- Measured on LEZ v0.3 (`methods/tests/phases.rs`):
+  - a submission is 3.09M cycles over five signers, down from 3.48M on v0.2
+  - an aggregator-read settlement is 71k, against 3.11M for a pull settlement
+- Both modes run end to end on a v0.3 sequencer (`e2e/`), including the relayer's own
+  signed submission and the CLI's six commands.
+- The rows' notes in `traceability/matrix.toml` still describe v0.2 mechanisms. The header
+  there says so until they are rewritten.

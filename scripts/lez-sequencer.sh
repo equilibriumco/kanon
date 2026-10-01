@@ -354,8 +354,19 @@ bedrock_up() {
   [ -d "$dir" ] || die \
     "no bedrock directory in the LEZ checkout at $dir; run: $0 fetch (or $0 build)"
 
+  # From LEZ v0.3 the compose file builds its image from a node binary resolved
+  # into `bedrock/.resolved/` -- a matching release if there is one, otherwise a
+  # build of the Cargo-resolved Logos revision -- rather than pulling a tag.
+  # LEZ's own resolver does that; it is run once and its output reused. A
+  # checkout without the resolver is an older LEZ whose compose file pulls.
+  local resolver="$dir/tools/resolve_bedrock_node_in_docker.sh"
+  if [ -f "$resolver" ] && [ ! -x "$dir/.resolved/logos-blockchain-node" ]; then
+    log "resolving the bedrock node binary (first run builds or downloads it)"
+    bash "$resolver"
+  fi
+
   log "starting bedrock node (docker compose)"
-  ( cd "$dir" && docker compose up -d )
+  ( cd "$dir" && docker compose up -d --build )
 
   # The sequencer's own startup blocks on Bedrock's time service, so waiting
   # here turns "sequencer never came up" into "bedrock never came up", which is
@@ -658,7 +669,10 @@ cmd_start() {
 
   local waited=0
   refresh_log
-  until grep -q "RPC server started" "$STATE_DIR/sequencer.log" 2>/dev/null; do
+  # v0.2 logs "RPC server started"; v0.3 logs "Starting RPC Server on <addr>",
+  # after which the listener is up. Waiting for only the first made a healthy
+  # v0.3 sequencer look stuck until the timeout stopped it.
+  until grep -Eq "RPC server started|Starting RPC Server on" "$STATE_DIR/sequencer.log" 2>/dev/null; do
     if ! sequencer_alive; then
       log "sequencer exited during startup; last lines:"
       refresh_log

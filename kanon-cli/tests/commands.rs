@@ -110,7 +110,7 @@ fn key_bytes() -> [u8; 32] {
     kanon_chain::account_bytes(KEY).expect("the fixture key is hex")
 }
 
-fn program() -> lee::ProgramId {
+fn program() -> lee::AccountId {
     kanon_chain::submit::program_id(PROGRAM).expect("the published id is hex")
 }
 
@@ -140,6 +140,9 @@ fn expected(call: &kanon_sdk::Call) -> lee::public_transaction::Message {
             call,
             vec![lee_core::account::Nonce(NONCE)],
             &key_bytes(),
+            // The CLI's documented default, stated rather than imported: the
+            // binary is not a library, and a changed default should fail here.
+            kanon_chain::submit::Fees::for_gas(8_000_000),
         )
         .expect("the fixture key signs"),
     )
@@ -223,9 +226,11 @@ fn submit_pushes_the_payload_the_gateway_served() {
     let reconstructed = kanon_sdk::payload::parse_latest(SERVED, |id| id == "BTC", |_| 8)
         .expect("the committed capture parses");
     let packages = reconstructed.kept.get("BTC").expect("the capture has BTC");
+    let registration =
+        kanon_sdk::push::registration(&registered_feed(8)).expect("the fixture is a feed");
     let call = kanon_sdk::call::submit_price(
         &program(),
-        &kanon_chain::padded_feed_id("BTC").expect("a short feed id"),
+        &registration,
         kanon_sdk::payload::payload(packages),
     );
     assert_eq!(sent(&chain), vec![expected(&call)]);

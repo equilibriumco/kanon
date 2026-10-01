@@ -19,7 +19,7 @@ version = "0.2.0"
 
 [repos.lez]
 source = "https://github.com/logos-blockchain/logos-execution-zone.git"
-pin = "47eba256479f6f785acbd138834340703cd03401"
+pin = "db66590ab821a4e142c211017a3866d007f6fa77"
 
 [repos.spel]
 source = "https://github.com/logos-co/spel.git"

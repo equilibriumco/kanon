@@ -53,7 +53,7 @@ fn code(output: &Output) -> i32 {
     output.status.code().unwrap_or(-1)
 }
 
-fn program() -> lee::ProgramId {
+fn program() -> lee::AccountId {
     kanon_chain::submit::program_id(PROGRAM).expect("the published id is hex")
 }
 
@@ -101,7 +101,7 @@ fn chain_at(
         .expect("a feed account borshes");
 
     let feed_account = kanon_sdk::feed_account_id(&program(), &feed_id);
-    let clock_account = kanon_sdk::clock_account_id();
+    let clock_account = kanon_sdk::clock_selector().account_id;
 
     fake_sequencer::serving(Answer::PerAccount(vec![
         (fake_sequencer::wire(feed_account.value()), registered),

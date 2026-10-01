@@ -1,10 +1,16 @@
 //! IDL artefacts for the aggregator and the canonical price account.
 //!
-//! The canonical account is defined upstream, not here. Logos publishes it as
-//! [`OraclePriceAccount`] in `logos-blockchain/lez-programs`, and RFP-019
-//! requires external adaptors to populate that struct rather than inventing
-//! one. This crate re-exports it: re-exported, not forked. Nothing here
-//! redefines a field.
+//! The canonical account is defined upstream. Logos publishes it as
+//! `OraclePriceAccount` in `logos-blockchain/lez-programs`, and RFP-019 requires
+//! external adaptors to populate that struct rather than inventing one. On LEZ
+//! v0.2 this crate re-exported it.
+//!
+//! On LEZ v0.3 (M5-00) it defines [`OraclePriceAccount`] itself, field for field
+//! and in the same order, so the borsh encoding is upstream's. `lez-programs`
+//! has no v0.3 build yet, and its v0.2 crate cannot share a graph with v0.3.
+//! When it does, this goes back to a re-export. Until then the conformance test
+//! is what keeps the two from drifting: it reads the vendored upstream IDL and
+//! compares its fields with [`PRICE_ACCOUNT_FIELDS`].
 //!
 //! `reference/twap_oracle-idl.json` is the published IDL artefact, vendored at a
 //! named commit. It is not a second source of truth — the type above is — but it
@@ -29,6 +35,8 @@
 //! document says why and what would change it.
 #![forbid(unsafe_code)]
 
+use borsh::{BorshDeserialize, BorshSerialize};
+
 /// The canonical LEZ oracle price account, re-exported from the crate that
 /// defines it.
 ///
@@ -36,7 +44,21 @@
 /// and `confidence_interval`. Producers own how it is written and consumers only
 /// read and validate, so the push aggregator writes this and the
 /// aggregator-read reference consumer reads it.
-pub use twap_oracle_core::OraclePriceAccount;
+#[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct OraclePriceAccount {
+    /// Canonical identifier for the priced asset.
+    pub base_asset: AccountId,
+    /// Canonical identifier for the quote asset that denominates `price`.
+    pub quote_asset: AccountId,
+    /// Amount of `quote_asset` one unit of `base_asset` is worth, as `Q64.64`.
+    pub price: u128,
+    /// Price observation timestamp, in milliseconds.
+    pub timestamp: u64,
+    /// The source account that populated this account.
+    pub source_id: AccountId,
+    /// Source-provided confidence interval, or zero when there is none.
+    pub confidence_interval: u128,
+}
 
 /// The account identifier type the price account's three id fields are made of,
 /// re-exported from where the account is defined.
@@ -51,15 +73,15 @@ pub use lee_core::account::AccountId;
 /// needs both types, and should get them from one place.
 pub use lee_core::program::ProgramId;
 
-/// Fractional bits in [`OraclePriceAccount::price`], re-exported from upstream.
+/// Fractional bits in [`OraclePriceAccount::price`], as upstream defines them.
 ///
 /// The account carries no exponent, so this constant is the whole of what a
 /// consumer needs in order to read the field: the real price is
 /// `price / 2^PRICE_FRACTIONAL_BITS`, and a token amount converts with
-/// `(amount * price) >> PRICE_FRACTIONAL_BITS`. Re-exported rather than
-/// restated as 64, because a convention two writers have to agree on should
-/// have one definition and it should be upstream's.
-pub use twap_oracle_core::PRICE_FRACTIONAL_BITS;
+/// `(amount * price) >> PRICE_FRACTIONAL_BITS`. Upstream defines it
+/// as 64; restated here until `lez-programs` has a v0.3 build to re-export it
+/// from again.
+pub const PRICE_FRACTIONAL_BITS: u32 = 64;
 
 /// The vendored reference IDL, so the conformance test reads it from the binary
 /// rather than reaching for a path relative to an unpredictable working

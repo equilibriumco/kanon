@@ -1,9 +1,8 @@
-//! A sequencer that answers the one call `kanon query` makes.
+//! A sequencer that answers the calls the CLI makes.
 //!
 //! Modelled on `kanon-relayer/tests/support/fake_sequencer.rs`, which
-//! @diogofriggo pointed at on #85: it already answers `getAccount` and already
-//! models "the account has no data", which is most of what the exit codes turn
-//! on. Not shared between the two crates, because they are separate workspaces
+//! @diogofriggo pointed at on #85: it answers `getAccountView` and models "the
+//! shard has no data", which is most of what the exit codes turn on. Not shared between the two crates, because they are separate workspaces
 //! and a `#[path]` include across one is a dependency edge drawn in the dark.
 //!
 //! # Its own thread, and why
@@ -18,7 +17,8 @@
 
 use std::sync::{Arc, Mutex};
 
-/// What the fixture was asked for: the base58 account id of each `getAccount`.
+/// What the fixture was asked for: the base58 account id of each
+/// `getAccountView`.
 pub type Asked = Arc<Mutex<Vec<String>>>;
 
 /// What the fixture saw, beyond the accounts it was asked about.
@@ -73,7 +73,7 @@ impl Drop for FakeSequencer {
     }
 }
 
-/// How the fixture answers a `getAccount`.
+/// How the fixture answers a `getAccountView`, in the shard it was asked for.
 #[derive(Debug, Clone)]
 pub enum Answer {
     /// An account carrying these bytes as `data`, whichever account is asked for.
@@ -111,7 +111,7 @@ pub fn clock_data(now_ms: u64) -> Vec<u8> {
     out
 }
 
-/// Serves `answer` to every `getAccount`, on loopback, until dropped.
+/// Serves `answer` to every `getAccountView`, on loopback, until dropped.
 pub fn serving(answer: Answer) -> FakeSequencer {
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel();
@@ -181,10 +181,11 @@ async fn serve(
             }
         }
     }
-    if method == "getAccount" {
-        if let Some(account) = between(&request, "\"params\":[\"", "\"") {
-            record.lock().expect("no test panicked").push(account);
-        }
+    // A selector: `{"account_id":"<base58>","program_account_id":"<base58>"}`.
+    let asked = between(&request, "\"params\":[{\"account_id\":\"", "\"").unwrap_or_default();
+    let program = between(&request, "\"program_account_id\":\"", "\"").unwrap_or_default();
+    if method == "getAccountView" {
+        record.lock().expect("no test panicked").push(asked.clone());
     }
 
     let body = match method.as_str() {
@@ -200,21 +201,20 @@ async fn serve(
             }
             Answer::Empty => format!(
                 r#"{{"jsonrpc":"2.0","id":1,"result":{}}}"#,
-                account_json(&[])
+                account_json(&program, &[])
             ),
             Answer::Data(data) => format!(
                 r#"{{"jsonrpc":"2.0","id":1,"result":{}}}"#,
-                account_json(data)
+                account_json(&program, data)
             ),
             Answer::PerAccount(accounts) => {
-                let asked = between(&request, "\"params\":[\"", "\"").unwrap_or_default();
                 let data = accounts
                     .iter()
                     .find(|(account, _)| *account == asked)
                     .map_or(&[][..], |(_, data)| data.as_slice());
                 format!(
                     r#"{{"jsonrpc":"2.0","id":1,"result":{}}}"#,
-                    account_json(data)
+                    account_json(&program, data)
                 )
             }
         },
@@ -228,12 +228,21 @@ async fn serve(
     let _ = socket.shutdown().await;
 }
 
-fn account_json(data: &[u8]) -> String {
-    let bytes: Vec<String> = data.iter().map(ToString::to_string).collect();
-    format!(
-        r#"{{"program_owner":[0,0,0,0,0,0,0,0],"balance":0,"data":[{}],"nonce":0}}"#,
-        bytes.join(",")
-    )
+/// An account holding `data` in the shard of `program` (base58), serialised as
+/// LEZ serialises one.
+fn account_json(program: &str, data: &[u8]) -> String {
+    use lee_core::account::{Account, AccountId, ShardData};
+
+    let mut account = Account::default();
+    if let Ok(bytes) = bs58::decode(program).into_vec() {
+        if let Ok(id) = <[u8; 32]>::try_from(bytes) {
+            account = account.with_shard(
+                AccountId::new(id),
+                ShardData::try_from(data.to_vec()).expect("a fixture fits a shard"),
+            );
+        }
+    }
+    serde_json::to_string(&account).expect("an account serialises")
 }
 
 fn between(haystack: &str, open: &str, close: &str) -> Option<String> {

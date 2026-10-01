@@ -180,7 +180,8 @@ pub use verifier_core::backend::{BackendError, InProgramBackend, SignerAddress};
 pub use verifier_core::decode::DecodeError;
 pub use verifier_core::error::{ConfigError, VerifyError};
 pub use verifier_core::feed::{
-    AssetPair, FeedConfig, VerifiedFeed, MAX_AHEAD_MS, MAX_MAX_AGE_MS, MAX_SIGNERS,
+    fresh_while, AsSigned, AssetPair, FeedConfig, VerifiedFeed, MAX_AHEAD_MS, MAX_MAX_AGE_MS,
+    MAX_SIGNERS,
 };
 pub use verifier_core::time::TimeError;
 pub use verifier_core::value::Value;
@@ -260,4 +261,30 @@ pub fn verify_price<B: VerifierBackend>(
     let clock = LezClock::from_account(clock_account_id, clock_data)?;
     let payload = Payload::decode(payload)?;
     verify_feed(&payload, &config.feed, expected, backend, &clock)
+}
+
+/// Verifies a payload at the moment it was signed, for a chain that enforces
+/// freshness itself.
+///
+/// LEZ v0.3 is one: a program verifies in its `plan`, which reads no account,
+/// so there is no clock to pass [`verify_price`]. This checks everything
+/// [`verify_price`] does except staleness, and returns the staleness rule as
+/// [`AsSigned::fresh`], the chain times at which the payload is fresh under
+/// the consumer's own `max_age_ms`. The consumer states it as the
+/// transaction's timestamp window. **A consumer that drops it has no staleness
+/// check**, which is why it cannot have the price without it.
+///
+/// # Errors
+///
+/// What [`verify_price`] refuses, except the clock and the two freshness
+/// causes: [`VerifyError::NoClock`], [`VerifyError::StalePackage`] and
+/// [`VerifyError::FuturePackage`] cannot arise at a payload's own moment.
+pub fn verify_price_as_signed<B: VerifierBackend>(
+    payload: &[u8],
+    config: &PullConfig<'_>,
+    expected: &AssetPair,
+    backend: &B,
+) -> Result<AsSigned, VerifyError> {
+    let payload = Payload::decode(payload)?;
+    verifier_core::verify_feed_as_signed(&payload, &config.feed, expected, backend)
 }

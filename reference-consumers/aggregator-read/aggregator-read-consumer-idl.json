@@ -1,4 +1,5 @@
 {
+  "_warning": "DO NOT USE AGAINST A LEZ v0.3 DEPLOYMENT. This IDL describes the v0.2 program as delivered on milestone4: risc0 serde instruction encoding and the v0.2 instruction shapes. From M5-00 the program takes borsh-encoded instructions of different shapes (SubmitPrice carries the registration), so a transaction encoded from this file is malformed. Nothing regenerates it until SPEL supports LEZ v0.3; see IDL.md and adr/unnumbered-M5-00-kanon-on-lez-v0-3.md.",
   "accounts": [
     {
       "name": "ConfigAccount",

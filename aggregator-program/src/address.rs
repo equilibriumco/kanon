@@ -1,66 +1,63 @@
-//! Where this program's accounts live, derived once.
+//! Where the aggregator's accounts live: public PDAs of the program's account.
 //!
-//! Every account the aggregator owns sits at an address derived from its
-//! program id and a name seed (ADR 32, ADR 33). The seeds have been public since
-//! those decisions; the derivations were not, so each caller wrote
-//! `compute_pda(&program, &[seed, &seed_from_str(NAME)])` out again — the two
-//! guests, the cost harnesses, this crate's own tests and the end-to-end suites.
-//! A derivation written out is a derivation that can be written wrong, and being
-//! wrong means reading or writing an account that is not the one this program
-//! uses.
+//! LEZ v0.3 derives a public PDA from the owning program's account id and one
+//! 32-byte seed (`AccountId::for_public_pda`). v0.2's SPEL derivation took a
+//! list of seeds, and the aggregator used a (value, name) pair for each account.
+//! The v0.3 seed is a SHA-256 over the same pair, with the name length-prefixed,
+//! so the three kinds of account stay in separate namespaces: no feed id can
+//! produce the admin config's seed, and no feed account's id a feed's.
 //!
-//! Reference consumer A keeps its own copy on purpose and that stays: it takes
-//! `aggregator-program` as a dev-dependency only, so a reading consumer is shown
-//! to need the *rules* rather than this crate, and `derivation.rs` asserts the
-//! copy still agrees. What changes here is that its test can hold that copy
-//! against a published function rather than against a second hand-written
-//! derivation.
-//!
-//! These are `pub` on a crate the guests link, so one implementation serves
-//! guest and host alike; `kanon-sdk` re-exports them rather than repeating them.
+//! `program` is the program's own account id, which v0.3 hands a program as
+//! `PlanInput::self_account_id`, and which a client learns from the deployment
+//! (the program header's account), not from the image id.
 
 use lee_core::account::AccountId;
-use lee_core::program::ProgramId;
-use spel_framework::pda::{compute_pda, seed_from_str};
+use lee_core::program::PdaSeed;
+use sha2::{Digest, Sha256};
 
-use crate::admin::ADMIN_CONFIG_SEED;
-use crate::register::FEED_ACCOUNT_SEED;
-use crate::submit::PRICE_ACCOUNT_SEED;
+/// The name half of a feed account's seed.
+pub const FEED_ACCOUNT_SEED: &[u8] = b"KANON_FEED_ACCOUNT";
+/// The name half of a price account's seed.
+pub const PRICE_ACCOUNT_SEED: &[u8] = b"KANON_PRICE_ACCOUNT";
+/// The admin configuration's seed name.
+pub const ADMIN_CONFIG_SEED: &[u8] = b"KANON_ADMIN_CONFIG";
 
-/// Where the feed registered under `feed_id` lives (ADR 33).
-///
-/// The feed id is the raw 32 bytes, right-padded, as `register_feed` stores it —
-/// not `seed_from_str` of it. Only the *name* half of each seed pair goes through
-/// `seed_from_str`.
-#[must_use]
-pub fn feed_account_id(program: &ProgramId, feed_id: &[u8; 32]) -> AccountId {
-    compute_pda(program, &[feed_id, &seed_from_str(FEED_ACCOUNT_SEED)])
+/// `SHA-256(len(name) as u32 LE || name || value)`, as a PDA seed.
+fn seed(name: &[u8], value: &[u8]) -> PdaSeed {
+    let mut hasher = Sha256::new();
+    hasher.update(
+        u32::try_from(name.len())
+            .expect("a seed name is short")
+            .to_le_bytes(),
+    );
+    hasher.update(name);
+    hasher.update(value);
+    PdaSeed::new(hasher.finalize().into())
 }
 
-/// Where that feed's price account lives (ADR 32).
-///
-/// Derived from the feed *account's* address rather than from the feed id, which
-/// is why a caller holding only an id needs both this and
-/// [`feed_account_id`] — or [`price_account_id_for_feed`], which chains them.
+/// Where the feed registered under `feed_id` lives: the raw 32 bytes,
+/// right-padded, as `register_feed` stores them.
 #[must_use]
-pub fn price_account_id(program: &ProgramId, feed_account: &AccountId) -> AccountId {
-    compute_pda(
-        program,
-        &[feed_account.value(), &seed_from_str(PRICE_ACCOUNT_SEED)],
-    )
+pub fn feed_account_id(program: &AccountId, feed_id: &[u8; 32]) -> AccountId {
+    AccountId::for_public_pda(program, &seed(FEED_ACCOUNT_SEED, feed_id))
+}
+
+/// Where that feed's price account lives, derived from the feed *account's*
+/// address, so a feed has exactly one.
+#[must_use]
+pub fn price_account_id(program: &AccountId, feed_account: &AccountId) -> AccountId {
+    AccountId::for_public_pda(program, &seed(PRICE_ACCOUNT_SEED, feed_account.value()))
 }
 
 /// Both derivations, for a caller that has a feed id and wants the price.
 #[must_use]
-pub fn price_account_id_for_feed(program: &ProgramId, feed_id: &[u8; 32]) -> AccountId {
+pub fn price_account_id_for_feed(program: &AccountId, feed_id: &[u8; 32]) -> AccountId {
     price_account_id(program, &feed_account_id(program, feed_id))
 }
 
-/// Where this program's admin configuration lives (`[M2-06:01]`).
-///
-/// Takes no per-deployment input beyond the program id, which is the property
-/// `m0/versions.md` question 4 is about.
+/// Where this program's admin configuration lives. It takes no input beyond the
+/// program, so there is one per deployment.
 #[must_use]
-pub fn admin_config_id(program: &ProgramId) -> AccountId {
-    compute_pda(program, &[&seed_from_str(ADMIN_CONFIG_SEED)])
+pub fn admin_config_id(program: &AccountId) -> AccountId {
+    AccountId::for_public_pda(program, &seed(ADMIN_CONFIG_SEED, &[]))
 }

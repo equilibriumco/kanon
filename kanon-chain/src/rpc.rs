@@ -32,6 +32,8 @@
 
 use std::time::Duration;
 
+use lee_core::account::{Account, ProgramShardSelector};
+
 use serde::Deserialize;
 
 /// Why a call to the sequencer did not produce an answer.
@@ -126,12 +128,13 @@ impl RpcError {
 /// The method that answers with an account's balance.
 ///
 /// A method of its own on the sequencer -- `getAccountBalance(AccountId) -> u128`
-/// -- rather than a field picked out of `getAccount`. Both work; this one is a
+/// -- rather than a field picked out of an account view. Both work; this one is a
 /// number rather than a whole account, so nothing here has to agree with LEZ's
 /// account encoding to read it.
 const BALANCE: &str = "getAccountBalance";
-/// The method that answers with an account, data included.
-const ACCOUNT: &str = "getAccount";
+/// The method that answers with an account's nonce and one program's shard of
+/// it.
+const ACCOUNT_VIEW: &str = "getAccountView";
 /// The method that answers with a signer's next nonce.
 const NONCES: &str = "getAccountsNonces";
 /// The method that accepts a transaction into the mempool.
@@ -258,12 +261,12 @@ pub async fn account_nonces(
     })
 }
 
-/// One account's stored bytes, or `None` when nothing has written it yet.
+/// One program's shard of an account, or `None` when nothing has written it.
 ///
-/// A price account that does not exist is the first-publication case rather than
-/// an error, which is why this answers `Option` instead of failing: LEZ returns a
-/// default account for an address nothing has written, and a default account has
-/// no data.
+/// On LEZ v0.3 an account holds one shard per program, and `selector` names
+/// both: the account, and the program whose shard is wanted. A price account
+/// that has never published is the first-publication case rather than an
+/// error, which is why this answers `Option`: an unwritten shard is empty.
 ///
 /// # Errors
 ///
@@ -272,62 +275,35 @@ pub async fn account_nonces(
 pub async fn account_data(
     client: &reqwest::Client,
     sequencer_url: &str,
-    account: &[u8; 32],
+    selector: &ProgramShardSelector,
     timeout: Duration,
 ) -> Result<Option<Vec<u8>>, RpcError> {
-    let result = call(
-        client,
-        sequencer_url,
-        ACCOUNT,
-        serde_json::json!([wire_account(account)]),
-        timeout,
-    )
-    .await?;
-
-    // The `data` key is required, not defaulted. Falling back to an empty array
-    // made a `result` that is not an account at all -- a proxy's page, a null --
-    // read as an account that exists and is empty, which is the first-publication
-    // case and therefore a submission. @diogofriggo on #84, and it is the same
-    // conflation the envelope check in `parse_answer` exists to refuse.
-    let Some(field) = result.get("data") else {
-        return Err(RpcError::Malformed {
-            url: sequencer_url.to_owned(),
-            detail: format!("the result carries no `data`, so it is not an account: {result}"),
-        });
-    };
-
-    let data: Vec<u8> =
-        serde_json::from_value(field.clone()).map_err(|error| RpcError::Malformed {
-            url: sequencer_url.to_owned(),
-            detail: format!("the account's data is not bytes: {error}"),
-        })?;
-
+    let account = account_view(client, sequencer_url, selector, timeout).await?;
+    let data: Vec<u8> = account.data.shard(selector.program_account_id).to_vec();
     Ok((!data.is_empty()).then_some(data))
 }
 
-/// One account, whole: owner, balance, data and nonce.
-///
-/// [`account_data`] keeps only the bytes, which is all a price or feed read needs.
-/// This keeps the rest, for a caller that has to know *whose* the account is --
-/// `kanon_sdk::push::read_price`, which refuses an account the aggregator does
-/// not own, and the dashboard behind it. An address nothing has written answers
-/// with LEZ's default account rather than an error.
+/// An account as `selector` views it: its nonce, and the selected shard.
 ///
 /// # Errors
 ///
 /// [`RpcError`] when the sequencer could not be reached or did not answer an
 /// account.
-pub async fn account(
+pub async fn account_view(
     client: &reqwest::Client,
     sequencer_url: &str,
-    account: &[u8; 32],
+    selector: &ProgramShardSelector,
     timeout: Duration,
-) -> Result<lee_core::account::Account, RpcError> {
+) -> Result<Account, RpcError> {
+    let wire = serde_json::to_value(selector).map_err(|error| RpcError::Malformed {
+        url: sequencer_url.to_owned(),
+        detail: format!("the selector does not serialise: {error}"),
+    })?;
     let result = call(
         client,
         sequencer_url,
-        ACCOUNT,
-        serde_json::json!([wire_account(account)]),
+        ACCOUNT_VIEW,
+        serde_json::json!([wire]),
         timeout,
     )
     .await?;
@@ -336,14 +312,13 @@ pub async fn account(
 
 /// An account out of a JSON-RPC result.
 ///
-/// Decoded as LEZ's own `Account`: the sequencer answers `getAccount` with that
-/// type's derived serialisation, at the revision this crate pins, so there is no
-/// second description of the shape to drift. Through `serde_json` rather than
-/// field by field, because `arbitrary_precision` holds numbers as text.
-fn account_from(
-    url: &str,
-    result: &serde_json::Value,
-) -> Result<lee_core::account::Account, RpcError> {
+/// Decoded as LEZ's own `Account`: the sequencer answers with that type's
+/// derived serialisation, at the revision this crate pins, so there is no
+/// second description of the shape to drift. `AccountData` denies unknown
+/// fields, so a result that is not an account fails here rather than reading as
+/// an empty one. Through `serde_json` rather than field by field, because
+/// `arbitrary_precision` holds numbers as text.
+fn account_from(url: &str, result: &serde_json::Value) -> Result<Account, RpcError> {
     serde_json::from_value(result.clone()).map_err(|error| RpcError::Malformed {
         url: url.to_owned(),
         detail: format!("the result is not an account: {error}"),
@@ -725,29 +700,27 @@ mod tests {
         assert!(refused.to_string().starts_with(URL), "{refused}");
     }
 
-    /// What the public testnet answered `getAccount` with for the BTC feed
-    /// account `TESTNET.md` publishes, captured on 2026-09-25. A vector rather
-    /// than a fixture built here: it is the sequencer's serialisation, not this
-    /// crate's reading of it.
-    const TESTNET_BTC_FEED: &str =
-        include_str!("../tests/fixtures/testnet-getaccount-btc-feed.json");
-
     #[test]
-    fn a_testnet_account_decodes_whole() {
-        let answer: serde_json::Value =
-            serde_json::from_str(TESTNET_BTC_FEED).expect("the capture is JSON");
-        let account = account_from(URL, &answer["result"]).expect("it decodes as an account");
+    fn an_account_decodes_as_lez_serialises_it() {
+        // No v0.3 capture yet: the public testnet still runs v0.2. So this pins
+        // the round trip through LEZ's own serialisation, which is what the
+        // sequencer answers with, and `e2e/` reads a live one.
+        use lee_core::account::{Account, AccountId, Nonce, ShardData};
 
-        // Owned by the program `TESTNET.md` records, whose id is eight words
-        // little-endian, and carrying the feed account's 211 bytes, feed id
-        // first.
-        let program = crate::submit::program_id(
-            "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7",
-        )
-        .expect("the published program id");
-        assert_eq!(account.program_owner, program);
-        assert_eq!(account.data.as_ref().len(), 211);
-        assert_eq!(&account.data.as_ref()[..4], b"BTC\0");
+        let program = AccountId::new([7; 32]);
+        let account = Account {
+            nonce: Nonce(3),
+            ..Account::default()
+        }
+        .with_shard(
+            program,
+            ShardData::try_from(b"BTC\0".to_vec()).expect("fits"),
+        );
+        let wire = serde_json::to_value(&account).expect("serialises");
+        let read = account_from(URL, &wire).expect("decodes");
+        assert_eq!(read, account);
+        assert_eq!(read.data.shard(program).as_ref(), b"BTC\0");
+        assert!(read.data.shard(AccountId::new([8; 32])).is_empty());
     }
 
     #[test]
@@ -755,7 +728,11 @@ mod tests {
         // A `null`, or a proxy's page, must not read as LEZ's default account,
         // which is what an unwritten address answers and a caller treats as
         // "nothing here" rather than as an error.
-        for result in [serde_json::Value::Null, serde_json::json!({"data": []})] {
+        for result in [
+            serde_json::Value::Null,
+            serde_json::json!({"data": []}),
+            serde_json::json!({"nonce": 0, "data": {"shards": {}, "owner": 1}}),
+        ] {
             assert!(
                 matches!(account_from(URL, &result), Err(RpcError::Malformed { .. })),
                 "{result}"

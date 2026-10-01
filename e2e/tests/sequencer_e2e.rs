@@ -48,32 +48,25 @@
 //!
 //! # Re-running against a chain that already has state
 //!
-//! `lez-sequencer.sh start` gives a clean chain, which is what CI gets. Locally a
-//! second run meets the accounts the first one created, so each setup step here
-//! is conditional on the state it would create — `initialise_admin` and the
-//! account claim each succeed exactly once. The final assertion is not
-//! conditional on anything: every run signs a payload timestamped at the chain's
-//! own clock, which is strictly newer than whatever is stored, so every run has
-//! to move the price account or fail.
+//! Every run deploys the aggregator to a fresh program header, and on LEZ v0.3
+//! the header's account *is* the program's id, so every address the run derives
+//! is new and nothing a previous run left behind is in the way. The admin key is
+//! fixed, because the guest compiles its account in; it is funded from a genesis
+//! account each run, since every transaction pays.
 
 use aggregator_program::{
-    admin::{AdminAccount, ADMIN_CONFIG_SEED},
-    feed_account::FeedAccount,
-    kanon_idl::{self, OraclePriceAccount},
-    publish::REDSTONE_SOURCE_ID,
-    Instruction,
+    admin::AdminAccount, kanon_idl::OraclePriceAccount, publish::REDSTONE_SOURCE_ID, FeedAccount,
+    RETIRED,
 };
 #[path = "support/chain.rs"]
 mod chain;
 #[path = "support/gateway.rs"]
 mod gateway;
 use chain::{
-    account_now, account_when, chain_now_ms, chain_now_past, client, decode, deploy_guest,
-    ensure_the_account_is_owned, send_to_program,
+    account_of, chain_now_ms, chain_now_past, decode, deploy, fresh_key, fund, send, shard_now,
+    shard_when, GENESIS_PAYER,
 };
-use lee_core::program::ProgramId;
-use sequencer_service_rpc::{RpcClient as _, SequencerClient};
-use spel_framework::pda::{compute_pda, seed_from_str};
+use lee_core::account::AccountId;
 use verifier_core::test_support::{address_of, signing_key, PayloadBuilder};
 
 /// The admin key this end-to-end test holds.
@@ -92,11 +85,12 @@ const TEST_ADMIN_KEY: [u8; 32] = [0x11; 32];
 /// so it is a cache of that derivation rather than a second source of truth.
 const EXPECTED_GENESIS: &str = "5b0e4f6dddea8b9ef3118d6002a25c09ab379653ffb60586f4604f1fa6a0b392";
 
-fn test_admin() -> (lee::PrivateKey, lee::AccountId) {
-    let key = lee::PrivateKey::try_new(TEST_ADMIN_KEY).expect("a valid secp256k1 key");
-    let id = lee::AccountId::from(&lee::PublicKey::new_from_private_key(&key));
-    (key, id)
+fn test_admin() -> AccountId {
+    account_of(&TEST_ADMIN_KEY)
 }
+
+/// What the admin is funded with each run: every transaction it signs pays.
+const ADMIN_FUNDING: u128 = 100_000_000_000;
 
 /// Fails the test rather than letting it fail obscurely downstream.
 ///
@@ -112,8 +106,7 @@ fn require_a_configured_build() {
     // `the authority is established` timing out sixty seconds later -- exactly the
     // unclear downstream failure this function exists to pre-empt. @frenzox
     // raised it on #58.
-    let (_, admin_id) = test_admin();
-    let derived = hex::encode(admin_id.value());
+    let derived = hex::encode(test_admin().value());
     assert_eq!(
         EXPECTED_GENESIS, derived,
         "EXPECTED_GENESIS is not the account id of TEST_ADMIN_KEY. One of the two \
@@ -261,250 +254,148 @@ fn expected_price(value_scaled: u64) -> u128 {
 }
 
 // ---------------------------------------------------------------------------
-// Reading the chain.
+// The deployment.
 // ---------------------------------------------------------------------------
 
-/// The chain, the program deployed on it, and the key that signs as its admin.
-///
-/// Bundled because these four travel together through every step and threading
-/// them individually put `submit_and_read_back` over clippy's argument limit
-/// once a feed joined them. Built after the deployment, which is where the
-/// program id comes from.
-///
-/// Not in `chain.rs` with the transport, and not named `Chain` any more, both
-/// for the same reason: it is this suite's shape rather than the harness's. The
-/// pull suite signs with two keys -- an authority and an order's owner -- so a
-/// bundle carrying one `key` and one `admin_id` does not fit it, and a `Chain`
-/// beside a `mod chain` would read as the module's own type.
+/// The program deployed for this run, and its admin.
 struct Deployment {
-    client: SequencerClient,
-    program: ProgramId,
-    key: lee::PrivateKey,
-    admin_id: lee::AccountId,
+    program: AccountId,
+    admin: AccountId,
 }
 
-// ---------------------------------------------------------------------------
-// The steps.
-// ---------------------------------------------------------------------------
+/// Deploys the aggregator to a fresh header, funds the admin, and establishes
+/// the authority.
+async fn deploy_the_aggregator() -> Deployment {
+    let program = deploy(kanon_methods::AGGREGATOR_ELF, &fresh_key()).await;
+    let admin = test_admin();
+    fund(&GENESIS_PAYER, admin, ADMIN_FUNDING).await;
 
-/// Establishes the authority, and returns the config account's address.
-async fn ensure_the_authority_is_established(chain: &Deployment) -> lee::AccountId {
-    let Deployment {
-        client,
+    let call = kanon_sdk::call::initialise_admin(&program, admin);
+    send_call(program, &call).await;
+    let config: AdminAccount = shard_when(
         program,
-        key,
-        admin_id,
-    } = chain;
-    let (program, admin_id) = (*program, *admin_id);
-    let config_id =
-        lee::AccountId::new(*compute_pda(&program, &[&seed_from_str(ADMIN_CONFIG_SEED)]).value());
-
-    let established = decode::<AdminAccount>(&account_now(client, config_id).await.data)
-        .is_some_and(|config| config.admin == Some(*admin_id.value()));
-
-    if !established {
-        send_to_program(
-            client,
-            program,
-            vec![config_id, admin_id],
-            key,
-            admin_id,
-            &Instruction::InitialiseAdmin,
-        )
-        .await;
-    }
-
-    // Asserted whether or not this run wrote it: the point is the state, and a
-    // run that skipped the write still has to find the authority there.
-    let config: AdminAccount = account_when(
-        client,
-        config_id,
+        aggregator_program::admin_config_id(&program),
         "the authority is established",
-        |account| decode(&account.data),
+        decode,
     )
     .await;
-
     assert_eq!(
         config,
         AdminAccount {
-            admin: Some(*admin_id.value()),
+            admin: Some(*admin.value()),
             pending: None,
         },
         "the config account holds an authority other than the genesis key this build carries"
     );
-
-    config_id
+    Deployment { program, admin }
 }
 
-/// Registers one feed, and returns its account address.
-///
-/// Takes no config or price-account address any more: the SDK derives both from
-/// the program id and the feed id, which is the whole point of routing the call
-/// through it.
-async fn ensure_the_feed_is_registered(chain: &Deployment, feed: &Feed) -> lee::AccountId {
-    let Deployment {
-        client,
+/// Sends an SDK call to `program`, signed and paid for by the admin.
+async fn send_call(program: AccountId, call: &kanon_sdk::Call) {
+    send(
         program,
-        key,
-        admin_id,
-    } = chain;
-    let (program, admin_id) = (*program, *admin_id);
-    let id = feed.padded_id();
-    let feed_account_id = into_lee(aggregator_program::feed_account_id(&program, &id));
+        call.accounts.clone(),
+        borsh::to_vec(&call.instruction).expect("the instruction encodes"),
+        &[TEST_ADMIN_KEY],
+    )
+    .await;
+}
 
-    let signers: Vec<[u8; 20]> = SIGNER_SEEDS
-        .iter()
-        .map(|seed| address_of(&signing_key(*seed)).0)
-        .collect();
-
-    let expected = FeedAccount {
-        feed_id: id,
+/// The registration this test asks for.
+fn registration(feed: &Feed) -> FeedAccount {
+    FeedAccount {
+        feed_id: feed.padded_id(),
         base_asset: feed.base,
         quote_asset: feed.quote,
         decimals: DECIMALS,
         max_age_ms: MAX_AGE_MS,
-        signers: signers.clone(),
+        signers: SIGNER_SEEDS
+            .iter()
+            .map(|seed| address_of(&signing_key(*seed)).0)
+            .collect(),
         threshold: THRESHOLD,
         paused: false,
-    };
-
-    let registered = decode::<FeedAccount>(&account_now(client, feed_account_id).await.data)
-        .as_ref()
-        == Some(&expected);
-
-    if !registered {
-        // Through the SDK, like the submission below. This is the call with the
-        // most accounts to get wrong -- four, and the config and the price account
-        // are both PDAs a caller cannot guess -- so it is the one most worth
-        // having a validator check rather than only the IDL.
-        let roster: Vec<verifier_core::SignerAddress> = signers
-            .iter()
-            .map(|address| verifier_core::SignerAddress(*address))
-            .collect();
-        let call = kanon_sdk::call::register_feed(
-            &program,
-            into_lee_core(admin_id),
-            &kanon_sdk::Feed {
-                feed_id: &id,
-                assets: verifier_core::AssetPair::new(feed.base, feed.quote),
-                decimals: DECIMALS,
-                max_age_ms: MAX_AGE_MS,
-                signers: &roster,
-                threshold: THRESHOLD,
-            },
-        );
-        send_to_program(
-            client,
-            program,
-            call.accounts.iter().copied().map(into_lee).collect(),
-            key,
-            admin_id,
-            &call.instruction,
-        )
-        .await;
     }
+}
 
-    let stored: FeedAccount = account_when(
-        client,
-        feed_account_id,
+/// Registers one feed through the SDK, and reads it back.
+async fn register(chain: &Deployment, feed: &Feed) -> FeedAccount {
+    let expected = registration(feed);
+    let roster: Vec<verifier_core::SignerAddress> = expected
+        .signers
+        .iter()
+        .map(|address| verifier_core::SignerAddress(*address))
+        .collect();
+    let call = kanon_sdk::call::register_feed(
+        &chain.program,
+        chain.admin,
+        &kanon_sdk::Feed {
+            feed_id: &expected.feed_id,
+            assets: verifier_core::AssetPair::new(feed.base, feed.quote),
+            decimals: DECIMALS,
+            max_age_ms: MAX_AGE_MS,
+            signers: &roster,
+            threshold: THRESHOLD,
+        },
+    );
+    send_call(chain.program, &call).await;
+
+    let stored: FeedAccount = shard_when(
+        chain.program,
+        aggregator_program::feed_account_id(&chain.program, &expected.feed_id),
         "the feed is registered",
-        |account| decode(&account.data),
+        decode,
     )
     .await;
-
     assert_eq!(
         stored,
         expected,
         "{}: the registered feed is not the configuration this test asked for",
         feed.label()
     );
-
-    // The feed account is the program's own, and a submission is required to
-    // refuse one it does not own -- an account a caller owns would decode as a
-    // feed with a signer set of the caller's choosing.
-    assert_eq!(
-        account_now(client, feed_account_id).await.program_owner,
-        program,
-        "{}: the feed account is not owned by the aggregator, so the claim in the \
-         registration did not land",
-        feed.label()
-    );
-
-    feed_account_id
+    stored
 }
 
-/// `for_public_pda(program, sha256(feed_account_id || zero_pad_32(seed)))`, as
-/// `aggregator-program` derives it.
+fn price_of(chain: &Deployment, feed: &Feed) -> AccountId {
+    aggregator_program::price_account_id_for_feed(&chain.program, &feed.padded_id())
+}
+
+/// Submits a payload signed for `round` through the SDK, and returns the price
+/// account it wrote.
 ///
-/// Derived rather than read back from anywhere, because that is what a caller
-/// has to do: the generated validator refuses any other address. It used to be
-/// derived *here*, which made this suite one of the eleven places that wrote the
-/// formula out; the program publishes it now, so a wrong derivation is wrong in
-/// one place rather than in one more.
-fn price_account_id(program: ProgramId, feed_account_id: lee::AccountId) -> lee::AccountId {
-    into_lee(aggregator_program::price_account_id(
-        &program,
-        &lee_core::account::AccountId::new(*feed_account_id.value()),
-    ))
-}
-
-/// The RPC client and the program crates each carry an `AccountId`, and they are
-/// different types from different crates. One conversion, here, rather than a
-/// `lee::AccountId::new(*x.value())` at every call site.
-fn into_lee(id: lee_core::account::AccountId) -> lee::AccountId {
-    lee::AccountId::new(*id.value())
-}
-
-/// And back, for the accounts a caller supplies rather than derives.
-fn into_lee_core(id: lee::AccountId) -> lee_core::account::AccountId {
-    lee_core::account::AccountId::new(*id.value())
-}
-
-/// Submits a payload signed for `round`, and returns the account it wrote.
-///
-/// Waits on `timestamp == round`, which is the part that makes this a real
-/// observation rather than a re-read: no previous run can have written this
-/// round, because it comes from the chain's clock during this one.
+/// Waits on `timestamp == round`, which is what makes it an observation rather
+/// than a re-read: the round comes from the chain's clock during this run.
 async fn submit_and_read_back(
     chain: &Deployment,
     feed: &Feed,
-    feed_account_id: lee::AccountId,
+    registered: &FeedAccount,
     round: u64,
     value_scaled: u64,
 ) -> OraclePriceAccount {
-    let Deployment {
-        client,
-        program,
-        key,
-        admin_id,
-    } = chain;
-    let (program, admin_id) = (*program, *admin_id);
-    let price_id = price_account_id(program, feed_account_id);
-
-    // Built by the SDK rather than assembled here, which is the point of the
-    // assertion: the account list is positional and the program's, and until now
-    // this suite wrote it out itself. If `kanon_sdk` ordered them wrongly, or
-    // derived an address the validator refuses, this send fails -- so a chain is
-    // what checks the SDK, not a fixture.
     let call = kanon_sdk::call::submit_price(
-        &program,
-        &feed.padded_id(),
+        &chain.program,
+        registered,
         signed_payload(feed, round, value_scaled),
     );
-    send_to_program(
-        client,
-        program,
-        call.accounts.iter().copied().map(into_lee).collect(),
-        key,
-        admin_id,
-        &call.instruction,
+    send_call(chain.program, &call).await;
+    shard_when(
+        chain.program,
+        price_of(chain, feed),
+        "the submission is published",
+        |shard| decode::<OraclePriceAccount>(shard).filter(|price| price.timestamp == round),
     )
-    .await;
-
-    account_when(client, price_id, "the submission is published", |account| {
-        decode::<OraclePriceAccount>(&account.data).filter(|price| price.timestamp == round)
-    })
     .await
+}
+
+fn published(feed: &Feed, value_scaled: u64, timestamp: u64) -> OraclePriceAccount {
+    OraclePriceAccount {
+        base_asset: AccountId::new(feed.base),
+        quote_asset: AccountId::new(feed.quote),
+        price: expected_price(value_scaled),
+        timestamp,
+        source_id: REDSTONE_SOURCE_ID,
+        confidence_interval: 0,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -515,264 +406,89 @@ async fn submit_and_read_back(
 async fn the_sequencer_is_there_and_producing_blocks() {
     // The precondition every other test here rests on, asserted first so a
     // failure downstream is about the adaptor rather than about the harness.
-    let client = client();
-
-    client
-        .check_health()
+    chain::call("checkHealth", serde_json::json!([])).await;
+    let block = chain::call("getLastBlockId", serde_json::json!([]))
         .await
-        .expect("the sequencer answers checkHealth");
-
-    let block = client
-        .get_last_block_id()
-        .await
-        .expect("the sequencer answers getLastBlockId");
+        .as_u64()
+        .expect("a block id");
     assert!(
         block > 0,
         "the sequencer has produced no blocks, so nothing submitted here could land"
     );
 }
 
-/// The relayer's hand-rolled transaction envelope, against the one `common` builds.
+/// The balance call the relayer's wallet monitor makes, against a real
+/// sequencer, on an account that has one.
 ///
-/// `kanon-relayer` cannot depend on `common`: it pulls the whole Bedrock node and
-/// the seven git sources `deny.toml` marks `# harness-only`, which
-/// `traceability/tests/source_boundary.rs` keeps out of every lockfile for
-/// something delivered. So the relayer builds the envelope itself -- borsh behind
-/// base64, which is what `common::borsh_base64` does -- and that leaves exactly
-/// one thing unproven: whether the bytes agree.
-///
-/// This is where they can be compared, because this is the only workspace that
-/// has both. A pure unit test in the relayer could only compare its encoder
-/// against itself.
-///
-/// No sequencer is needed, so this is not ignored and runs on every push.
-#[test]
-fn the_relayers_envelope_is_the_one_common_builds() {
-    let (key, _) = test_admin();
-    let program: lee::ProgramId = [7; 8];
-    let nonces = vec![lee_core::account::Nonce(3)];
-
-    // A `Call` the relayer would make, with a payload that is not empty so the
-    // instruction's own encoding is part of what is compared.
-    let call = kanon_sdk::call::submit_price(&program, &[1; 32], vec![0xAB; 96]);
-
-    let message = lee::public_transaction::Message::try_new(
-        program,
-        call.accounts.clone(),
-        nonces.clone(),
-        &call.instruction,
-    )
-    .expect("the instruction encodes");
-    let witness = lee::public_transaction::WitnessSet::for_message(&message, &[&key]);
-    let transaction = lee::PublicTransaction::new(message, witness);
-
-    // What `common` puts on the wire: its `Serialize` is `borsh_base64`, so a
-    // JSON string is the encoding, quotes and all.
-    let theirs = serde_json::to_string(&common::transaction::LeeTransaction::Public(
-        transaction.clone(),
-    ))
-    .expect("common serialises its own envelope");
-    let theirs = theirs.trim_matches('"');
-
-    let ours = kanon_relayer::submit::encode(&transaction).expect("the relayer encodes");
-
-    assert_eq!(
-        ours, theirs,
-        "the relayer's envelope and `common`'s have diverged, which a sequencer \
-         would report as a transaction it could not decode"
-    );
-}
-
-/// The one call `kanon-relayer` hand-rolls, exercised against a real sequencer.
-///
-/// M4-07 reads the wallet balance with `getAccountBalance` over JSON-RPC it
-/// writes itself, because LEZ's typed client cannot go in a delivered lockfile --
-/// `kanon-relayer/src/chain.rs` has the whole argument. The cost of that is a
-/// wire format pinned by a string in a unit test, which a reviewer has to trust
-/// was copied from a live answer and which a sequencer-side rename would sail
-/// straight past. @diogofriggo on #81.
-///
-/// This is the guard. It runs against the standalone sequencer CI already starts,
-/// so it is not ignored: if a LEZ bump renames the method or changes what it
-/// answers, the typed client stops agreeing here and the relayer's hand-rolled
-/// copy is told before an operator is.
+/// On LEZ v0.3 every submission pays, so this is the number the monitor
+/// exists to watch, and the genesis payer's is known to be non-zero.
 #[tokio::test]
-async fn the_balance_call_the_relayer_hand_rolls_still_exists() {
-    let client = client();
-    let (_, admin_id) = test_admin();
-
-    // The annotation is doing the work, and it is deliberate. `u128` is the width
-    // `chain.rs` parses the answer at, so a LEZ bump that narrowed or widened it
-    // stops this compiling. The call itself is the other half: the method must
-    // exist and take one account id.
-    let _balance: u128 = client
-        .get_account_balance(admin_id)
-        .await
-        .expect("the sequencer answers getAccountBalance");
-
-    // The value is deliberately not asserted. Nothing spends a balance at the
-    // pinned LEZ, so it is zero on every chain this can run against, and a test
-    // demanding a number would be asserting on the absence of fees rather than
-    // on the call -- and would start failing the day fees arrive, which is the
-    // one day this test should keep working.
+async fn the_balance_call_the_relayer_makes_answers_a_real_balance() {
+    let balance: u128 = chain::balance(account_of(&GENESIS_PAYER)).await;
+    assert!(balance > 0, "the funded genesis account reads {balance}");
 }
 
 /// M2's done-gate line, and F7's five feeds: verify and publish, end to end, on a
 /// standalone sequencer, for BTC, ETH, SOL, XMR and ZEC.
 ///
-/// One test rather than several, and that is not a stylistic choice: cargo runs
-/// tests in a thread pool, the steps here are ordered, and they share one chain
-/// and one signer. As separate tests they would interleave transactions from the
-/// same account and take each other's nonces.
-///
-/// There is no separate "the guest deploys" test either, because it would be
-/// inert -- `getProgramIds` answers with the sequencer's built-ins only, so a
-/// deployment cannot be read back, and what establishes that it landed is that
-/// the instructions below execute at all.
+/// One test rather than several: the steps are ordered, and they share one
+/// chain and one signer, so as separate tests they would take each other's
+/// nonces.
 #[tokio::test]
 async fn the_push_path_verifies_and_publishes_across_a_real_sequencer() {
     require_a_configured_build();
-    let client = client();
-    let (key, admin_id) = test_admin();
+    let chain = deploy_the_aggregator().await;
 
-    let program = deploy_guest(
-        &client,
-        kanon_methods::AGGREGATOR_ELF,
-        kanon_methods::AGGREGATOR_ID,
-    )
-    .await;
-    ensure_the_account_is_owned(&client, &key, admin_id).await;
-
-    let chain = Deployment {
-        client,
-        program,
-        key,
-        admin_id,
-    };
-    let client = &chain.client;
-    // Establishing the authority is a precondition rather than a value now: the
-    // SDK derives the config account, so nothing downstream needs its address.
-    ensure_the_authority_is_established(&chain).await;
-
-    // M2-11 and M2-12: every one of F7's five feeds, registered and then
-    // published, on a chain. One loop rather than five tests, for the reason the
-    // doc comment gives -- they share a chain and a signer.
-    let mut written: Vec<(lee::AccountId, lee::AccountId, OraclePriceAccount)> = Vec::new();
-
+    let mut written = Vec::new();
     for feed in &FEEDS {
-        let feed_account_id = ensure_the_feed_is_registered(&chain, feed).await;
-        let price_id = price_account_id(program, feed_account_id);
-
-        // Timestamped at the chain's own clock, which is what makes the run
-        // unconditional: whatever a previous run left behind, this round is newer.
-        let stored_before = decode::<OraclePriceAccount>(&account_now(client, price_id).await.data);
-        let round = chain_now_ms(client).await;
-        if let Some(before) = &stored_before {
-            assert!(
-                round > before.timestamp,
-                "{}: the chain clock ({round}) is not ahead of the stored observation ({}), \
-                 so this submission could not be an update",
-                feed.label(),
-                before.timestamp
-            );
-        }
-
-        let published =
-            submit_and_read_back(&chain, feed, feed_account_id, round, feed.value).await;
-
+        let registered = register(&chain, feed).await;
+        let round = chain_now_ms().await;
+        let price = submit_and_read_back(&chain, feed, &registered, round, feed.value).await;
         assert_eq!(
-            published,
-            OraclePriceAccount {
-                base_asset: kanon_idl::AccountId::new(feed.base),
-                quote_asset: kanon_idl::AccountId::new(feed.quote),
-                price: expected_price(feed.value),
-                timestamp: round,
-                source_id: REDSTONE_SOURCE_ID,
-                confidence_interval: 0,
-            },
+            price,
+            published(feed, feed.value, round),
             "{}: the published account is not the one this payload and this registration \
              describe",
             feed.label()
         );
-
-        // The account is the program's own, which is what makes it the canonical
-        // one rather than something a caller could have written.
-        assert_eq!(
-            account_now(client, price_id).await.program_owner,
-            program,
-            "{}: the price account is not owned by the aggregator",
-            feed.label()
-        );
-
-        written.push((feed_account_id, price_id, published));
+        written.push((registered, price));
     }
 
-    // Five feeds, five accounts, each holding its own feed's price. A derivation
-    // that ignored the feed id, or a `publish` that wrote through to the wrong
-    // account, fails here rather than in review.
-    //
-    // Deliberately *not* called R3. R3 is about an upstream error for one feed
-    // leaving pushes for the others alone, and this loop is happy-path only --
-    // no upstream failure is introduced anywhere in it. @frenzox pointed that
-    // out on #62; an earlier version of this comment and of F7's note claimed
-    // R3's name for a different property. The failure R3 describes needs a
-    // relayer to produce it, so it stays M4's.
-    let addresses: std::collections::BTreeSet<_> =
-        written.iter().map(|(_, price_id, _)| *price_id).collect();
+    // Five feeds, five accounts, each holding its own feed's price, re-read
+    // after all five published: only a read after the last one can see a
+    // submission that wrote through to another feed's account.
+    let addresses: std::collections::BTreeSet<_> = FEEDS
+        .iter()
+        .map(|feed| *price_of(&chain, feed).value())
+        .collect();
     assert_eq!(
         addresses.len(),
         FEEDS.len(),
-        "the five feeds do not have five distinct price accounts: {addresses:?}"
+        "the five feeds share a price account"
     );
-
-    // Re-read from the chain rather than re-checking what the loop already
-    // asserted. The first version compared the snapshot taken during the loop
-    // against the same expression that snapshot had already been asserted equal
-    // to, so it could not fail -- and it missed exactly the case it names: if
-    // ZEC's submission had also written BTC's account, BTC's snapshot was taken
-    // four submissions earlier and still held BTC's price. Only a read after all
-    // five have published can see that.
-    for (feed, (_, price_id, _)) in FEEDS.iter().zip(&written) {
-        let current: OraclePriceAccount = account_when(
-            client,
-            *price_id,
-            "the price account is still readable after all five published",
-            |account| decode(&account.data),
-        )
-        .await;
-
+    for (feed, (_, price)) in FEEDS.iter().zip(&written) {
+        let current: OraclePriceAccount =
+            decode(&shard_now(chain.program, price_of(&chain, feed)).await)
+                .expect("still a price account");
         assert_eq!(
             current,
-            OraclePriceAccount {
-                base_asset: kanon_idl::AccountId::new(feed.base),
-                quote_asset: kanon_idl::AccountId::new(feed.quote),
-                price: expected_price(feed.value),
-                timestamp: current.timestamp,
-                source_id: REDSTONE_SOURCE_ID,
-                confidence_interval: 0,
-            },
-            "{}'s account no longer holds its own feed's price after all five \
-             published, so a submission crossed feeds",
+            *price,
+            "{}'s account no longer holds its own feed's price after all five published",
             feed.label()
         );
     }
 
-    // The other half of the write path, on BTC: an update at a newer round,
-    // moving the price and the timestamp and nothing else.
-    // Found by the literal id, so reordering `FEEDS` cannot point this phase at
-    // another feed. Two earlier versions could: `written[0]` was position zero
-    // outright, and searching for `BTC.id` was circular, because that constant
-    // was itself `&FEEDS[0]` -- moving ETH to the first slot would have made
-    // `BTC` mean ETH and the search find ETH. @frenzox caught both on #62.
-    let (btc, (btc_feed_account, _, btc_published)) = FEEDS
+    // An update on BTC, found by its literal id so reordering FEEDS cannot
+    // point this phase at another feed: a newer round moves the price and the
+    // timestamp and nothing else.
+    let (btc, (btc_registered, btc_published)) = FEEDS
         .iter()
         .zip(&written)
         .find(|(feed, _)| feed.id == b"BTC")
         .expect("BTC is one of the five feeds");
-    let next_round = chain_now_past(client, btc_published.timestamp).await;
+    let next_round = chain_now_past(btc_published.timestamp).await;
     let updated =
-        submit_and_read_back(&chain, btc, *btc_feed_account, next_round, BTC_SECOND_VALUE).await;
-
+        submit_and_read_back(&chain, btc, btc_registered, next_round, BTC_SECOND_VALUE).await;
     assert_eq!(
         updated,
         OraclePriceAccount {
@@ -782,201 +498,77 @@ async fn the_push_path_verifies_and_publishes_across_a_real_sequencer() {
         },
         "an update moved something other than the price and the timestamp"
     );
-    assert_ne!(
-        updated.price, btc_published.price,
-        "the second round carried a different value, so a price that did not move means the \
-         update was not applied"
-    );
 
-    // And once more through the relayer's own path, which is the only thing that
-    // makes F8's "runs headless end to end" a fact rather than an intention.
-    //
-    // Everything above builds the transaction with `send_to_program`, the
-    // harness's own helper over LEZ's typed client. The relayer cannot use either:
-    // `common` and `sequencer_service_rpc` bring the Bedrock node and the
-    // `# harness-only` sources that `source_boundary.rs` keeps out of anything
-    // delivered. So it signs with `lee` and encodes the envelope itself.
-    //
-    // `the_relayers_envelope_is_the_one_common_builds` proves those bytes equal
-    // `common`'s. This proves the chain *executes* them: the wire value is fed
-    // back through `common`'s own deserialiser -- so what is sent is exactly the
-    // base64 the daemon would have POSTed -- and the price account is read back
-    // afterwards. `sendTransaction` returning a hash proves neither, which is the
-    // rule this file opens with.
-    let relayer_round = chain_now_past(client, next_round).await;
+    // Once more through the relayer's own signing and transport, which is what
+    // makes F8's "runs headless end to end" a fact: the wire value the daemon
+    // would have POSTed, fee declaration and all, executed by a real chain.
+    let relayer_round = chain_now_past(next_round).await;
     let call = kanon_sdk::call::submit_price(
-        &program,
-        &btc.padded_id(),
+        &chain.program,
+        btc_registered,
         signed_payload(btc, relayer_round, BTC_SECOND_VALUE),
     );
-    // The relayer's own transport, not the typed client this suite uses
-    // elsewhere. Its `getAccountsNonces` and `sendTransaction` are hand-rolled
-    // JSON-RPC for the same reason the envelope is, and sending through the typed
-    // client here would leave both unexercised against a real chain -- which is
-    // most of what could be wrong.
-    let http = reqwest::Client::builder()
-        .build()
-        .expect("an HTTP client with default settings");
-    let url = chain::sequencer_url();
-    let timeout = std::time::Duration::from_secs(30);
-
-    let nonces = kanon_relayer::chain::account_nonces(
-        &http,
-        &url,
-        std::slice::from_ref(admin_id.value()),
-        timeout,
+    let nonces = chain::nonces(&[chain.admin]).await;
+    let wire = kanon_relayer::submit::signed(
+        chain.program,
+        &call,
+        nonces,
+        &TEST_ADMIN_KEY,
+        kanon_relayer::submit::Fees::for_gas(chain::GAS_LIMIT),
     )
-    .await
-    .expect("the relayer reads the signer's nonce")
-    .into_iter()
-    .map(lee_core::account::Nonce)
-    .collect();
-
-    let wire = kanon_relayer::submit::signed(program, &call, nonces, &TEST_ADMIN_KEY)
-        .expect("the relayer signs and encodes its own submission");
-
-    // Read back through `common`'s deserialiser first, so a failure downstream is
-    // about execution rather than about bytes `common` could not parse.
-    let _: common::transaction::LeeTransaction =
-        serde_json::from_value(serde_json::Value::String(wire.clone()))
-            .expect("the relayer's base64 is a transaction `common` can read back");
-
-    kanon_relayer::chain::send_transaction(&http, &url, &wire, timeout)
-        .await
-        .expect("the sequencer accepts the relayer's transaction");
-
-    let by_the_relayer = account_when(
-        client,
-        price_account_id(program, *btc_feed_account),
+    .expect("the relayer signs and encodes its own submission");
+    chain::send_wire(&wire).await;
+    let by_the_relayer = shard_when(
+        chain.program,
+        price_of(&chain, btc),
         "the relayer's own submission is published",
-        |account| {
-            decode::<OraclePriceAccount>(&account.data)
-                .filter(|price| price.timestamp == relayer_round)
+        |shard| {
+            decode::<OraclePriceAccount>(shard).filter(|price| price.timestamp == relayer_round)
         },
     )
     .await;
-
-    assert_eq!(
-        by_the_relayer.price,
-        expected_price(BTC_SECOND_VALUE),
-        "the relayer's submission executed, but wrote a price nobody sent"
-    );
+    assert_eq!(by_the_relayer.price, expected_price(BTC_SECOND_VALUE));
 
     // And U3's own half: the six `kanon` commands, against this chain.
     the_cli_registers_submits_reads_and_retires(&chain).await;
 }
 
-/// F7 and M2-11 against the **public LEZ testnet**: deploy, establish the
+/// F7 and M2-11 against a **public LEZ chain**: deploy, establish the
 /// authority, register BTC, ETH, SOL, XMR and ZEC.
 ///
-/// #148's fourth deliverable in its own words -- "BTC/ETH/SOL/XMR/ZEC vs USD
-/// registered on devnet/testnet" -- and F7's "registered on LEZ devnet/testnet as
-/// part of the deliverable". The five are the USD pairs by name; `FEEDS.md`
-/// records M2-00 confirming all five on `redstone-primary-prod`.
-///
-/// Ignored, and that is the safety interlock rather than a convention: this
-/// writes to a chain other people share and cannot be reset, so it runs only when
-/// someone asks for it by name. `KANON_SEQUENCER_URL` decides which chain and is
-/// asserted rather than defaulted -- without it this would quietly rehearse
-/// against `127.0.0.1` and report a green that meant nothing.
-///
-/// Every step is idempotent, so a re-run continues rather than repeats, which is
-/// what makes it safe to point at a chain that already holds a previous run's
-/// accounts.
-///
-/// No price is submitted. Registration is what the deliverable names; publishing
-/// is `the_push_path_verifies_and_publishes_across_a_real_sequencer`'s, and
-/// keeping them apart means a failure names which half broke.
-///
-/// The authority is [`TEST_ADMIN_KEY`], which is committed: anyone reading this
-/// repository can sign as it. That is acceptable for a registration that is
-/// *reproducible* rather than custodial -- the evidence is the program id, which
-/// is the guest's image id and rebuildable from source -- and it is why this is
-/// not the operated deployment. See `TESTNET.md`.
+/// Ignored, and that is the safety interlock: this writes to a chain other
+/// people share, so it runs only when asked for by name, and
+/// `KANON_SEQUENCER_URL` is required rather than defaulted. On v0.3 each run
+/// deploys a new program header and pays for it; the genesis payer here is
+/// the local debug key, so a public chain needs `KANON_E2E_PAYER_KEY` too.
 #[tokio::test]
 #[ignore = "writes to a shared public chain; run deliberately with KANON_SEQUENCER_URL set"]
 async fn the_five_feeds_register_on_the_public_testnet() {
     require_a_configured_build();
     assert!(
         std::env::var("KANON_SEQUENCER_URL").is_ok(),
-        "set KANON_SEQUENCER_URL to the chain you mean to write to, e.g. \
-         https://testnet.lez.logos.co -- this test refuses to default to localhost"
+        "set KANON_SEQUENCER_URL to the chain you mean to write to -- this test refuses to \
+         default to localhost"
     );
-
-    let client = client();
-    let (key, admin_id) = test_admin();
-
-    let program = deploy_guest(
-        &client,
-        kanon_methods::AGGREGATOR_ELF,
-        kanon_methods::AGGREGATOR_ID,
-    )
-    .await;
-    ensure_the_account_is_owned(&client, &key, admin_id).await;
-
-    let chain = Deployment {
-        client,
-        program,
-        key,
-        admin_id,
-    };
-    let config_id = ensure_the_authority_is_established(&chain).await;
-
-    // Printed first, because it is the evidence: the program id is the guest's
-    // image id, and the containerised guest build makes that reproducible from
-    // source, so a reviewer can rebuild this commit and confirm the program on the
-    // chain is the one in this repository. Every address below is a PDA of it,
-    // which nothing else can produce.
+    let chain = deploy_the_aggregator().await;
     println!(
-        "program (image id): {}",
-        hex::encode(
-            program
-                .iter()
-                .flat_map(|limb| limb.to_le_bytes())
-                .collect::<Vec<u8>>()
-        )
+        "program (header account): {}",
+        hex::encode(chain.program.value())
     );
-    println!("admin account     : {}", hex::encode(admin_id.value()));
-    println!("config account    : {}", hex::encode(config_id.value()));
-
-    let mut registered = Vec::new();
+    println!(
+        "admin account           : {}",
+        hex::encode(chain.admin.value())
+    );
     for feed in &FEEDS {
-        let feed_account_id = ensure_the_feed_is_registered(&chain, feed).await;
-
-        // Read back through the same decode path the local suite uses, so a pass
-        // here means the same thing it means there.
-        let stored: FeedAccount = account_when(
-            &chain.client,
-            feed_account_id,
-            "the feed is registered on the testnet",
-            |account| decode(&account.data),
-        )
-        .await;
-        assert_eq!(
-            stored.feed_id,
-            feed.padded_id(),
-            "the account at {}'s address holds another feed's id",
-            feed.label()
-        );
+        register(&chain, feed).await;
         println!(
-            "registered {:<3}     : {}",
+            "registered {:<3}          : {}",
             feed.label(),
-            hex::encode(feed_account_id.value())
+            hex::encode(
+                aggregator_program::feed_account_id(&chain.program, &feed.padded_id()).value()
+            )
         );
-        registered.push(feed_account_id);
     }
-
-    // Five distinct accounts, asserted after the loop rather than inside it: two
-    // feeds sharing an address would each pass their own read-back and still mean
-    // the derivation collapsed.
-    let mut distinct = registered.clone();
-    distinct.sort_unstable_by_key(|id| *id.value());
-    distinct.dedup_by_key(|id| *id.value());
-    assert_eq!(
-        distinct.len(),
-        FEEDS.len(),
-        "the five feeds did not land on five distinct accounts"
-    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1045,14 +637,10 @@ fn admin_key_file() -> std::path::PathBuf {
     path
 }
 
-/// The program id as `TESTNET.md` spells it, which is what `--program` takes.
-fn program_hex(program: ProgramId) -> String {
-    hex::encode(
-        program
-            .iter()
-            .flat_map(|word| word.to_le_bytes())
-            .collect::<Vec<u8>>(),
-    )
+/// The program as `TESTNET.md` spells it, which is what `--program` takes: its
+/// header account, hex.
+fn program_hex(program: AccountId) -> String {
+    hex::encode(program.value())
 }
 
 /// Runs `kanon` and returns its exit code, stdout and stderr.
@@ -1104,29 +692,14 @@ async fn the_cli_registers_submits_reads_and_retires(chain: &Deployment) {
     let key = key_file.to_str().expect("a utf-8 temporary path");
     let url = chain::sequencer_url();
     let program = program_hex(chain.program);
-    let client = &chain.client;
 
     let feed_id = {
         let mut id = [0_u8; 32];
         id[..CLI_FEED.len()].copy_from_slice(CLI_FEED.as_bytes());
         id
     };
-    let feed_account = into_lee(aggregator_program::feed_account_id(
-        &chain.program,
-        &feed_id,
-    ));
-    let price_id = price_account_id(chain.program, feed_account);
-
-    // Idempotence, the way every setup step above has it: a run that died partway
-    // leaves the feed registered, and `register` would then fail on an account
-    // that already exists. Retired first, ignoring the outcome -- if there was
-    // nothing to retire, that is the state this wanted anyway.
-    let _ = kanon(
-        &binary,
-        &url,
-        &program,
-        &["deregister", CLI_FEED, "--key-file", key],
-    );
+    let feed_account = aggregator_program::feed_account_id(&chain.program, &feed_id);
+    let price_id = aggregator_program::price_account_id(&chain.program, &feed_account);
 
     let signers: Vec<String> = CLI_SIGNER_SEEDS
         .iter()
@@ -1160,11 +733,11 @@ async fn the_cli_registers_submits_reads_and_retires(chain: &Deployment) {
 
     // Read back from the chain, not from what it printed. This is the first
     // assertion that the program accepted the instruction at all.
-    let registered: FeedAccount = account_when(
-        client,
+    let registered: FeedAccount = shard_when(
+        chain.program,
         feed_account,
         "the CLI's registration is on the chain",
-        |account| decode(&account.data),
+        decode,
     )
     .await;
     assert_eq!(registered.threshold, CLI_THRESHOLD);
@@ -1211,7 +784,7 @@ async fn the_cli_registers_submits_reads_and_retires(chain: &Deployment) {
     );
 
     // 2. submit, through a gateway serving packages this test signed
-    let round = chain_now_ms(client).await;
+    let round = chain_now_ms().await;
     let keys: Vec<_> = CLI_SIGNER_SEEDS
         .iter()
         .map(|seed| signing_key(*seed))
@@ -1246,13 +819,11 @@ async fn the_cli_registers_submits_reads_and_retires(chain: &Deployment) {
     );
 
     // The assertion the whole section exists for: a price the CLI put there.
-    let published: OraclePriceAccount = account_when(
-        client,
+    let published: OraclePriceAccount = shard_when(
+        chain.program,
         price_id,
         "the CLI's submission is published",
-        |account| {
-            decode::<OraclePriceAccount>(&account.data).filter(|price| price.timestamp == round)
-        },
+        |shard| decode::<OraclePriceAccount>(shard).filter(|price| price.timestamp == round),
     )
     .await;
     assert_eq!(
@@ -1340,11 +911,11 @@ async fn the_cli_registers_submits_reads_and_retires(chain: &Deployment) {
     );
     assert_eq!(code, 0, "kanon signers failed: {err}{out}");
 
-    let replaced: FeedAccount = account_when(
-        client,
+    let replaced: FeedAccount = shard_when(
+        chain.program,
         feed_account,
         "the CLI's new signer set is on the chain",
-        |account| decode::<FeedAccount>(&account.data).filter(|feed| feed.threshold == 1),
+        |shard| decode::<FeedAccount>(shard).filter(|feed| feed.threshold == 1),
     )
     .await;
     assert_eq!(
@@ -1363,11 +934,11 @@ async fn the_cli_registers_submits_reads_and_retires(chain: &Deployment) {
     );
     assert_eq!(code, 0, "kanon deregister failed: {err}{out}");
 
-    account_when(
-        client,
+    shard_when(
+        chain.program,
         feed_account,
         "the CLI's deregistration is on the chain",
-        |account| decode::<FeedAccount>(&account.data).is_none().then_some(()),
+        |shard| (shard == RETIRED).then_some(()),
     )
     .await;
 

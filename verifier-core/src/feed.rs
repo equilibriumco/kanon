@@ -475,8 +475,120 @@ pub fn verify_feed<B: VerifierBackend, T: TimeSource>(
     })
 }
 
+/// A feed verified at the moment its packages were signed, and the chain times
+/// at which that verification still holds.
+///
+/// For a chain that enforces freshness itself, as LEZ v0.3 does with a
+/// transaction's timestamp window: a program there has no clock to read while
+/// it verifies, so [`verify_feed_as_signed`] answers "is this payload good at
+/// its own moment?" and hands the staleness rule back as [`Self::fresh`], for
+/// the program to state to the chain. A caller that drops `fresh` has no
+/// staleness check at all, which is why the two arrive together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use = "a verification without its freshness window has no staleness check"]
+pub struct AsSigned {
+    /// What the payload verified to.
+    pub verified: VerifiedFeed,
+    /// The chain times, in milliseconds, at which the payload is fresh: the
+    /// rule [`verify_feed`] applies against a clock, solved for the clock.
+    pub fresh: core::ops::Range<u64>,
+}
+
+/// The moment `config`'s feed was signed at: the timestamp of the first
+/// package that carries it.
+///
+/// Scoped to the feed, and that is the whole of its correctness. A package for
+/// another feed is skipped by [`verify_feed`] before its timestamp is compared
+/// and before its signature is recovered, so its timestamp is anyone's to
+/// choose: taking the first package of the whole payload would let one
+/// unverified package move the freshness window, to twice `max_age_ms` for a
+/// stale price, or refuse a fresh one. Among the packages that carry the feed,
+/// [`verify_feed`] refuses any that disagree (`TimestampMismatch`), so for a
+/// payload that verifies this is its one moment. Found by Diogo on #97.
+///
+/// `None` when no package carries the feed, which [`verify_feed`] then refuses
+/// in its own terms.
+///
+/// # Errors
+///
+/// [`VerifyError::Malformed`] for a payload the walk cannot read.
+pub fn signed_at(
+    payload: &Payload<'_>,
+    config: &FeedConfig<'_>,
+) -> Result<Option<u64>, VerifyError> {
+    let mut first = None;
+    payload
+        .for_each_package(|package| {
+            if first.is_none() && carries_feed(&package, config) {
+                first = Some(package.timestamp_ms);
+            }
+            Ok::<(), core::convert::Infallible>(())
+        })
+        .map_err(VerifyError::Malformed)?
+        .unwrap_or_else(|never| match never {});
+    Ok(first)
+}
+
+/// The chain times at which a payload signed at `at` is fresh under
+/// `max_age_ms`, as a half-open range.
+///
+/// [`verify_feed`] accepts a package when `now - max_age_ms <= at <= now +
+/// MAX_AHEAD_MS`, both edges inclusive. Solved for `now`, that is `at -
+/// MAX_AHEAD_MS <= now <= at + max_age_ms`, and the `+ 1` makes the upper edge
+/// inclusive in a half-open range. Saturating, as `freshness` is.
+#[must_use]
+pub const fn fresh_while(at: u64, max_age_ms: u64) -> core::ops::Range<u64> {
+    at.saturating_sub(MAX_AHEAD_MS)..at.saturating_add(max_age_ms).saturating_add(1)
+}
+
+/// [`verify_feed`], at the moment the payload's packages were signed.
+///
+/// Everything but staleness is checked here, exactly as [`verify_feed`] checks
+/// it; staleness comes back as [`AsSigned::fresh`] for the caller to enforce.
+///
+/// # Errors
+///
+/// What [`verify_feed`] refuses, except [`VerifyError::StalePackage`] and
+/// [`VerifyError::FuturePackage`], which a payload is never at its own moment.
+pub fn verify_feed_as_signed<B: VerifierBackend>(
+    payload: &Payload<'_>,
+    config: &FeedConfig<'_>,
+    expected: &AssetPair,
+    backend: &B,
+) -> Result<AsSigned, VerifyError> {
+    // No package carries the feed: nothing is fresh or stale, and verify_feed
+    // refuses the payload for want of signers whatever the clock says.
+    let at = signed_at(payload, config)?.unwrap_or(0);
+    let verified = verify_feed(payload, config, expected, backend, &crate::time::At(at))?;
+    Ok(AsSigned {
+        verified,
+        fresh: fresh_while(at, config.max_age_ms()),
+    })
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_freshness_window_is_the_clock_rule_solved_for_the_clock() {
+        // Checked against `freshness` itself, at and around every edge, rather
+        // than against a restatement of the formula.
+        let at = 1_700_000_000_000u64;
+        for max_age_ms in [1, 60_000, MAX_MAX_AGE_MS] {
+            let window = fresh_while(at, max_age_ms);
+            let edges = [at - MAX_AHEAD_MS, at, at + max_age_ms];
+            for edge in edges {
+                for now in edge - 2..=edge + 2 {
+                    assert_eq!(
+                        window.contains(&now),
+                        freshness(at, now, max_age_ms) == Freshness::Current,
+                        "max_age {max_age_ms}, now {now}"
+                    );
+                }
+            }
+        }
+    }
+
     extern crate std;
 
     use super::*;
@@ -1581,6 +1693,105 @@ mod tests {
     }
 
     const ONE_MINUTE: u64 = 60 * 1000;
+
+    /// A BTC payload the three `keys` sign at `now`, with one package for
+    /// another feed, signed by a key nobody registered and dated `foreign_at`,
+    /// walked before the BTC ones or after them.
+    fn with_a_foreign_package(
+        keys: &[k256::ecdsa::SigningKey],
+        now: u64,
+        foreign_at: u64,
+        foreign_walked_first: bool,
+    ) -> std::vec::Vec<u8> {
+        let stranger = signing_key(99);
+        let foreign = |builder: PayloadBuilder| {
+            builder.signed_package(&stranger, &[(b"ETH", &[0, 0, 0, 7])], foreign_at)
+        };
+        // The walk visits packages in the reverse of the builder's order, so
+        // the package added last is walked first.
+        let mut builder = PayloadBuilder::default();
+        if !foreign_walked_first {
+            builder = foreign(builder);
+        }
+        for key in keys {
+            builder = builder.signed_package(key, &[(b"BTC", &[0, 0, 0, 100])], now);
+        }
+        if foreign_walked_first {
+            builder = foreign(builder);
+        }
+        builder.build()
+    }
+
+    fn as_signed(bytes: &[u8], config: &FeedConfig<'_>) -> Result<AsSigned, VerifyError> {
+        verify_feed_as_signed(
+            &Payload::decode(bytes).expect("well formed"),
+            config,
+            &pair(),
+            &InProgramBackend::new(),
+        )
+    }
+
+    #[test]
+    fn a_package_for_another_feed_cannot_move_the_freshness_window() {
+        // #97: the window came from the first package of the whole payload,
+        // and a package for another feed is never verified, so anyone could
+        // stretch a 60 s window to 120 s by appending one. First and last in
+        // walk order, because the first version of the bug hid behind whichever
+        // one a naive test built.
+        let keys = keys(3);
+        let set = signer_set(&keys);
+        let config = timed_config(&set, 3, ONE_MINUTE);
+        let now = NOW_MS;
+        for first in [true, false] {
+            let bytes = with_a_foreign_package(&keys, now, now + ONE_MINUTE, first);
+            let signed = as_signed(&bytes, &config).expect("BTC verifies");
+            assert_eq!(
+                signed.fresh,
+                fresh_while(now, ONE_MINUTE),
+                "foreign package walked first: {first}"
+            );
+            assert_eq!(signed.verified.timestamp_ms, now);
+            assert!(
+                !signed.fresh.contains(&(now + ONE_MINUTE + 1)),
+                "a price older than max_age is fresh again (walked first: {first})"
+            );
+        }
+    }
+
+    #[test]
+    fn a_package_for_another_feed_cannot_make_a_fresh_one_stale() {
+        // The liveness half: a foreign package ten minutes out used to anchor
+        // the inner freshness check and refuse BTC's perfectly fresh packages.
+        let keys = keys(3);
+        let set = signer_set(&keys);
+        let config = timed_config(&set, 3, ONE_MINUTE);
+        let now = NOW_MS;
+        for foreign_at in [now + 10 * ONE_MINUTE, now - 10 * ONE_MINUTE] {
+            for first in [true, false] {
+                let bytes = with_a_foreign_package(&keys, now, foreign_at, first);
+                let signed = as_signed(&bytes, &config)
+                    .unwrap_or_else(|e| panic!("BTC is fresh at its own moment: {e:?}"));
+                assert_eq!(signed.fresh, fresh_while(now, ONE_MINUTE));
+            }
+        }
+    }
+
+    #[test]
+    fn a_payload_with_nothing_for_this_feed_is_refused_as_verify_feed_refuses_it() {
+        let keys = keys(3);
+        let set = signer_set(&keys);
+        let config = timed_config(&set, 3, ONE_MINUTE);
+        let bytes = PayloadBuilder::default()
+            .signed_package(&keys[0], &[(b"ETH", &[0, 0, 0, 7])], NOW_MS)
+            .build();
+        assert_eq!(
+            as_signed(&bytes, &config),
+            Err(VerifyError::ThresholdNotMet {
+                met: 0,
+                required: 3
+            })
+        );
+    }
 
     #[test]
     fn a_signers_stale_package_about_another_feed_does_not_make_this_one_stale() {

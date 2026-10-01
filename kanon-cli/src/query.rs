@@ -60,8 +60,8 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
     // also somewhere to watch for a transaction before it lands.
     let sequencer = endpoint.sequencer()?;
 
-    let feed_account = kanon_sdk::feed_account_id(&program, &feed_id);
-    let price_account = kanon_sdk::price_account_id(&program, &feed_account);
+    let feed_account = kanon_sdk::push::feed_selector(&program, &feed_id);
+    let price_account = kanon_sdk::push::price_selector(&program, &feed_id);
 
     let client = kanon_chain::client()
         .map_err(|error| Failure::Chain(format!("cannot build an HTTPS client: {error}")))?;
@@ -69,13 +69,13 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
     // Both at once: the registration only lends `price` its decimals, and a
     // price account outliving its feed is still worth reading.
     let (registration, data) = tokio::join!(
-        kanon_chain::account_data(&client, sequencer, feed_account.value(), TIMEOUT),
-        kanon_chain::account_data(&client, sequencer, price_account.value(), TIMEOUT),
+        kanon_chain::account_data(&client, sequencer, &feed_account, TIMEOUT),
+        kanon_chain::account_data(&client, sequencer, &price_account, TIMEOUT),
     );
     let decimals = registration
         .ok()
         .flatten()
-        .and_then(|data| aggregator_program::FeedAccount::try_from_slice(&data).ok())
+        .and_then(|data| kanon_sdk::push::registration(&data).ok())
         .map(|feed| feed.decimals);
     let data = data
         .map_err(|error| Failure::Chain(error.to_string()))?
@@ -84,7 +84,7 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
                 "nothing is published for {}: the price account {} has no data, which is what \
                  an unwritten account looks like",
                 args.feed,
-                hex(price_account.value())
+                hex(price_account.account_id.value())
             ))
         })?;
 
@@ -93,13 +93,13 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
             Failure::Refused(format!(
                 "the account at {} does not decode as a price account, so it is somebody \
                  else's: {error}",
-                hex(price_account.value())
+                hex(price_account.account_id.value())
             ))
         })?;
 
     let published = Published {
         feed: args.feed.clone(),
-        account: hex(price_account.value()),
+        account: hex(price_account.account_id.value()),
         price_q64_64: account.price.to_string(),
         price: decimals.map_or_else(
             || kanon_sdk::feed::decimal(account.price),
@@ -138,5 +138,9 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
 }
 
 fn hex(bytes: &[u8; 32]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    bytes.iter().fold(String::new(), |mut text, byte| {
+        use std::fmt::Write as _;
+        write!(text, "{byte:02x}").expect("writing to a String");
+        text
+    })
 }

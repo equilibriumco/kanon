@@ -2,8 +2,9 @@
 //! gateway on loopback.
 //!
 //! What is served is built the way the real ones build it. Accounts are LEZ's own
-//! `Account`, serialised as the sequencer serialises it; the price account is
-//! whatever the aggregator's own `submit_price` writes for the payload; and the
+//! `Account`, one shard per program, serialised as the sequencer serialises it;
+//! the price shard is whatever the aggregator's own `plan` and `apply` write for
+//! the payload; and the
 //! gateway body is signed through `verifier-core`'s payload builder and rendered
 //! as a gateway renders it, by the fixture `e2e/` drives `kanon submit` with. So
 //! a test here that passes is the module reading what a chain would hold, not a
@@ -16,15 +17,15 @@ use std::sync::{Arc, Mutex};
 use aggregator_program::FeedAccount;
 use k256::ecdsa::SigningKey;
 use kanon_relayer_module::logos_module_dispatch;
-use lee_core::account::{Account, AccountId, AccountWithMetadata, Data, Nonce};
+use lee_core::account::{Account, AccountId, ShardData};
+use lee_core::program::{AccountMeta, PlanInput};
 use verifier_core::test_support::address_of;
 
 #[path = "../../../e2e/tests/support/gateway.rs"]
 mod gateway;
 
-/// The aggregator these reads address.
-const AGG: [u32; 8] = [11u32; 8];
-const CLOCK_PROGRAM: [u32; 8] = [88u32; 8];
+/// The aggregator these reads address: its program account.
+const AGG: AccountId = AccountId::new([11; 32]);
 const FEED: &str = "BTC";
 const DECIMALS: u8 = 8;
 const MAX_AGE_MS: u64 = 60_000;
@@ -47,8 +48,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn program_hex() -> String {
-    let bytes: Vec<u8> = AGG.iter().flat_map(|word| word.to_le_bytes()).collect();
-    hex(&bytes)
+    hex(AGG.value())
 }
 
 fn feed_id() -> [u8; 32] {
@@ -74,7 +74,7 @@ fn call(method: &str, args: &serde_json::Value) -> serde_json::Value {
 }
 
 // ---------------------------------------------------------------------------
-// A sequencer on loopback that answers `getAccount` from a table.
+// A sequencer on loopback that answers `getAccountView` from a table.
 // ---------------------------------------------------------------------------
 
 struct Sequencer {
@@ -84,7 +84,8 @@ struct Sequencer {
 
 /// Serves `accounts`, by base58 id, until the process ends. An id not in the
 /// table answers LEZ's default account, as the sequencer does for an address
-/// nothing has written.
+/// nothing has written. The whole account comes back, every shard in it, and
+/// the reader takes the shard it selected.
 fn sequencer(accounts: BTreeMap<[u8; 32], Account>) -> Sequencer {
     sequencer_after(accounts, std::time::Duration::ZERO)
 }
@@ -145,8 +146,11 @@ fn sequencer_after(accounts: BTreeMap<[u8; 32], Account>, delay: std::time::Dura
                     };
                     let request: serde_json::Value =
                         serde_json::from_slice(&body).expect("a JSON-RPC request");
-                    assert_eq!(request["method"], "getAccount", "{request}");
-                    let id = request["params"][0].as_str().expect("a base58 id").to_owned();
+                    assert_eq!(request["method"], "getAccountView", "{request}");
+                    let id = request["params"][0]["account_id"]
+                        .as_str()
+                        .expect("a selector names a base58 account")
+                        .to_owned();
                     let account = table.lock().expect("no test panicked").get(&id).cloned();
                     let result = account.unwrap_or_else(|| {
                         serde_json::to_value(Account::default()).expect("serialises")
@@ -178,12 +182,18 @@ fn sequencer_after(accounts: BTreeMap<[u8; 32], Account>, delay: std::time::Dura
 fn clock_account(now_ms: u64) -> Account {
     let mut data = [0u8; 16];
     data[8..].copy_from_slice(&now_ms.to_le_bytes());
-    Account {
-        program_owner: CLOCK_PROGRAM,
-        balance: 0,
-        data: Data::try_from(data.to_vec()).expect("fits"),
-        nonce: Nonce(0),
-    }
+    Account::default().with_shard(
+        AccountId::new(kanon_clock_program()),
+        ShardData::try_from(data.to_vec()).expect("fits"),
+    )
+}
+
+fn kanon_clock_program() -> [u8; 32] {
+    *kanon_sdk::clock_selector().program_account_id.value()
+}
+
+fn clock_id() -> [u8; 32] {
+    *kanon_sdk::clock_selector().account_id.value()
 }
 
 fn registration(roster: &[SigningKey], threshold: u8) -> FeedAccount {
@@ -202,13 +212,43 @@ fn registration(roster: &[SigningKey], threshold: u8) -> FeedAccount {
     }
 }
 
-fn owned(owner: [u32; 8], data: Vec<u8>) -> Account {
-    Account {
-        program_owner: owner,
-        balance: 0,
-        data: Data::try_from(data).expect("fits"),
-        nonce: Nonce(0),
-    }
+/// An account whose shard of the aggregator holds `data`.
+fn aggregators(data: Vec<u8>) -> Account {
+    Account::default().with_shard(AGG, ShardData::try_from(data).expect("fits"))
+}
+
+/// What the aggregator writes into the price account for `payload` against
+/// `stored`: its own `plan`, then its own `apply` on the empty price shard.
+fn published_price(stored: &FeedAccount, payload: &[u8]) -> Vec<u8> {
+    use aggregator_program::{feed_account_id, price_account_id, try_apply, try_plan};
+
+    let feed_at = feed_account_id(&AGG, &stored.feed_id);
+    let price_at = price_account_id(&AGG, &feed_at);
+    let meta = |account_id| AccountMeta {
+        account_id,
+        is_authorized: false,
+        program_account_id: AGG,
+    };
+    let instruction = aggregator_program::Instruction::SubmitPrice {
+        registration: stored.clone(),
+        payload: payload.to_vec(),
+    };
+    let input = PlanInput {
+        self_account_id: AGG,
+        caller_account_id: None,
+        accounts: vec![meta(feed_at), meta(price_at)],
+        instruction_data: borsh::to_vec(&instruction).expect("encodes"),
+    };
+    let plan = try_plan(&input, instruction, &[0; 32]).expect("the aggregator plans it");
+    let effect = plan
+        .output()
+        .effects
+        .iter()
+        .find(|effect| effect.selector.account_id == price_at)
+        .expect("a publication");
+    try_apply(borsh::from_slice(&effect.data).expect("an effect"), &[])
+        .expect("the aggregator publishes the served payload")
+        .expect("a first publication writes")
 }
 
 /// The gateway body for `FEED`, signed by `signers` at `VALUE`.
@@ -228,35 +268,20 @@ fn published_chain(now_ms: u64) -> BTreeMap<[u8; 32], Account> {
     let feed_id = feed_id();
     let feed_at = aggregator_program::feed_account_id(&AGG, &feed_id);
     let price_at = aggregator_program::price_account_id_for_feed(&AGG, &feed_id);
-    let clock_at = kanon_sdk::clock_account_id();
 
     let reconstructed =
         kanon_sdk::payload::parse_latest(&signed_body(&roster), |id| id == FEED, |_| DECIMALS)
             .expect("the body parses");
     let payload = kanon_sdk::payload::payload(&reconstructed.kept[FEED]);
-
-    let with = |id: AccountId, account: Account| AccountWithMetadata {
-        account,
-        is_authorized: false,
-        account_id: id,
-    };
-    let feed_account = owned(AGG, borsh::to_vec(&stored).expect("serialises"));
-    let posts = aggregator_program::submit_price(
-        with(feed_at, feed_account.clone()),
-        with(price_at, Account::default()),
-        with(clock_at, clock_account(SIGNED_AT + 1_000)),
-        &payload,
-        AGG,
-    )
-    .expect("the aggregator publishes the served payload");
-    let mut price = posts[1].account().clone();
-    // The claim is what LEZ turns into ownership once it applies the post-state.
-    price.program_owner = AGG;
+    let price = published_price(&stored, &payload);
 
     BTreeMap::from([
-        (*feed_at.value(), feed_account),
-        (*price_at.value(), price),
-        (*clock_at.value(), clock_account(now_ms)),
+        (
+            *feed_at.value(),
+            aggregators(borsh::to_vec(&stored).expect("serialises")),
+        ),
+        (*price_at.value(), aggregators(price)),
+        (clock_id(), clock_account(now_ms)),
     ])
 }
 
@@ -345,6 +370,20 @@ fn a_feed_nobody_registered_reads_as_unregistered() {
 }
 
 #[test]
+fn a_retired_feed_reads_as_retired_rather_than_as_never_registered() {
+    let mut accounts = published_chain(SIGNED_AT);
+    let feed_at = aggregator_program::feed_account_id(&AGG, &feed_id());
+    accounts.insert(
+        *feed_at.value(),
+        aggregators(aggregator_program::RETIRED.to_vec()),
+    );
+    let chain = sequencer(accounts);
+    let s = status(&chain.url);
+    assert_eq!(s["registered"], false, "{s}");
+    assert_eq!(s["verdict"], "retired", "{s}");
+}
+
+#[test]
 fn a_plaintext_sequencer_that_is_not_loopback_is_refused_before_anything_is_sent() {
     let s = status("http://sequencer.example:3040");
     assert_eq!(s["verdict"], "unavailable", "{s}");
@@ -367,51 +406,25 @@ fn a_sequencer_that_does_not_answer_reads_as_unavailable_with_the_reason() {
 }
 
 #[test]
-fn the_feed_account_is_the_one_the_testnet_deployment_published() {
-    // The vectors are TESTNET.md's own table: the deployment's program id and the
-    // five feed accounts it registered, read back from the chain on 2026-09-11.
-    // Nothing is derived here to compare against. The chain is unreachable,
+fn the_feed_account_is_the_one_the_aggregator_derives() {
+    // Pinned, not derived here: BTC's feed account under program `[7; 32]`,
+    // computed outside this repository from LEZ v0.3's PDA formula, the same
+    // vector `aggregator-program`'s own tests hold. The chain is unreachable,
     // because the address follows from the arguments alone and must be there
     // whatever the chain says.
-    let doc = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../TESTNET.md"),
-    )
-    .expect("TESTNET.md");
-    let cell = |line: &str, n: usize| {
-        line.split('|')
-            .nth(n)
-            .map(|c| c.trim().trim_matches('`').to_owned())
-    };
-    let program = doc
-        .lines()
-        .find(|l| l.starts_with("| program (guest image id)"))
-        .and_then(|l| cell(l, 2))
-        .expect("the program row");
-    let feeds: Vec<(String, String)> = doc
-        .lines()
-        .filter_map(|l| {
-            let feed = cell(l, 1)?;
-            ["BTC", "ETH", "SOL", "XMR", "ZEC"]
-                .contains(&feed.as_str())
-                .then(|| (feed, cell(l, 2).expect("an account")))
-        })
-        .collect();
-    assert_eq!(feeds.len(), 5, "{feeds:?}");
-
+    const BTC_UNDER_7: &str = "60ee1fa4bf8f26612fbaadae24ddbb1a2d2f12d3aad2c890f8e2afd3eb506695";
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .expect("a port")
         .local_addr()
         .expect("an address")
         .port();
-    for (feed, account_hex) in feeds {
-        let s = call(
-            "feed_status",
-            &serde_json::json!([format!("http://127.0.0.1:{port}"), program, feed]),
-        );
-        let published = bs58::encode(hex::decode(&account_hex).expect("hex")).into_string();
-        assert_eq!(s["verdict"], "unavailable", "{s}");
-        assert_eq!(s["feed_account"], published, "{feed}: {s}");
-    }
+    let s = call(
+        "feed_status",
+        &serde_json::json!([format!("http://127.0.0.1:{port}"), hex(&[7; 32]), "BTC"]),
+    );
+    let pinned = bs58::encode(hex::decode(BTC_UNDER_7).expect("hex")).into_string();
+    assert_eq!(s["verdict"], "unavailable", "{s}");
+    assert_eq!(s["feed_account"], pinned, "{s}");
 }
 
 // ---------------------------------------------------------------------------
@@ -517,8 +530,7 @@ fn a_plaintext_gateway_that_is_not_loopback_is_refused() {
 /// published, XMR and ZEC not registered at all.
 fn dashboard_chain(now_ms: u64) -> BTreeMap<[u8; 32], Account> {
     let roster = keys();
-    let clock_at = kanon_sdk::clock_account_id();
-    let mut chain = BTreeMap::from([(*clock_at.value(), clock_account(now_ms))]);
+    let mut chain = BTreeMap::from([(clock_id(), clock_account(now_ms))]);
     let published: [(&str, Option<(u64, u128)>); 3] = [
         ("BTC", Some((now_ms - 5_000, VALUE))),
         ("ETH", Some((now_ms - 120_000, 187_637_685_800))),
@@ -532,8 +544,10 @@ fn dashboard_chain(now_ms: u64) -> BTreeMap<[u8; 32], Account> {
             ..registration(&roster, 3)
         };
         let feed_at = aggregator_program::feed_account_id(&AGG, &id);
-        let feed_account = owned(AGG, borsh::to_vec(&stored).expect("serialises"));
-        chain.insert(*feed_at.value(), feed_account.clone());
+        chain.insert(
+            *feed_at.value(),
+            aggregators(borsh::to_vec(&stored).expect("serialises")),
+        );
         let Some((signed_at, value)) = price else {
             continue;
         };
@@ -546,22 +560,10 @@ fn dashboard_chain(now_ms: u64) -> BTreeMap<[u8; 32], Account> {
             .expect("the body parses");
         let payload = kanon_sdk::payload::payload(&reconstructed.kept[feed]);
         let price_at = aggregator_program::price_account_id_for_feed(&AGG, &id);
-        let with = |id: AccountId, account: Account| AccountWithMetadata {
-            account,
-            is_authorized: false,
-            account_id: id,
-        };
-        let posts = aggregator_program::submit_price(
-            with(feed_at, feed_account),
-            with(price_at, Account::default()),
-            with(clock_at, clock_account(signed_at + 1_000)),
-            &payload,
-            AGG,
-        )
-        .expect("the aggregator publishes it");
-        let mut account = posts[1].account().clone();
-        account.program_owner = AGG;
-        chain.insert(*price_at.value(), account);
+        chain.insert(
+            *price_at.value(),
+            aggregators(published_price(&stored, &payload)),
+        );
     }
     chain
 }
@@ -702,8 +704,9 @@ fn the_dashboards_fixtures_are_what_the_module_answers() {
     answers["dry_run_unchecked"]["error"] = serde_json::Value::String(unchecked);
     fixture("module-answers.json", &answers);
 
-    // The chain itself, for the UI test's sequencer: what `getAccount` answers,
-    // by base58 id, as this file's own sequencer serves it, and a gateway body
+    // The chain itself, for the UI test's sequencer: what `getAccountView`
+    // answers, by base58 id, as this file's own sequencer serves it, and the
+    // default account it answers for an id nothing wrote, and a gateway body
     // for BTC the roster signed two seconds before the clock. Embedded in the
     // test file, because the host's test runner copies each test file alone.
     let accounts: serde_json::Map<String, serde_json::Value> = dashboard_chain(DASHBOARD_NOW)
@@ -718,6 +721,7 @@ fn the_dashboards_fixtures_are_what_the_module_answers() {
     let chain = serde_json::json!({
         "program_id": program_hex(),
         "accounts": accounts,
+        "empty": serde_json::to_value(Account::default()).expect("serialises"),
         "gateway_body": serde_json::from_str::<serde_json::Value>(&btc_body(DASHBOARD_NOW - 2_000))
             .expect("the body is JSON"),
     });

@@ -80,11 +80,23 @@ pub fn publish(
     config: &FeedConfig<'_>,
     feed: &VerifiedFeed,
 ) -> Result<(), PublishError> {
-    let stored = AssetPair::new(
-        account.base_asset.into_value(),
-        account.quote_asset.into_value(),
-    );
-    if &stored != config.assets() {
+    update(account, &price_account(config, feed))
+}
+
+/// [`publish`], given the account a first write would have created from the
+/// verified feed. The form LEZ v0.3's price-account `apply` takes, since `plan`
+/// built that account and `apply` sees only the stored one.
+///
+/// # Errors
+///
+/// As [`publish`].
+pub fn update(
+    account: &mut OraclePriceAccount,
+    new: &OraclePriceAccount,
+) -> Result<(), PublishError> {
+    let stored = AssetPair::new(*account.base_asset.value(), *account.quote_asset.value());
+    let offered = AssetPair::new(*new.base_asset.value(), *new.quote_asset.value());
+    if stored != offered {
         return Err(PublishError::AssetMismatch);
     }
     if account.source_id != REDSTONE_SOURCE_ID {
@@ -95,15 +107,15 @@ pub fn publish(
     // window bounds how old a package may be against the clock; it says nothing
     // about how old it is against the last one written, and replaying a payload
     // from earlier in the same window is free.
-    if feed.timestamp_ms <= account.timestamp {
+    if new.timestamp <= account.timestamp {
         return Err(PublishError::NotNewer {
             stored: account.timestamp,
-            offered: feed.timestamp_ms,
+            offered: new.timestamp,
         });
     }
 
-    account.price = feed.price;
-    account.timestamp = feed.timestamp_ms;
+    account.price = new.price;
+    account.timestamp = new.timestamp;
     Ok(())
 }
 
@@ -145,8 +157,8 @@ mod tests {
         let signers = signers();
         let account = price_account(&config(&signers, pair()), &verified(7, 1_000));
 
-        assert_eq!(account.base_asset.into_value(), pair().base);
-        assert_eq!(account.quote_asset.into_value(), pair().quote);
+        assert_eq!(*account.base_asset.value(), pair().base);
+        assert_eq!(*account.quote_asset.value(), pair().quote);
         assert_eq!(account.price, 7);
         assert_eq!(account.timestamp, 1_000);
         assert_eq!(account.source_id, REDSTONE_SOURCE_ID);
@@ -159,7 +171,7 @@ mod tests {
         // is that a consumer needs nothing from this repository to check it.
         let mut expected = [0u8; 32];
         expected[..8].copy_from_slice(b"RedStone");
-        assert_eq!(REDSTONE_SOURCE_ID.into_value(), expected);
+        assert_eq!(*REDSTONE_SOURCE_ID.value(), expected);
     }
 
     #[test]
@@ -190,7 +202,7 @@ mod tests {
 
         assert_eq!(account.price, 9);
         assert_eq!(account.timestamp, 2_000);
-        assert_eq!(account.base_asset.into_value(), pair().base);
+        assert_eq!(*account.base_asset.value(), pair().base);
         assert_eq!(account.source_id, REDSTONE_SOURCE_ID);
         assert_eq!(account.confidence_interval, 0);
     }
