@@ -143,6 +143,15 @@ pub async fn balance(account: AccountId) -> u128 {
         .expect("the sequencer answers getAccountBalance")
 }
 
+/// The execution base fee the chain charges per unit of gas now
+/// (`getFeeState`). It moves by at most an eighth per block.
+pub async fn base_fee_exec() -> u64 {
+    let state = call("getFeeState", serde_json::json!([])).await;
+    state["base_fee_exec"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("getFeeState answered without a base_fee_exec: {state}"))
+}
+
 /// Signs and sends one transaction to `program`, and waits for it to be
 /// included.
 ///
