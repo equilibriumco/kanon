@@ -82,7 +82,7 @@ SPEL has no v0.3 support. The code is authoritative where the LIP specification 
     outside it, so a full roster is the largest honest payload. At 32 that
     measured 19,417,652 gas, past v0.3's 10,000,000 cap; at twelve it is
     7,317,659, and 7,470,126 padded to `MAX_PAYLOAD_BYTES`, both under the
-    7,950,000 such a submission declares (decision 12)
+    8,120,000 such a submission declares (decision 12)
     (`the_largest_roster_a_feed_may_register_fits_the_gas_a_submission_declares`,
     `the_longest_payload_a_full_roster_may_send_fits_as_well`).
     - `MAX_RECOVERIES` is `MAX_SIGNERS` now, held by a compile-time assertion:
@@ -110,17 +110,31 @@ SPEL has no v0.3 support. The code is authoritative where the LIP specification 
       cycles.
     - What still panics is what cannot be a refusal: an `expect` on a value the
       program wrote itself. Those pay the full limit, and should never happen.
+    - **An exit discards state exactly as a panic does.** Both are chargeable
+      errors, and `validated_state_diff::from_public_transaction_metered`
+      replaces the whole transaction's diff with the signers' nonce bumps on any
+      chargeable error (`public_diff: HashMap::new()`), so nothing an earlier
+      apply returned survives a later apply's refusal; only the cycles charged
+      differ. `a_refusal_in_a_later_apply_discards_an_earlier_write` holds that
+      on a real chain: a re-registration writes the feed shard in its second
+      apply and is refused `PairChanged` in its third. @diogofriggo on #99.
 
 12. **The gas limit is sized to the call** (Jos, 2026-10-01). The declared limit
     is also a cap per block: a block admits a transaction only while the gas it
     has already charged plus that limit fits 10,000,000. A flat 8,000,000 let
     one submission into a block. `kanon_sdk::call::submission_gas` declares
-    150,000 plus 650,000 per registered signer (3,400,000 for five), and
+    320,000 plus 650,000 per registered signer (3,570,000 for five), and
     `ADMIN_GAS`, 1,000,000, covers every other call.
     `the_submission_gas_covers_every_roster_a_feed_may_register` measures every
-    roster size from one to twelve and holds the declared figure above the cost
-    and within a quarter of it. `[chain] gas_limit` and `--gas-limit` remain as
-    overrides.
+    roster size from one to twelve, each with its payload padded to
+    `MAX_PAYLOAD_BYTES`, and holds the declared figure above the cost and within
+    a quarter of it. The base carries that padding because the payload's length
+    is not the roster's to bound: unsigned metadata pads it without a key, at
+    about 150,000 whatever the roster, which at a base of 150,000 left a
+    one-signer submission 817,982 against 800,000 declared (@diogofriggo on
+    #99). Not clamped to the cap: past it the sequencer refuses at the door,
+    where a clamp would admit it under-declared and charge it in full.
+    `[chain] gas_limit` and `--gas-limit` remain as overrides.
 
 ## Consequences
 

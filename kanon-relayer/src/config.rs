@@ -313,11 +313,11 @@ const DERIVED_RETRY_MAX_CEILING_MS: u64 = 60_000;
 
 /// Thresholds for the balance the daemon submits from.
 ///
-/// Optional in full, and off when absent. There is no default, because there is
-/// no unit to pick one in: no fee schedule exists at the pinned LEZ to size a
-/// threshold against, so any number here would be invented to look responsible
-/// and would page an operator about a balance nothing consumes. See
-/// [`crate::wallet`].
+/// Optional in full, and off when absent. There is no default, because what a
+/// round spends depends on the cadence, the roster and the base fee, which move
+/// independently: a number picked here would page one operator every hour and
+/// never warn another. `RELAYER.md` says how to size it from the daemon's own
+/// balance log. See [`crate::wallet`].
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Wallet {

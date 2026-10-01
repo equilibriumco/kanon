@@ -393,7 +393,7 @@ bedrock_up() {
   if ! bedrock_producing; then
     log "bedrock answers but made no block in ${BEDROCK_BLOCK_TIMEOUT}s; restarting it once"
     bedrock_log_tail
-    ( cd "$dir" && docker compose down && docker compose up -d )
+    ( cd "$dir" && docker compose down && docker compose up -d --build )
     bedrock_producing || {
       bedrock_log_tail
       die "bedrock made no block in ${BEDROCK_BLOCK_TIMEOUT}s, twice"

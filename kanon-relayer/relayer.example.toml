@@ -87,9 +87,9 @@ program_id = "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7"
 # The most cycles a submission may run, for every feed. LEZ v0.3 charges gas
 # as cycles and refuses a transaction without a limit. Leave it unset: each
 # submission then declares what its feed's roster needs, about 650000 per
-# signer (3400000 for five), because the limit is also what a block reserves
+# signer plus 320000 (3570000 for five), because the limit is also what a block reserves
 # and what running out of gas is charged. At most 10000000.
-# gas_limit = 3400000
+# gas_limit = 3570000
 
 [triggers]
 # Submit at least this often, whatever the price does.

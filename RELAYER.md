@@ -28,6 +28,11 @@ the daemon **looks**, and it is what paces the loop. Two numbers on purpose:
 While the two were one value, the deviation threshold was configuration the code
 could not act on.
 
+Keep `poll_ms` above the time a submission takes to land in a block, about two
+blocks. The daemon remembers nothing between rounds, so one that runs first
+reads the old price and submits again; the daemon warns at startup below 30
+seconds (`poll_shorter_than_inclusion`).
+
 Omit `poll_ms` and it is a quarter of the heartbeat. That costs four times the
 bandwidth — each poll is the 1.8 MB every gateway serves, whatever you asked for
 — and it is the price of the deviation threshold doing anything at all. Set it
@@ -172,7 +177,8 @@ Off unless `[signer]` is configured. See **Submitting, and how to turn it on**.
 | `submission_key_invalid` | The key file's 32 bytes are not a secp256k1 scalar. | Generate a real key. |
 | `submission_instruction_malformed` | The instruction would not encode. | A bug here, not a configuration error. |
 | `submission_envelope_malformed` | The transaction would not encode. | As above. |
-| `feed_paused` | A submission was due and the feed is paused on chain, so nothing was sent. | Nothing, unless the pause is a mistake: `kanon` has no unpause, and the admin unpauses with the SDK's `unpause_feed`. Not sent because the program would refuse it and LEZ charges for a refused transaction. |
+| `feed_paused` | A submission was due and the feed is paused on chain, so nothing was sent. | Nothing, unless the pause is a mistake: the admin runs `kanon unpause <feed>`. Not sent because the program would refuse it and LEZ charges for a refused transaction. |
+| `poll_shorter_than_inclusion` | Said once at startup: a `[signer]` is configured and `poll_ms` is under 30 seconds, which is shorter than a submission can take to land in a block. | Nothing is wrong, but the daemon remembers nothing between rounds, so a round that runs before the last submission landed submits again: twice per heartbeat, both paid. Raise `poll_ms` if that matters. |
 | `feed_not_registered` | A submission was due and the feed account holds no registration. | `kanon register` the feed, or check `program_id`. |
 | `feed_retired` | A submission was due and the feed was deregistered. | Register it again, or remove it from the configuration. |
 | `feed_account_undecodable` | The aggregator's shard of the feed account holds bytes that are not a registration. | Check `program_id`. |
@@ -282,19 +288,21 @@ the most cycles it may run, and a `max_fee` sized by the LEZ wallet's own rule.
 
 ```toml
 [chain]
-# gas_limit = 3400000   # unset by default; at most 10000000
+# gas_limit = 3570000   # unset by default; at most 10000000
 ```
 
 Gas is cycles, one for one. **Unset, each submission declares what its feed's
-roster needs**: 150,000 plus 650,000 per registered signer, so 3,400,000 for
-five and 7,950,000 for twelve, the most a feed may register. A submission
+roster needs**: 320,000 plus 650,000 per registered signer, so 3,570,000 for
+five and 8,120,000 for twelve, the most a feed may register. The 320,000
+covers a payload padded to the longest the decoder reads, which costs the
+same whatever the roster. A submission
 costs about 605,000 per signer (3.1M for five, `COSTS.md`), and
 `methods/tests/phases.rs` holds the declared figure above the measured one for
 every roster size. Set `gas_limit` only to override it for every feed.
 
 Sized rather than fixed because the limit counts twice. A block admits a
 transaction only while the gas it has already charged plus that transaction's
-declared limit fits 10,000,000, so a five-signer submission at 3,400,000 leaves
+declared limit fits 10,000,000, so a five-signer submission at 3,570,000 leaves
 room for two more where a flat 8,000,000 would leave room for none. And a
 transaction that runs out of gas, or panics, is charged the whole limit.
 

@@ -78,7 +78,7 @@ pub const EMPTY_ENVELOPE_BYTES: usize =
 /// length with unsigned metadata measures 7,470,126 gas against 7,317,659
 /// unpadded, so the whole 32 KiB costs about 152,000, and
 /// `the_longest_payload_a_full_roster_may_send_fits_as_well` holds the padded
-/// case under the 7,950,000 a full roster's submission declares.
+/// case under the 8,120,000 a full roster's submission declares.
 ///
 /// It is not a tight fit for anything real: RedStone's own payloads run to
 /// hundreds of bytes per feed.

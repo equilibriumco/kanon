@@ -342,6 +342,11 @@ const CHAIN_PHASE_SHARE: u32 = 4;
 /// surfaces within a few minutes of a heartbeat.
 const REFUSALS_BEFORE_STOPPING: u32 = 3;
 
+/// A poll shorter than this can run before the last round's submission is in
+/// a block. Blocks land every ten to fifteen seconds on a v0.3 sequencer, and a
+/// submission waits for one; this is two of them.
+const POLL_SHORTER_THAN_INCLUSION_MS: u64 = 30_000;
+
 /// The daemon, holding what an operator configured.
 #[derive(Debug, Clone)]
 pub struct Relayer {
@@ -1213,6 +1218,18 @@ impl Relayer {
             deviation_bps = self.config.triggers.deviation_bps,
             "relayer started"
         );
+        if self.config.signer.is_some() && self.config.poll_ms() < POLL_SHORTER_THAN_INCLUSION_MS {
+            // The daemon remembers nothing between rounds, so a round that
+            // runs before the last submission is in a block reads the old
+            // price and submits again. Harmless -- the second carries a newer
+            // round and executes -- and paid for twice.
+            tracing::warn!(
+                poll_ms = self.config.poll_ms(),
+                reason = "poll_shorter_than_inclusion",
+                "poll_ms is shorter than a submission can take to land in a block, so a \
+                 submission can be sent twice per heartbeat"
+            );
+        }
 
         // An explicit deadline rather than a `tokio::interval`, and the reason is
         // the whole of M4-05. An interval schedules its next tick before the round
