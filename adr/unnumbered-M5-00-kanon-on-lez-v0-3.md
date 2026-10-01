@@ -2,7 +2,7 @@
 
 - **Status**: accepted
 - **Milestone**: M5, task M5-00
-- **Requirements**: F1, F5, F6, F8, F9, U2, U4, U5, U6, U7, SEC2, P1–P3
+- **Requirements**: F1, F5, F6, F8, F9, U2, U4, U5, U6, U7, SEC1, SEC2, P1–P3
 - **Artefacts**: `aggregator-program/src/program.rs`, `reference-consumers/*/src/program.rs`,
   `verifier-core::verify_feed_as_signed`, `kanon-chain/src/submit.rs`, `e2e/`
 
@@ -76,10 +76,30 @@ SPEL has no v0.3 support. The code is authoritative where the LIP specification 
    - Freezing is one-way, which is why the header starts mutable rather than
      immutable.
 
+10. **A feed's roster is at most twelve, and so is a payload's package count**
+    (Jos, 2026-10-01). `MAX_SIGNERS` and `MAX_RECOVERIES` were 32, a figure set
+    against v0.2's 33,554,432-cycle budget. A roster must hold every signer the
+    feed's service publishes from, because ADR 15 refuses a package from anyone
+    outside it, so a full roster is the largest honest payload. At 32 that
+    measured 19,417,652 gas, past v0.3's 10,000,000 cap; at twelve it is
+    7,317,661, and 7,470,128 padded to `MAX_PAYLOAD_BYTES`, both under the
+    8,000,000 a submission declares by default
+    (`the_largest_roster_a_feed_may_register_fits_the_gas_a_submission_declares`,
+    `the_longest_payload_a_full_roster_may_send_fits_as_well`).
+    - `MAX_RECOVERIES` is `MAX_SIGNERS` now, held by a compile-time assertion:
+      fewer would refuse a full roster.
+    - `redstone-primary-prod` signs every feed with five. A service with more
+      than twelve cannot be registered whole, and a narrower roster refuses its
+      payloads until a submitter keeps only the roster's packages, which nothing
+      does yet. That is the revisit trigger.
+    - The stack buffers sized by `MAX_SIGNERS` shrank, which moved the component
+      table by tens of cycles a row and a submission's plan by about 2,500.
+
 ## Consequences
 
 - Measured on LEZ v0.3 (`methods/tests/phases.rs`):
-  - a submission is 3.09M cycles over five signers, down from 3.48M on v0.2
+  - a submission is 3.09M cycles over five signers, down from 3.48M on v0.2,
+    and at most 7.47M from the largest roster a feed may register
   - an aggregator-read settlement is 71k, against 3.11M for a pull settlement
 - Both modes run end to end on a v0.3 sequencer (`e2e/`), including the relayer's own
   signed submission and the CLI's six commands.

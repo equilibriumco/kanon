@@ -71,24 +71,23 @@ pub const EMPTY_ENVELOPE_BYTES: usize =
 /// Not a framing rule: a longer payload can be perfectly well formed. It is a
 /// cost rule, and the only one this crate is in a position to state.
 ///
-/// Getting a payload into guest memory costs about 113 cycles per byte, before
-/// any verification and before this function is called. LEZ allows 33,554,432
-/// cycles in a public transaction and `MAX_RECOVERIES` bounds verification at
-/// about 19.4M of them, which leaves roughly 125 KB of payload before the two
-/// together exhaust the budget -- with nothing left for the program doing the
-/// verifying. 32 KiB is a third of that: the read costs about 3.7M cycles, the
-/// pair comes to 69% of the budget, and the remaining 31% belongs to the caller.
+/// Set on LEZ v0.2, where reading a payload into guest memory cost about 113
+/// cycles a byte: 32 KiB was a third of what the budget left after
+/// verification (ADR 26). On v0.3 the read is far cheaper. A submission from
+/// a full roster of [`MAX_SIGNERS`](crate::feed::MAX_SIGNERS) padded to this
+/// length with unsigned metadata measures 7,470,128 gas against 7,317,661
+/// unpadded, so the whole 32 KiB costs about 152,000, and
+/// `the_longest_payload_a_full_roster_may_send_fits_as_well` holds the padded
+/// case under the 8,000,000 a submission declares by default.
 ///
-/// It is not a tight fit for anything real. RedStone's own payloads run to
-/// hundreds of bytes per feed, so this admits a bundle of ten feeds at twenty
-/// signers each and then some.
+/// It is not a tight fit for anything real: RedStone's own payloads run to
+/// hundreds of bytes per feed.
 ///
-/// **The read is not refundable.** LEZ reads a program's whole instruction data
-/// before the program's first instruction (`lee_core`'s `read_lee_inputs`), so
-/// by the time this check runs the cycles are already spent. What the limit is
+/// **The read is not refundable.** The program reads its whole instruction data
+/// before this check runs, so the cycles are already spent. What the limit is
 /// for is the caller: a payload above it is one Kanon will not verify, which is
 /// what lets a relayer, an aggregator or a sequencer refuse it earlier, where
-/// refusing is still free. See ADR 26.
+/// refusing is still free.
 pub const MAX_PAYLOAD_BYTES: usize = 32 * 1024;
 
 /// Why a payload could not be decoded.

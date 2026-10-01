@@ -564,6 +564,8 @@ tasks = ["M2-02", "M2-19", "M3-06", "M3-08", "M3-10"]
 implemented_in = ["m0/lez-probe", "reference-consumers/pull/src/lib.rs", "methods/tests/phases.rs"]
 verified_by = [
   "test:every_operation_fits_one_transaction_with_room_to_spare",
+  "test:the_largest_roster_a_feed_may_register_fits_the_gas_a_submission_declares",
+  "test:the_longest_payload_a_full_roster_may_send_fits_as_well",
   "test:each_operation_costs_what_costs_md_publishes",
   "test:the_pull_path_verifies_and_settles_across_a_real_sequencer",
   "test:a_3_of_n_update_leaves_ample_budget_headroom",
@@ -572,7 +574,7 @@ verified_by = [
   "test:the_push_path_verifies_and_publishes_across_a_real_sequencer",
   "doc:m0/M0-report.pdf",
 ]
-note = "Push: `submit_price` verifies and publishes in one transaction. Pull: `settle` verifies and fills in one. On v0.3 a transaction may spend at most 10,000,000 gas, one per cycle. The phase table (`methods/tests/phases.rs`, `COSTS.md`) puts a five-signer update at 3,093,650 and a five-signer pull settlement at 3,105,581, and `every_operation_fits_one_transaction_with_room_to_spare` holds every measured operation under half the cap; both run across a v0.3 sequencer. **Open: the ceiling no longer fits.** `MAX_RECOVERIES` is 32 and a payload at it measured 59% of v0.2's 33,554,432-cycle budget, about 19.8M, so on v0.3 it runs out of gas; at about 604,000 cycles a package, roughly fifteen packages for one feed is the most that fits. `the_most_a_payload_can_cost_still_fits_in_one_transaction` still asserts against the v0.2 budget and passes. ADR 26's 32 KiB payload limit is the other bound and is not re-measured on v0.3."
+note = "Push: `submit_price` verifies and publishes in one transaction. Pull: `settle` verifies and fills in one. On v0.3 a transaction may spend at most 10,000,000 gas, one per cycle, and the relayer and the CLI declare 8,000,000 by default. The phase table (`methods/tests/phases.rs`, `COSTS.md`) puts a five-signer update at 3,091,167 and a five-signer pull settlement at 3,103,033, and `every_operation_fits_one_transaction_with_room_to_spare` holds every measured operation under half the cap; both run across a v0.3 sequencer. The ceiling is the roster: every registered signer can send a package and each costs a recovery, so the largest honest submission is a full roster. `MAX_SIGNERS` and `MAX_RECOVERIES` are twelve (ADR M5-00:01, decision 10), and a full roster measures 7,317,661, or 7,470,128 padded to the 32 KiB payload limit, both asserted under the 8,000,000 default. At milestone4's 32 it measured 19,417,652 and could not have been submitted. A service signing with more than twelve cannot be served until a submitter keeps only the roster's packages."
 [[row]]
 id = "P2"
 status = "partial"
@@ -597,7 +599,7 @@ verified_by = [
   "doc:m0/M0-report.pdf",
   "doc:COSTS.md",
 ]
-note = "Every published figure is asserted by exact equality in CI. Two tables. The component table (`methods/tests/cost.rs`) splits a verification into decode, keccak256, recovery, the signer-set check and a named remainder, over payloads RedStone published; recovery is 95.85% of a three-signer update, and the table is unchanged on v0.3 because `verifier-core` is. The phase table (`methods/tests/phases.rs`) is what v0.3 bills: each operation's plan and applies, run in the zkVM with the call frames LEZ writes -- a submission's first write and update, a registration, and a settlement in each mode -- pinned to `COSTS.md` by `each_operation_costs_what_costs_md_publishes` and `the_phase_table_is_reproducible`. The v0.2 per-transaction figures (M2-18, M3-08, M3-10) stay in `COSTS.md` as the milestone4 record. M5-07 is the task still open on this row."
+note = "Every published figure is asserted by exact equality in CI. Two tables. The component table (`methods/tests/cost.rs`) splits a verification into decode, keccak256, recovery, the signer-set check and a named remainder, over payloads RedStone published; recovery is 95.97% of a three-signer update, and the code that asserts the table prints it, share table included. It moved by tens of cycles a row at M5-00, when `MAX_SIGNERS` fell to twelve and the buffers it sizes shrank. The phase table (`methods/tests/phases.rs`) is what v0.3 bills: each operation's plan and applies, run in the zkVM with the call frames LEZ writes -- a submission's first write and update, a registration, and a settlement in each mode -- pinned to `COSTS.md` by `each_operation_costs_what_costs_md_publishes` and `the_phase_table_is_reproducible`. The v0.2 per-transaction figures (M2-18, M3-08, M3-10) stay in `COSTS.md` as the milestone4 record. M5-07 is the task still open on this row."
 
 [[row]]
 id = "P3"
@@ -609,7 +611,7 @@ verified_by = [
   "test:a_precompile_addresses_almost_all_of_verification",
   "doc:m0/M0-report.pdf",
 ]
-note = "`COSTS.md` publishes the delta per mode as a function of `c`, the unmeasured cost of one call into a precompile, at zero and at both ends of M0's 1,000 to 10,000 band, because a single figure would rest on a parameter nobody has measured (`[M3-09:01]`). A precompile removes signature recovery and keccak256, the same 3,010,270 cycles per five-package verification in either mode; what differs is frequency. A pull consumer verifies on every read and collects the saving per read; a push consumer never verifies, so the saving lands on the aggregator's update instead. For payloads shaped like the captured ones, recovery is 97.10% of what is removed, so ECDSA is the primitive worth building first. Those are `verifier-core` figures, which v0.3 did not change; the transaction-level ratios were measured on v0.2 and are not yet redone against the v0.3 phase table. Open: the per-chain reference points, M5-07."
+note = "`COSTS.md` publishes the delta per mode as a function of `c`, the unmeasured cost of one call into a precompile, at zero and at both ends of M0's 1,000 to 10,000 band, because a single figure would rest on a parameter nobody has measured (`[M3-09:01]`). A precompile removes signature recovery and keccak256, 3,010,240 cycles per five-package verification in either mode; what differs is frequency. A pull consumer verifies on every read and collects the saving per read; a push consumer never verifies, so the saving lands on the aggregator's update instead. For payloads shaped like the captured ones, recovery is 97.10% of what is removed, so ECDSA is the primitive worth building first. `a_precompile_addresses_almost_all_of_verification` asserts the shares against the current component table; the band and the transaction-level ratios in `COSTS.md` were computed on v0.2 and are not yet redone against the v0.3 phase table. Open: the per-chain reference points, M5-07."
 
 # ------------------------------------------------------------------ Supportability
 

@@ -286,11 +286,21 @@ gas_limit = 8000000   # the default; at most 10000000
 ```
 
 Gas is cycles, one for one. A submission over five signers runs about 3.1M, and
-the default leaves room for a larger roster; what is charged is what ran, and the
-limit only sizes the reservation. A submission that runs out of gas **reverts
-and still pays**, which is why the daemon reads the registration first and does
-not send to a paused or retired feed. A value outside `1..=10000000` is refused
-at load: above it no block can run the transaction, and zero runs nothing.
+the largest roster a feed may register, twelve, about 7.3M (`COSTS.md`); the
+default covers both. A submission that succeeds is charged what it ran. **A
+submission the program refuses is charged the whole `gas_limit`**: Kanon's
+programs refuse by panicking, and LEZ charges a panic, like running out of gas,
+everything the transaction declared. That is why the daemon reads the
+registration first and does not send to a paused or retired feed.
+
+The limit also decides how many submissions share a block, because a block
+admits a transaction only while the gas it has already charged plus that
+transaction's declared limit fits 10,000,000. At the default, one submission
+fits a block. A lower `gas_limit` makes a refusal cheaper and lets more
+submissions in, and must stay above what the feed's roster costs: about 605,000
+per registered signer plus about 100,000. A value outside `1..=10000000` is
+refused at load: above it no block can run the transaction, and zero runs
+nothing.
 
 **Each due feed costs one more read.** A submission carries the feed's
 registration, so a round reads the feed account once a feed is both due and
@@ -302,7 +312,7 @@ sequencer load worth sizing for; on a round where nothing is due it is nothing.
 registration is read when the round decides, and checked when the transaction
 executes. If the admin rotates the signer set, pauses or retires the feed in
 between, the program refuses the submission (107, or 103 or 106) and LEZ
-charges for it anyway. Expect one such refusal per feed per change; the next
+charges the whole `gas_limit` for it. Expect one such refusal per feed per change; the next
 round reads the new registration and carries on.
 
 The signer's account needs a balance for any of this to happen, which is what

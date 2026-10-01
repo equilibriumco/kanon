@@ -26,6 +26,11 @@ use verifier_core::decode::{EMPTY_ENVELOPE_BYTES, REDSTONE_MARKER};
 #[path = "../../verifier-core/tests/support/vectors.rs"]
 mod vectors;
 
+#[path = "support/lez.rs"]
+mod lez;
+
+use lez::MAX_GAS;
+
 use vectors::Vector;
 
 const PROGRAM: AccountId = AccountId::new([7; 32]);
@@ -160,9 +165,17 @@ fn registration(v: &Vector) -> aggregator_program::FeedAccount {
 
 /// A submission of `payload`; `published` is what the price account held.
 fn submission(v: &Vector, payload: Vec<u8>, published: Option<u64>) -> Phases {
+    submission_against(&registration(v), payload, published)
+}
+
+/// A submission of `payload` to the feed `stored` registers.
+fn submission_against(
+    stored: &aggregator_program::FeedAccount,
+    payload: Vec<u8>,
+    published: Option<u64>,
+) -> Phases {
     use aggregator_program::{feed_account_id, price_account_id, try_plan, Instruction};
 
-    let stored = registration(v);
     let feed = feed_account_id(&PROGRAM, &stored.feed_id);
     let price = price_account_id(&PROGRAM, &feed);
     let instruction = Instruction::SubmitPrice {
@@ -401,18 +414,15 @@ fn measured() -> Vec<(&'static str, Phases)> {
 const PUBLISHED: [(&str, u64, &[u64]); 6] = [
     (
         "submit, first write, 5 signers",
-        3_065_922,
+        3_063_439,
         &[15_652, 8_949],
     ),
-    ("submit, update, 5 signers", 3_065_922, &[15_652, 12_076]),
-    ("submit, update, 3 signers", 1_857_011, &[15_652, 12_076]),
+    ("submit, update, 5 signers", 3_063_439, &[15_652, 12_076]),
+    ("submit, update, 3 signers", 1_854_577, &[15_652, 12_076]),
     ("register a feed", 28_707, &[8_520, 11_699, 7_280]),
-    ("pull settle, 5 signers", 3_073_892, &[14_224, 17_465]),
+    ("pull settle, 5 signers", 3_071_344, &[14_224, 17_465]),
     ("aggregator-read settle", 32_858, &[14_200, 13_305, 10_439]),
 ];
-
-/// The most gas a transaction may declare (`MAX_GAS_EXEC`).
-const MAX_GAS: u64 = 10_000_000;
 
 #[test]
 fn each_operation_costs_what_costs_md_publishes() {
@@ -452,4 +462,91 @@ fn the_phase_table_is_reproducible() {
             phases.total()
         );
     }
+}
+
+/// The gas the relayer and the CLI declare for a submission unless told
+/// otherwise (`kanon-relayer`'s and `kanon-cli`'s `DEFAULT_GAS_LIMIT`).
+const DEFAULT_GAS_LIMIT: u64 = 8_000_000;
+
+/// A payload from the largest roster a feed may register, every signer
+/// signing, against a feed registered with that roster.
+fn a_full_roster_submission() -> Phases {
+    a_full_roster_submission_padded_to(0)
+}
+
+/// The same, with unsigned metadata making the payload `len` bytes long, or
+/// none when `len` is 0.
+fn a_full_roster_submission_padded_to(len: usize) -> Phases {
+    use verifier_core::feed::MAX_SIGNERS;
+    use verifier_core::test_support::{address_of, signing_key, PayloadBuilder};
+
+    let timestamp_ms = 1_750_000_000_000;
+    let mut value = [0u8; 32];
+    value[24..].copy_from_slice(&6_000_000_000_000_u64.to_be_bytes());
+    let keys: Vec<_> = (1..=u8::try_from(MAX_SIGNERS).expect("fits"))
+        .map(signing_key)
+        .collect();
+    let signed = || {
+        keys.iter().fold(PayloadBuilder::default(), |builder, key| {
+            builder.signed_package(key, &[(b"BTC", &value)], timestamp_ms)
+        })
+    };
+    let bare = signed().build().len();
+    let payload = if len == 0 {
+        signed().build()
+    } else {
+        signed().metadata(&vec![0xAA; len - bare]).build()
+    };
+    assert!(
+        len == 0 || payload.len() == len,
+        "padded to {}",
+        payload.len()
+    );
+    let mut feed_id = [0u8; 32];
+    feed_id[..3].copy_from_slice(b"BTC");
+    let stored = aggregator_program::FeedAccount {
+        feed_id,
+        base_asset: [0xB7; 32],
+        quote_asset: [0x05; 32],
+        decimals: 8,
+        max_age_ms: 60_000,
+        signers: keys.iter().map(|key| address_of(key).0).collect(),
+        threshold: 3,
+        paused: false,
+    };
+    submission_against(&stored, payload, Some(timestamp_ms - 1))
+}
+
+#[test]
+fn the_largest_roster_a_feed_may_register_fits_the_gas_a_submission_declares() {
+    let phases = a_full_roster_submission();
+    println!(
+        "full roster ({} signers): plan {}, applies {:?}, total {}",
+        verifier_core::feed::MAX_SIGNERS,
+        phases.plan,
+        phases.applies,
+        phases.total()
+    );
+    assert!(
+        phases.total() < DEFAULT_GAS_LIMIT,
+        "a submission from every signer a feed may register costs {}, over the {} a \
+         submission declares by default and the {} a transaction may declare at most",
+        phases.total(),
+        DEFAULT_GAS_LIMIT,
+        MAX_GAS
+    );
+}
+
+/// The same roster at the longest payload the decoder reads, the rest of it
+/// unsigned metadata: the most a submission that verifies can cost.
+#[test]
+fn the_longest_payload_a_full_roster_may_send_fits_as_well() {
+    let phases = a_full_roster_submission_padded_to(verifier_core::decode::MAX_PAYLOAD_BYTES);
+    assert!(
+        phases.total() < DEFAULT_GAS_LIMIT,
+        "a full roster padded to MAX_PAYLOAD_BYTES costs {}, over the {} a submission \
+         declares by default",
+        phases.total(),
+        DEFAULT_GAS_LIMIT
+    );
 }
