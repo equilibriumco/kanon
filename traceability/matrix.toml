@@ -688,11 +688,11 @@ note = "Submitted through the logos-docs doc-packet template. The push-versus-pu
 
 [[row]]
 id = "S6"
-status = "planned"
+status = "partial"
 tasks = ["M5-05"]
-implemented_in = []
-verified_by = []
-note = ""
+implemented_in = ["doc-packets/cli.md"]
+verified_by = ["doc:doc-packets/cli.md", "test:the_cli_registers_submits_reads_and_retires", "test:every_command_is_documented_and_nothing_else_is"]
+note = "`doc-packets/cli.md` is the operator and user journey on logos-docs' doc-packet template: a local sequencer, deploying with LEZ's wallet, `kanon init`, registering BTC against RedStone's roster, a submission from the live gateway, `query`, `dry-run`, the relayer, and pausing. Every output in it was captured on a LEZ v0.3 sequencer, with RedStone's own signatures. Partial until it is filed with logos-docs, and until the testnet deployment (M5-01) gives it a runtime target other than local."
 
 [[row]]
 id = "S7"
