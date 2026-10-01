@@ -1447,6 +1447,7 @@ dependencies = [
  "borsh",
  "hex",
  "kanon-clock",
+ "kanon-sdk",
  "lee_core",
  "reference-consumer-aggregator-read",
  "reference-consumer-pull",

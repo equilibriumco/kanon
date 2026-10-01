@@ -533,29 +533,36 @@ pub fn try_apply(effect: Effect, shard: &[u8]) -> Result<Option<Vec<u8>>, Refusa
     }
 }
 
-/// The guest's plan: [`try_plan`], with a refusal failing the transaction.
+/// The exit code the guest halts with when it refuses: the refusal's code
+/// divided by 100, which is the block it belongs to, and never zero.
 ///
-/// # Panics
-///
-/// On any refusal, with `pull:<code>` and the cause in the message.
-pub fn plan(input: &PlanInput, instruction: Instruction, genesis: &[u8; 32]) -> Plan {
-    try_plan(input, instruction, genesis)
-        .unwrap_or_else(|refusal| panic!("pull:{} {refusal}", refusal.code()))
-}
-
-/// The guest's apply: [`try_apply`], with a refusal failing the transaction.
-///
-/// # Panics
-///
-/// On any refusal, with `pull:<code>` and the cause in the message.
+/// A refusal ends the run with `env::exit` rather than a panic because LEZ v0.3
+/// charges the two differently: a non-zero exit pays the cycles it ran, a panic
+/// pays the transaction's whole declared gas limit. An exit code is a `u8` and
+/// the codes are not, so the guest logs the whole code beside it as
+/// `pull:<code> <cause>`; the exit code is what LEZ's own error reports
+/// ("Program exited with non-zero code ...").
 #[must_use]
-pub fn apply(effect: Effect, shard: &[u8]) -> Option<Vec<u8>> {
-    try_apply(effect, shard).unwrap_or_else(|refusal| panic!("pull:{} {refusal}", refusal.code()))
+pub fn exit_code(code: u32) -> u8 {
+    match u8::try_from(code / 100) {
+        Ok(0) => 1,
+        Ok(hundred) => hundred,
+        Err(_) => u8::MAX,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_exits_with_its_hundred_and_never_with_zero() {
+        assert_eq!(exit_code(107), 1);
+        assert_eq!(exit_code(1409), 14);
+        assert_eq!(exit_code(2109), 21);
+        assert_eq!(exit_code(99), 1, "an exit of zero would read as success");
+        assert_eq!(exit_code(u32::MAX), u8::MAX);
+    }
     use pull_lib::{BackendError, ConfigError, DecodeError, VerifyError};
 
     fn trust() -> FeedTrust {

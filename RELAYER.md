@@ -282,15 +282,31 @@ the most cycles it may run, and a `max_fee` sized by the LEZ wallet's own rule.
 
 ```toml
 [chain]
-gas_limit = 8000000   # the default; at most 10000000
+# gas_limit = 3400000   # unset by default; at most 10000000
 ```
 
-Gas is cycles, one for one. A submission over five signers runs about 3.1M, and
-the default leaves room for a larger roster; what is charged is what ran, and the
-limit only sizes the reservation. A submission that runs out of gas **reverts
-and still pays**, which is why the daemon reads the registration first and does
-not send to a paused or retired feed. A value outside `1..=10000000` is refused
-at load: above it no block can run the transaction, and zero runs nothing.
+Gas is cycles, one for one. **Unset, each submission declares what its feed's
+roster needs**: 150,000 plus 650,000 per registered signer, so 3,400,000 for
+five and 7,950,000 for twelve, the most a feed may register. A submission
+costs about 605,000 per signer (3.1M for five, `COSTS.md`), and
+`methods/tests/phases.rs` holds the declared figure above the measured one for
+every roster size. Set `gas_limit` only to override it for every feed.
+
+Sized rather than fixed because the limit counts twice. A block admits a
+transaction only while the gas it has already charged plus that transaction's
+declared limit fits 10,000,000, so a five-signer submission at 3,400,000 leaves
+room for two more where a flat 8,000,000 would leave room for none. And a
+transaction that runs out of gas, or panics, is charged the whole limit.
+
+A submission the program **refuses** is charged what it ran, not the limit:
+Kanon's programs refuse with a non-zero exit, which LEZ meters, rather than a
+panic, which it does not. The refusal's code is in the sequencer's log as
+`kanon:<code> <cause>`, and LEZ reports the exit code, the code divided by 100.
+The daemon still reads the registration first and does not send to a paused or
+retired feed, because a refusal is not free either.
+
+A value outside `1..=10000000` is refused at load: above it no block can run the
+transaction, and zero runs nothing.
 
 **Each due feed costs one more read.** A submission carries the feed's
 registration, so a round reads the feed account once a feed is both due and
@@ -302,7 +318,7 @@ sequencer load worth sizing for; on a round where nothing is due it is nothing.
 registration is read when the round decides, and checked when the transaction
 executes. If the admin rotates the signer set, pauses or retires the feed in
 between, the program refuses the submission (107, or 103 or 106) and LEZ
-charges for it anyway. Expect one such refusal per feed per change; the next
+charges what the refusal ran. Expect one such refusal per feed per change; the next
 round reads the new registration and carries on.
 
 The signer's account needs a balance for any of this to happen, which is what

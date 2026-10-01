@@ -529,6 +529,40 @@ async fn the_push_path_verifies_and_publishes_across_a_real_sequencer() {
     .await;
     assert_eq!(by_the_relayer.price, expected_price(BTC_SECOND_VALUE));
 
+    // A refusal pays for what it ran, not for what it declared (ADR M5-00:01,
+    // decision 11). The submission names its accounts the wrong way round,
+    // which `plan` refuses before verifying anything, at a few hundred thousand
+    // cycles at most. Had the program panicked, LEZ would have charged the
+    // whole declared limit; a tenth of it is the line between the two, and the
+    // base fee cannot move tenfold in the blocks between.
+    let mut misordered = kanon_sdk::call::submit_price(
+        &chain.program,
+        btc_registered,
+        signed_payload(btc, chain_now_past(relayer_round).await, BTC_SECOND_VALUE),
+    );
+    misordered.accounts.reverse();
+    let base_fee = chain::base_fee_exec().await;
+    let nonce_before = chain::nonces(&[chain.admin]).await;
+    let balance_before = chain::balance(chain.admin).await;
+    send_call(chain.program, &misordered).await;
+    assert_eq!(
+        chain::nonces(&[chain.admin]).await[0].0,
+        nonce_before[0].0 + 1,
+        "the refused submission was not included and executed: its signer's nonce did not move"
+    );
+    let charged = balance_before - chain::balance(chain.admin).await;
+    let whole_limit = u128::from(chain::GAS_LIMIT) * u128::from(base_fee);
+    assert!(
+        charged > 0 && charged * 10 < whole_limit,
+        "the refusal was charged {charged}, against {whole_limit} for the whole declared \
+         limit: a refusal that panics instead of exiting pays all of it"
+    );
+    assert_eq!(
+        decode::<OraclePriceAccount>(&shard_now(chain.program, price_of(&chain, btc)).await),
+        Some(by_the_relayer),
+        "a refused submission moved the price"
+    );
+
     // And U3's own half: the six `kanon` commands, against this chain.
     the_cli_registers_submits_reads_and_retires(&chain).await;
 }

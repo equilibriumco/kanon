@@ -54,33 +54,43 @@ impl AssetPair {
 
 /// The most signers one feed may configure.
 ///
-/// A real limit rather than a guard: it sizes three fixed stack buffers
-/// `verify_feed` walks with — `reported` (`[Option<Value>; 32]`, 1,056 bytes)
-/// and `collected` (`[Value; 32]`, 1,024 bytes), about 2 KB in one frame — which
-/// is how the threshold runs
-/// without an allocator. `collected` exists only because `median` takes
-/// `&mut [Value]` while `reported` holds `Option<Value>`; sorting `reported` in
-/// place would remove it and save a kilobyte of guest stack, and is deliberately
-/// left for later rather than folded in here. RedStone caps at 255 and live
-/// feeds run ten to twenty, so this leaves headroom. Raising it costs stack and
-/// nothing else.
-pub const MAX_SIGNERS: usize = 32;
+/// Set by what one transaction can pay for, not by the guest's stack. A feed's
+/// roster has to hold every signer its service publishes from, because a
+/// package from anyone outside it refuses the payload (ADR 15), so a full
+/// roster is also the largest honest payload -- one package per signer -- and
+/// each package costs a signature recovery, about 604,000 cycles. On LEZ v0.3 a
+/// transaction may spend at most 10,000,000 gas, one per cycle, and the same
+/// figure caps a block. Twelve signers measure 7,317,659 for a whole
+/// submission and declare 7,950,000 (`kanon_sdk::call::submission_gas`), which
+/// `the_largest_roster_a_feed_may_register_fits_the_gas_a_submission_declares`
+/// asserts, leaving a fifth of the block to everyone else; fifteen is the most
+/// whose declared gas would fit a transaction at all. ADR M5-00:01, decision 10.
+///
+/// `redstone-primary-prod` publishes every feed from five (`FEEDS.md`). A
+/// service with more than twelve cannot be registered whole, and a roster that
+/// is a subset of one refuses its payloads, until a submitter keeps only the
+/// roster's packages -- which nothing here does yet.
+///
+/// It also sizes the two fixed stack buffers `verify_feed` walks with,
+/// `reported` (`[Option<Value>; 12]`) and `collected` (`[Value; 12]`), which is
+/// how the threshold runs without an allocator.
+pub const MAX_SIGNERS: usize = 12;
 
 /// How many packages carrying the requested feed will be recovered before the
 /// payload is refused.
 ///
-/// Separate from [`MAX_SIGNERS`] because it is bounded by a different thing.
-/// `MAX_SIGNERS` costs guest stack; this costs the transaction. A recovery is
-/// about 585,000 cycles and LEZ allows 33,554,432 in a public transaction
-/// (`COSTS.md`), so without a ceiling the payload decides how much of the budget
-/// verification spends -- and the package count sits in the envelope, outside
-/// every signature, where anyone handling the payload can raise it.
-///
-/// At 32 the ceiling measures 59% of the budget, which
-/// `the_most_a_payload_can_cost_still_fits_in_one_transaction` asserts, and no
-/// honest payload approaches it: one package per signer per feed, on a service
-/// running ten to twenty.
-pub const MAX_RECOVERIES: usize = 32;
+/// The package count sits in the envelope, outside every signature, where
+/// anyone handling a payload can raise it, so without a ceiling the payload
+/// decides how much gas verification spends. The ceiling is [`MAX_SIGNERS`]:
+/// an honest payload carries one package per registered signer, so fewer would
+/// refuse a full roster and more would only let a payload spend what no honest
+/// one needs. The assertion below holds the two together.
+pub const MAX_RECOVERIES: usize = MAX_SIGNERS;
+
+const _: () = assert!(
+    MAX_RECOVERIES >= MAX_SIGNERS,
+    "a payload from every registered signer must not be refused as too many packages"
+);
 
 /// A feed, its authorised signers, and how many of them must agree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -99,6 +99,7 @@ HOST_BIN=""
 # not offered as a knob.
 readonly BEDROCK_PORT=18080
 readonly READY_TIMEOUT="${KANON_SEQUENCER_TIMEOUT:-180}"
+readonly BEDROCK_BLOCK_TIMEOUT=60
 
 log() { printf '[lez-sequencer] %s\n' "$*" >&2; }
 die() { log "$*"; exit 1; }
@@ -374,11 +375,64 @@ bedrock_up() {
   local waited=0
   until curl -fsS -m 5 "http://localhost:$BEDROCK_PORT/time/info" >/dev/null 2>&1; do
     waited=$((waited + 2))
-    [ "$waited" -lt "$READY_TIMEOUT" ] \
-      || die "bedrock did not answer /time/info within ${READY_TIMEOUT}s"
+    [ "$waited" -lt "$READY_TIMEOUT" ] || {
+      bedrock_log_tail
+      die "bedrock did not answer /time/info within ${READY_TIMEOUT}s"
+    }
     sleep 2
   done
-  log "bedrock up on :$BEDROCK_PORT"
+
+  # Answering is not producing. From v0.3 the sequencer opens its RPC only
+  # after it has processed one live Bedrock block, so a Bedrock that answers
+  # but makes no blocks leaves the sequencer silent after "Sequencer connected"
+  # until the readiness timeout -- which is how CI run 36713007936 attempt 1
+  # failed. The devnet makes a block every two seconds or so (1 s slots,
+  # activation 1/2), so a minute without one is a stall, not bad luck. One
+  # restart is tried, and said; a second stall is a failure with Bedrock's own
+  # log beside it.
+  if ! bedrock_producing; then
+    log "bedrock answers but made no block in ${BEDROCK_BLOCK_TIMEOUT}s; restarting it once"
+    bedrock_log_tail
+    ( cd "$dir" && docker compose down && docker compose up -d )
+    bedrock_producing || {
+      bedrock_log_tail
+      die "bedrock made no block in ${BEDROCK_BLOCK_TIMEOUT}s, twice"
+    }
+  fi
+  log "bedrock up on :$BEDROCK_PORT, producing blocks"
+}
+
+# Bedrock's chain height, or nothing if it cannot be read.
+bedrock_height() {
+  curl -fsS -m 5 "http://localhost:$BEDROCK_PORT/cryptarchia/info" 2>/dev/null \
+    | grep -o '"height": *[0-9]*' | grep -o '[0-9]*$' || true
+}
+
+# Whether the height moves within BEDROCK_BLOCK_TIMEOUT. The first reading may
+# be empty while the node starts; any reading after a different one counts.
+bedrock_producing() {
+  local first="" now waited=0
+  while [ "$waited" -lt "$BEDROCK_BLOCK_TIMEOUT" ]; do
+    now="$(bedrock_height)"
+    if [ -n "$now" ]; then
+      if [ -z "$first" ]; then
+        first="$now"
+      elif [ "$now" != "$first" ]; then
+        return 0
+      fi
+    fi
+    sleep 2
+    waited=$((waited + 2))
+  done
+  return 1
+}
+
+# The end of Bedrock's log, for a failure to be read beside.
+bedrock_log_tail() {
+  local dir
+  dir="$(checkout_dir)/bedrock"
+  log "bedrock's last log lines:"
+  ( cd "$dir" && docker compose logs --no-color --tail 40 ) >&2 2>&1 || true
 }
 
 # What is the sequencer this state directory started doing?
@@ -682,6 +736,7 @@ cmd_start() {
     waited=$((waited + 1))
     if [ "$waited" -ge "$READY_TIMEOUT" ]; then
       tail -30 "$STATE_DIR/sequencer.log" >&2 || true
+      bedrock_log_tail
       cmd_stop
       die "sequencer did not report a listening RPC within ${READY_TIMEOUT}s"
     fi

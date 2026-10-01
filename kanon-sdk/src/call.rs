@@ -33,6 +33,10 @@
 //! fee declaration, and who pays is the submitter's. A [`Call`] is the two things this
 //! program defines; carrying it to a chain is the caller's, and the caller's
 //! choice of client is not ours to make.
+//!
+//! What a call costs to run is the program's, though, so the gas to declare for
+//! it is here: [`submission_gas`] for a submission, sized to the feed's roster,
+//! and [`ADMIN_GAS`] for everything else.
 
 use crate::feed::Feed;
 use aggregator_program::{
@@ -238,3 +242,43 @@ fn admin_accounts(
         signer(admin),
     ]
 }
+
+/// The most execution gas one LEZ v0.3 transaction may declare
+/// (`fee_core::market::MAX_GAS_EXEC`).
+pub const MAX_GAS: u64 = 10_000_000;
+
+/// Gas a submission declares for what does not grow with the roster: the
+/// zkVM's floor, the decode, the median and both applies.
+pub const SUBMISSION_GAS_BASE: u64 = 150_000;
+
+/// Gas a submission declares per registered signer: a package's hash and
+/// signature recovery, about 605,000 cycles, with headroom.
+pub const SUBMISSION_GAS_PER_SIGNER: u64 = 650_000;
+
+/// The gas a submission declares against a feed registered with `signers`
+/// signers.
+///
+/// Sized to the roster rather than fixed, because on LEZ v0.3 the declared
+/// limit is spent twice over. It is a cap per block -- a block admits a
+/// transaction only while the gas it has already charged plus that
+/// transaction's limit fits [`MAX_GAS`] -- so declaring more than a submission
+/// needs keeps others out of the block. And running out of gas, like a panic,
+/// is charged the whole limit. A roster bounds the packages a payload that
+/// verifies can carry, one per signer, so it bounds what the submission runs.
+///
+/// `methods/tests/phases.rs` holds this above the measured cost of a
+/// submission from every roster size a feed may register, and under
+/// [`MAX_GAS`]: five signers measure 3,091,165 against 3,400,000 declared,
+/// twelve 7,317,659 against 7,950,000.
+#[must_use]
+pub fn submission_gas(signers: usize) -> u64 {
+    let signers = u64::try_from(signers).unwrap_or(u64::MAX);
+    SUBMISSION_GAS_BASE
+        .saturating_add(SUBMISSION_GAS_PER_SIGNER.saturating_mul(signers))
+        .min(MAX_GAS)
+}
+
+/// The gas every other call declares: registering, rotating, pausing or
+/// retiring a feed, and moving the admin authority. None of them verifies a
+/// signature; a registration measures about 56,000.
+pub const ADMIN_GAS: u64 = 1_000_000;

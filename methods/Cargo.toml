@@ -31,7 +31,8 @@ toml = "0.8.23"
 # `guardrails.yml` runs them instead, with the guest toolchain installed.
 [dev-dependencies]
 risc0-zkvm.workspace = true
-verifier-core.workspace = true
+verifier-core = { workspace = true, features = ["test-fixtures"] }
+kanon-sdk.workspace = true
 serde_json = "1.0.151"
 # For `tests/bytes.rs`, which encodes an instruction the way the wire does to
 # count what crosses. Already in the graph; an edge, not a package.

@@ -115,27 +115,26 @@ mod expected {
     /// It is the harness's cost, not the verifier's: it is subtracted out of
     /// every component, and a program reading a payload from an account rather
     /// than from the guest's input stream would pay something different.
-    pub const FLOOR: [(usize, u64); 3] = [(1, 25_324), (3, 62_295), (5, 99_491)];
+    pub const FLOOR: [(usize, u64); 3] = [(1, 25_314), (3, 62_283), (5, 99_479)];
 
     /// Per signer count: decode, keccak256, recovery, membership, then
     /// everything else `verify_feed` does.
     pub const COMPONENTS: [(usize, [u64; 5]); 3] = [
-        (1, [582, 17_476, 585_276, 162, 17_773]),
-        (3, [1_495, 52_428, 1_755_580, 534, 21_601]),
-        (5, [2_408, 87_380, 2_922_890, 970, 26_142]),
+        (1, [579, 17_473, 585_273, 163, 15_596]),
+        (3, [1_482, 52_419, 1_755_571, 537, 19_365]),
+        (5, [2_385, 87_365, 2_922_875, 975, 23_845]),
     ];
 
     /// The whole update, floor subtracted.
-    pub const TOTAL: [(usize, u64); 3] = [(1, 621_269), (3, 1_831_638), (5, 3_039_790)];
+    pub const TOTAL: [(usize, u64); 3] = [(1, 619_084), (3, 1_829_374), (5, 3_037_445)];
 
     /// One Q64.64 conversion: the largest single item in the remainder, and the
     /// only one worth naming separately.
-    pub const SCALING: u64 = 11_294;
+    pub const SCALING: u64 = 11_261;
 
-    /// `MAX_NUM_CYCLES_PUBLIC_EXECUTION`, the cycles a LEZ public transaction
-    /// gets. Recorded in `m0/lez-probe/README.md` and the figure P1 is measured
-    /// against.
-    pub use super::lez::CYCLE_BUDGET as LEZ_CYCLE_BUDGET;
+    /// The most gas, and so cycles, a LEZ v0.3 transaction may declare: the
+    /// figure P1 is measured against.
+    pub use super::lez::MAX_GAS as LEZ_CYCLE_BUDGET;
 
     /// What the same rows would read if the wrong `[patch.crates-io]` were in
     /// force, from `m0`'s software and accelerated measurements: one software
@@ -428,6 +427,31 @@ fn the_cost_table_is_reproducible() {
         "| _harness floor, subtracted out_ | {} |\n",
         floors.join(" | ")
     );
+
+    // The share table, at RFP-020's default threshold, in the order published:
+    // largest first. Percent to two places, rounded half up in integers so the
+    // figure is the same on every host.
+    let three = SIGNER_COUNTS
+        .iter()
+        .position(|&n| n == 3)
+        .expect("three signers are measured");
+    let total = cycles(&vector, stage::VERIFY, 3) - cycles(&vector, stage::FLOOR, 3);
+    let mut shares: Vec<(&str, u64)> = names
+        .iter()
+        .zip(measured[three])
+        .map(|(name, cost)| (*name, cost))
+        .collect();
+    shares.sort_by_key(|&(_, cost)| std::cmp::Reverse(cost));
+    println!("| component | share |");
+    println!("| --- | ---: |");
+    for (name, cost) in shares {
+        let basis_points = (cost * 10_000 * 2 + total) / (total * 2);
+        println!(
+            "| {name} | {}.{:02}% |",
+            basis_points / 100,
+            basis_points % 100
+        );
+    }
 }
 
 fn thousands(n: u64) -> String {
@@ -465,9 +489,11 @@ fn payload_repeating(vector: &Vector, n: usize) -> Vec<u8> {
 /// The package count lives in the envelope, outside every signature, so anyone
 /// handling a payload can raise it. Before ADR 25 that decided how much of the
 /// transaction's budget verification spent: 56 repeated packages, an 8 KB
-/// payload, measured 34,746,599 cycles and overran the budget, so the
+/// payload, measured 34,746,599 cycles and overran v0.2's budget, so the
 /// transaction aborted rather than publishing. `MAX_RECOVERIES` is what bounds
-/// it, and this is the assertion that the bound is set low enough to matter.
+/// it, and this is the assertion that the bound is set low enough to matter --
+/// against v0.3's cap since M5-00, which is what took the bound from 32 to 12
+/// (ADR M5-00:01, decision 10). At 32 this assertion failed at about 19.4M.
 #[test]
 fn the_most_a_payload_can_cost_still_fits_in_one_transaction() {
     let vector = vector();
@@ -572,7 +598,7 @@ mod precompile {
     /// touches them.
     /// In thousandths, for the reason the next constant is: at whole percent a
     /// five-signer regression of some 29,500 cycles floors to the same 99.
-    pub const SHARE_OF_VERIFICATION: [(usize, u64); 3] = [(1, 970), (3, 987), (5, 990)];
+    pub const SHARE_OF_VERIFICATION: [(usize, u64); 3] = [(1, 973), (3, 988), (5, 991)];
 
     /// Of the removable cost, how much is recovery rather than hashing, in
     /// thousandths.

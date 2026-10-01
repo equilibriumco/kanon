@@ -953,7 +953,7 @@ impl Relayer {
             &call,
             vec![lee_core::account::Nonce(nonce)],
             key,
-            submit::Fees::for_gas(self.config.chain.gas_limit()),
+            submit::Fees::for_gas(self.config.chain.gas_limit(registration.signers.len())),
         ) {
             Ok(transaction) => transaction,
             Err(error) => {

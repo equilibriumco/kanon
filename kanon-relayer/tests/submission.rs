@@ -659,6 +659,38 @@ async fn a_submission_pays_its_fee_and_carries_the_registration_it_read() {
 }
 
 #[tokio::test]
+async fn without_a_configured_limit_a_submission_declares_what_its_roster_needs() {
+    // The limit is what a block reserves and what running out is charged, so
+    // the default is the roster's need rather than a flat ceiling. The fake
+    // serves the capture's five-signer registration.
+    let path = key_file("roster-gas", KEY, 0o600);
+    let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
+    let chain = fake_sequencer::at(1_800_000_000_000).await;
+    let text = config(
+        &gateway.url,
+        &chain.url,
+        &format!("\n[signer]\nkey_file = \"{}\"\n", path.display()),
+    );
+    let relayer = Relayer::new(RelayerConfig::parse(&text).expect("the fixture config is valid"));
+    relayer
+        .run(async { tokio::time::sleep(Duration::from_millis(300)).await })
+        .await;
+
+    let submissions = chain.submissions();
+    assert_eq!(submissions.len(), 1, "{submissions:?}");
+    let fee = transaction_in(&submissions[0])
+        .message()
+        .fee
+        .expect("a fee declaration");
+    assert_eq!(fee.gas_limit, kanon_sdk::call::submission_gas(5));
+    assert!(
+        fee.gas_limit < 4_000_000,
+        "a five-signer submission declared {}, which leaves no second one room in a block",
+        fee.gas_limit
+    );
+}
+
+#[tokio::test]
 async fn a_paused_feed_is_decided_and_not_sent() {
     // v0.3 charges for a refused transaction, so the daemon does not send what
     // the program would refuse (103).

@@ -21,25 +21,29 @@ data point each; the 1- and 3-signer columns are the same payload cut short.
 
 | component | 1 signer | 3 signers | 5 signers |
 | --- | ---: | ---: | ---: |
-| decode | 582 | 1,495 | 2,408 |
-| keccak256 | 17,476 | 52,428 | 87,380 |
-| recovery | 585,276 | 1,755,580 | 2,922,890 |
-| signer-set membership | 162 | 534 | 970 |
-| the rest of `verify_feed` | 17,773 | 21,601 | 26,142 |
-| **whole update** | **621,269** | **1,831,638** | **3,039,790** |
-| _harness floor, subtracted out_ | 25,324 | 62,295 | 99,491 |
+| decode | 579 | 1,482 | 2,385 |
+| keccak256 | 17,473 | 52,419 | 87,365 |
+| recovery | 585,273 | 1,755,571 | 2,922,875 |
+| signer-set membership | 163 | 537 | 975 |
+| the rest of `verify_feed` | 15,596 | 19,365 | 23,845 |
+| **whole update** | **619,084** | **1,829,374** | **3,037,445** |
+| _harness floor, subtracted out_ | 25,314 | 62,283 | 99,479 |
 
 At three signers, which is RFP-020's default threshold:
 
 | component | share |
 | --- | ---: |
-| recovery | 95.85% |
-| keccak256 | 2.86% |
-| the rest of `verify_feed` | 1.18% |
+| recovery | 95.97% |
+| keccak256 | 2.87% |
+| the rest of `verify_feed` | 1.06% |
 | decode | 0.08% |
 | signer-set membership | 0.03% |
 
 One more signer costs about 605,000 cycles, whatever the signer count already is.
+Both tables are printed by `the_cost_table_is_reproducible`. They moved slightly
+at M5-00, when `MAX_SIGNERS` went from 32 to 12 and the stack buffers sized by
+it shrank (ADR M5-00:01, decision 10); the milestone4 sections below quote the
+figures as they were then.
 
 ## On LEZ v0.3: what each operation is billed (M5-00)
 
@@ -52,12 +56,12 @@ program's own `plan` produced, on the BTC capture:
 
 | operation | plan | applies | total |
 | --- | ---: | --- | ---: |
-| submit, first write, 5 signers | 3,065,922 | 15,652 + 8,949 | 3,090,523 |
-| submit, update, 5 signers | 3,065,922 | 15,652 + 12,076 | 3,093,650 |
-| submit, update, 3 signers | 1,857,011 | 15,652 + 12,076 | 1,884,739 |
-| register a feed | 28,707 | 8,520 + 11,699 + 7,280 | 56,206 |
-| pull settle, 5 signers | 3,073,892 | 14,224 + 17,465 | 3,105,581 |
-| aggregator-read settle | 32,858 | 14,200 + 13,305 + 10,439 | 70,802 |
+| submit, first write, 5 signers | 3,063,441 | 15,652 + 8,951 | 3,088,044 |
+| submit, update, 5 signers | 3,063,441 | 15,652 + 12,072 | 3,091,165 |
+| submit, update, 3 signers | 1,854,579 | 15,652 + 12,072 | 1,882,303 |
+| register a feed | 28,709 | 8,522 + 11,696 + 7,282 | 56,209 |
+| pull settle, 5 signers | 3,071,346 | 14,509 + 17,645 | 3,103,500 |
+| aggregator-read settle | 32,860 | 14,492 + 13,311 + 10,449 | 71,112 |
 
 What the table says:
 
@@ -65,7 +69,7 @@ What the table says:
   submission's plan is the table above plus the zkVM's floor and the
   instruction decode; the two applies -- holding the claimed registration to the
   stored one, and writing the price -- are about 1% of it. v0.2's whole
-  submission was 3,483,749; v0.3's is 3,093,650 for an update, because there is
+  submission was 3,483,749; v0.3's is 3,091,165 for an update, because there is
   no longer a transaction-wide account read or a clock account to decode.
 - **A push-mode read is about 1/44 of a pull-mode read.** Aggregator-read's
   settlement never verifies anything: it reads the aggregator's shard as a
@@ -75,24 +79,50 @@ What the table says:
   third of the cap, and `every_operation_fits_one_transaction_with_room_to_spare`
   holds every one under half.
 
+**The most a submission can cost is set by the roster.** Every signer a feed
+registers can send a package and each costs a recovery, so the largest honest
+submission is a full roster, and that is what `MAX_SIGNERS` is sized to:
+
+| submission | total |
+| --- | ---: |
+| 12 signers, the most a feed may register | 7,317,659 |
+| the same, padded to `MAX_PAYLOAD_BYTES` with unsigned metadata | 7,470,126 |
+
+Both are under the 7,950,000 a full roster's submission declares, which
+`the_largest_roster_a_feed_may_register_fits_the_gas_a_submission_declares` and
+`the_longest_payload_a_full_roster_may_send_fits_as_well` assert. At the
+milestone4 limit of 32 a full roster measured 19,417,652 and could not have been
+submitted at all. Reading the payload is no longer where a long one costs: the
+32 KiB of padding adds about 152,000.
+
 **A submission carries its feed's registration**, because `plan` verifies against
 it and cannot read the feed account. That is 111 bytes plus 20 per signer on
-top of the payload: 211 bytes at five signers, 751 at the 32 a feed may
+top of the payload: 211 bytes at five signers, 351 at the twelve a feed may
 register. It is instruction data, so it is priced on the storage market with
 the rest of the transaction's bytes, and it is read in the plan's decode.
 
 What a submission is charged is these cycles at the execution base fee, plus
 storage gas for its bytes on the storage market; both base fees start at 8 and
-move per block (`getFeeState`). The relayer and the CLI declare 8,000,000 by
-default, which sizes the fee *reservation*; what is charged is what ran. Not in
-these figures: the fee program's reserve and refund runs and the per-block tail,
-which the chain runs unmetered.
+move per block (`getFeeState`). What is charged is what ran **for a transaction
+that succeeds or exits with a code**; a panic, or running out of gas, is charged
+the whole declared limit (`validated_state_diff`'s metered execution). Kanon's
+programs refuse with a non-zero exit for that reason, so a refusal is charged
+what it ran: `a_refused_submission_exits_with_its_code_and_pays_for_what_it_ran`
+executes one on the product ELF and finds 619,531.
+
+The declared limit is also a cap per block -- the gas already charged in a block
+plus the next transaction's declared limit must fit 10,000,000 -- so the
+relayer and the CLI size it to the roster rather than declaring a flat ceiling:
+`kanon_sdk::call::submission_gas`, 150,000 plus 650,000 a signer, which
+`the_submission_gas_covers_every_roster_a_feed_may_register` holds above every
+measured roster size. Admin calls declare 1,000,000. Not in these figures: the
+fee program's reserve and refund runs and the per-block tail, which the chain
+runs unmetered.
 
 > **The sections below measured LEZ v0.2** -- its transaction model, and the
 > `submit_cost`, `register_cost`, `input_cost`, `pull_cost` and `read_cost`
 > guests that M5-00 removed with it. They are the milestone4 record, kept as
-> they were published; the v0.3 figures are the table above and the component
-> table, which is unchanged because `verifier-core` is.
+> they were published; the v0.3 figures are the tables above.
 
 ## What the write costs
 
@@ -814,6 +844,10 @@ grows with the signer count. At 0.6% of a three-signer update there is nothing t
 do about it.
 
 ## What a payload can spend
+
+> Milestone4, at `MAX_RECOVERIES` = 32 and v0.2's 33,554,432-cycle budget. On
+> v0.3 both bounds are twelve and the largest submission is in the v0.3 section
+> above.
 
 The rows above are one update's cost. They are not the most an update can cost,
 because the number of packages is the payload's to choose: the count sits in the

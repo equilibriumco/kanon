@@ -1,6 +1,7 @@
 # 25. A payload cannot choose how much of the budget verification spends
 
-- **Status**: accepted
+- **Status**: accepted; amended by `unnumbered-M5-00-kanon-on-lez-v0-3.md` (decision 10), which sets
+  `MAX_SIGNERS` and `MAX_RECOVERIES` to 12 for LEZ v0.3's gas cap; the figures below are the milestone1 ones
 - **Milestone**: M1 (`M1-13`, `M1-18`)
 - **Requirements**: P1, SEC1, U6
 - **Artefacts**: `verifier-core/src/feed.rs`, `verifier-core/src/error.rs`, `methods/tests/cost.rs`, `COSTS.md`
