@@ -270,8 +270,16 @@ async fn deploy_the_aggregator() -> Deployment {
     let admin = test_admin();
     fund(&GENESIS_PAYER, admin, ADMIN_FUNDING).await;
 
-    let call = kanon_sdk::call::initialise_admin(&program, admin);
-    send_call(program, &call).await;
+    // Through `kanon init` rather than the SDK, so the command an operator
+    // runs is the one this chain is established with. @diogofriggo on #100.
+    let key = admin_key_file();
+    let (code, out, err) = kanon(
+        &kanon_binary(),
+        &chain::sequencer_url(),
+        &program_hex(program),
+        &["init", "--key-file", key.to_str().expect("a utf-8 path")],
+    );
+    assert_eq!(code, 0, "kanon init failed: {err}{out}");
     let config: AdminAccount = shard_when(
         program,
         aggregator_program::admin_config_id(&program),
@@ -569,6 +577,9 @@ async fn the_push_path_verifies_and_publishes_across_a_real_sequencer() {
     // Which leaves a feed that published under one pair and was then retired:
     // the state a later apply refuses in, after an earlier one wrote.
     a_refusal_in_a_later_apply_discards_an_earlier_write(&chain).await;
+
+    // Last, because it moves the authority, and back.
+    the_authority_hands_over_in_two_steps_and_back(&chain).await;
 }
 
 /// A refusal in a later apply undoes what an earlier apply wrote (ADR
@@ -632,6 +643,77 @@ async fn a_refusal_in_a_later_apply_discards_an_earlier_write(chain: &Deployment
         price_before,
         "a refused re-registration moved the price account"
     );
+}
+
+/// `kanon nominate` then `kanon accept`, to a second key and back again
+/// (`[M2-06:01]`). The two-step handover is the flow where a mistake is
+/// terminal, so it runs end to end; `revoke` cannot without ending the run.
+/// Each step is read back from the admin config, never from what the CLI
+/// printed. @diogofriggo on #100.
+async fn the_authority_hands_over_in_two_steps_and_back(chain: &Deployment) {
+    let config_account = aggregator_program::admin_config_id(&chain.program);
+    let binary = kanon_binary();
+    let (url, program) = (chain::sequencer_url(), program_hex(chain.program));
+    let successor_key = fresh_key();
+    let successor = account_of(&successor_key);
+    fund(&GENESIS_PAYER, successor, ADMIN_FUNDING).await;
+    let keys = [
+        (chain.admin, admin_key_file()),
+        (successor, key_file("successor.key", &successor_key)),
+    ];
+
+    for (from, to) in [(0, 1), (1, 0)] {
+        let (holder, holder_key) = &keys[from];
+        let (nominee, nominee_key) = &keys[to];
+        let nominee_hex = hex::encode(nominee.value());
+        let (code, out, err) = kanon(
+            &binary,
+            &url,
+            &program,
+            &[
+                "nominate",
+                &nominee_hex,
+                "--key-file",
+                holder_key.to_str().expect("utf-8"),
+            ],
+        );
+        assert_eq!(code, 0, "kanon nominate failed: {err}{out}");
+        shard_when(
+            chain.program,
+            config_account,
+            "the nomination is on the chain",
+            |shard| {
+                decode::<AdminAccount>(shard).filter(|config| {
+                    config.admin == Some(*holder.value())
+                        && config.pending == Some(*nominee.value())
+                })
+            },
+        )
+        .await;
+
+        let (code, out, err) = kanon(
+            &binary,
+            &url,
+            &program,
+            &["accept", "--key-file", nominee_key.to_str().expect("utf-8")],
+        );
+        assert_eq!(code, 0, "kanon accept failed: {err}{out}");
+        shard_when(
+            chain.program,
+            config_account,
+            "the acceptance is on the chain",
+            |shard| {
+                decode::<AdminAccount>(shard).filter(|config| {
+                    *config
+                        == AdminAccount {
+                            admin: Some(*nominee.value()),
+                            pending: None,
+                        }
+                })
+            },
+        )
+        .await;
+    }
 }
 
 /// F7 and M2-11 against a **public LEZ chain**: deploy, establish the
@@ -727,12 +809,17 @@ fn kanon_binary() -> std::path::PathBuf {
 /// `chmod 600`, because the CLI refuses anything wider -- which is a property
 /// this exercises rather than works around.
 fn admin_key_file() -> std::path::PathBuf {
+    key_file("admin.key", &TEST_ADMIN_KEY)
+}
+
+/// `key` in a file of its own, `chmod 600`, as `--key-file` takes it.
+fn key_file(name: &str, key: &[u8; 32]) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt as _;
 
     let dir = std::env::temp_dir().join(format!("kanon-e2e-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a writable temporary directory");
-    let path = dir.join("admin.key");
-    std::fs::write(&path, hex::encode(TEST_ADMIN_KEY)).expect("the key file is writable");
+    let path = dir.join(name);
+    std::fs::write(&path, hex::encode(key)).expect("the key file is writable");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
         .expect("the mode is settable");
     path

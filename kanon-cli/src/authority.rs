@@ -146,6 +146,12 @@ pub async fn accept(args: &KeyArgs, endpoint: &Endpoint, json: bool) -> Result<(
     let signer = AccountId::new(signing_account(&key)?);
 
     if let Some(config) = established(endpoint, program).await? {
+        if config.pending.is_none() {
+            return Err(Failure::Refused(format!(
+                "nobody has been nominated ({}): the admin runs `kanon nominate` first",
+                describe(&config)
+            )));
+        }
         if config.pending != Some(*signer.value()) {
             return Err(Failure::Refused(format!(
                 "{} is not the pending nominee ({}): only the nominated key can accept",
@@ -241,6 +247,24 @@ async fn established(
         }
         Err(other) => Err(other),
     }
+}
+
+/// The courtesy check every admin command makes: refuses here when the stored
+/// config shows `signer` is not the admin, or that no authority exists.
+///
+/// # Errors
+///
+/// As [`established`] and [`must_be_admin`].
+pub(crate) async fn check_admin(
+    endpoint: &Endpoint,
+    program: AccountId,
+    signer: &AccountId,
+    what: &str,
+) -> Result<(), Failure> {
+    if let Some(config) = established(endpoint, program).await? {
+        must_be_admin(&config, signer, what)?;
+    }
+    Ok(())
 }
 
 fn must_be_admin(
