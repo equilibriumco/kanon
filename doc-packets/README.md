@@ -7,6 +7,7 @@ published page from it, and we review that page on their pull request.
 
 | packet | journey | requirement |
 | --- | --- | --- |
+| `sdk.md` | using a price from a program or module, in either mode, and choosing between them | S5 (M5-04) |
 | `cli.md` | operating a push feed: deploy, register, publish, read, relay | S6 (M5-05) |
 
 Kept here, beside the code, so a packet that stops matching the commands it

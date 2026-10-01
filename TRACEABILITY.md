@@ -25,7 +25,7 @@ Not tracked here: the Servicing obligations from the proposal's *Servicing
 and SLA* section. They are contractual rather than code and have no test to
 name; monthly operating reports are their evidence.
 
-Right now: **16 verified, 17 partial, 3 planned**, of 36 requirements.
+Right now: **16 verified, 18 partial, 2 planned**, of 36 requirements.
 
 ## Functionality
 
@@ -170,7 +170,7 @@ Every published figure is asserted by exact equality in CI. Two tables. The comp
 | **S2** | partial | `M1‑03`, `M1‑04a`, `M1‑05`, `M2‑19`, `M3‑07` | `scripts/lez‑sequencer.sh`, `e2e/tests/sequencer_e2e.rs`, `e2e/tests/pull_consumer_e2e.rs` | CI job `sequencer`, `the_sequencer_is_there_and_producing_blocks`, `the_push_path_verifies_and_publishes_across_a_real_sequencer`, `the_pull_path_verifies_and_settles_across_a_real_sequencer` |
 | **S3** | partial | `M1‑06`, `M1‑21`, `M1‑22`, `M1‑23`, `M1‑24`, `M2‑13`, `M2‑14`, `M2‑15`, `M2‑16`, `M5‑06` | `traceability`, `verifier‑core`, `verifier‑core/src/properties.rs` | CI job `traceability`, `every_published_signature_recovers_to_the_signer_redstone_named`, `an_envelope_redstone_published_decodes_and_every_package_in_it_recovers`, `a_garbage_signature_rejects_even_when_quorum_is_present`, `a_signer_set_that_is_not_the_published_one_reaches_no_threshold`, `lowering_the_threshold_never_changes_the_price_and_never_loses_it`, `a_payload_decodes_back_to_what_was_written_into_it`, `the_scale_conversion_is_a_shift_and_a_truncating_divide`, `the_representable_range_is_exactly_what_q64_64_can_hold`, `the_median_does_not_depend_on_the_order_the_reports_arrived_in`, `a_corrupted_payload_is_answered_rather_than_panicked_on`, `the_window_is_two_sided_both_edges_inclusive_and_the_chain_enforces_it`, `only_the_authority_manages_a_feed`, `a_signature_that_cannot_be_recovered_is_refused_by_the_submission_path`, `the_threshold_is_a_boundary_and_the_submission_path_holds_it`, `no_registrable_scale_lets_a_captured_price_overflow_its_conversion`, `a_package_carrying_an_unusable_value_is_refused_by_the_submission_path` |
 | **S4** | partial | `M5‑03` | `README.md` | `README.md`, `the_push_path_verifies_and_publishes_across_a_real_sequencer`, `the_pull_path_verifies_and_settles_across_a_real_sequencer` |
-| **S5** | planned | `M5‑04` | — | — |
+| **S5** | partial | `M5‑04` | `doc‑packets/sdk.md`, `examples/read‑a‑price` | `doc‑packets/sdk.md`, CI job `build‑test`, `one_payload_handling_path_serves_both_modes`, `each_operation_costs_what_costs_md_publishes` |
 | **S6** | partial | `M5‑05` | `doc‑packets/cli.md` | `doc‑packets/cli.md`, `the_cli_registers_submits_reads_and_retires`, `every_command_is_documented_and_nothing_else_is` |
 | **S7** | partial | `M4‑18` | `kanon‑app/design` | `kanon‑app/design/README.md` |
 
@@ -192,7 +192,7 @@ This matrix is S3's instrument: `ci:traceability` fails if a row cites evidence 
 
 **S5** — SDK doc packet covering both modes, with a Recommended Consumer Pattern section and a cost-grounded push-versus-pull decision guide
 
-Submitted through the logos-docs doc-packet template. The push-versus-pull guide has to be grounded in the P2 and P3 numbers, so it follows M5-07.
+`doc-packets/sdk.md` is on logos-docs' template, with the two sections S5 adds. *Recommended consumer pattern* gives four rules, each quoted from the reference consumer that applies it. *Push or pull* compares the measured v0.3 costs -- a push settlement 71,112 gas, a pull settlement 3,103,500, a push update 3,091,165 -- and works out where pull stops paying: under about one read per update. Its happy path is `examples/read-a-price`, which reads one feed through `kanon_sdk::push::read_price` and verifies the gateway's current payload through `kanon_sdk::pull::verify`, on one `Feed`, captured against a v0.3 sequencer; CI builds it. Partial until it is filed with logos-docs, and until M5-07's per-chain reference points join the cost guide.
 
 **S6** — CLI doc packet covering the operator and user journey
 

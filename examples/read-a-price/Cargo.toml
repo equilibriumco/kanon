@@ -1,0 +1,23 @@
+# One feed, read both ways: the push read of what the aggregator published,
+# and the pull verification of what the gateway serves now (M5-04, S5).
+#
+# Its own workspace, for the reason `kanon-cli` is one: reaching a sequencer
+# puts `reqwest` and `lee` in the graph through `kanon-chain`, and the product
+# lockfile keeps neither. It depends on what an integrator would: `kanon-sdk`
+# for the reads, `kanon-chain` for the transport.
+[workspace]
+members = ["."]
+
+[package]
+name = "read-a-price"
+description = "A Kanon price, read in push mode and verified in pull mode"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+kanon-sdk = { path = "../../kanon-sdk", version = "0.1.0", features = ["payload"] }
+kanon-chain = { path = "../../kanon-chain", version = "0.1.0" }
+verifier-core = { path = "../../verifier-core", version = "0.1.0" }
+tokio = { version = "1", features = ["macros", "rt"] }
