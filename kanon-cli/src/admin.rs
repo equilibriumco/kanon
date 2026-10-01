@@ -5,14 +5,17 @@
 //! have different blast radii: bringing a feed into existence, retiring one,
 //! changing who is allowed to sign for it, and stopping it for a while.
 //!
-//! # All three need the admin's key
+//! # All five need the admin's key
 //!
 //! The aggregator's admin instructions name the admin account and require it to
-//! sign; the program checks the signature against the admin config it stores. A
-//! wrong key is refused on chain rather than here, and invisibly at the send --
-//! `Ok` from `sendTransaction` means queued -- so the one thing these commands
-//! do to help is print the account they signed as, which is what an operator
-//! compares against the admin config when nothing happens.
+//! sign; the program checks the signature against the admin config it stores.
+//! On LEZ v0.3 a refused transaction is still charged, so each command reads
+//! that config first and refuses here, before anything is signed, when the key
+//! is not the admin's -- the same courtesy check the authority commands make,
+//! for the same reason (`authority.rs`). `pause` and `unpause` also read the
+//! feed, and refuse a lever already in the position asked for. A read that
+//! fails is said, and the command sends anyway: the chain is the authority on
+//! its own rules.
 //!
 //! Pausing is the one lever that does not change what a price means: the
 //! roster, threshold, window and pair stay as they are, so unpausing restores
@@ -129,6 +132,7 @@ pub async fn register(args: &RegisterArgs, endpoint: &Endpoint, json: bool) -> R
     // and then refuse on a number. @diogofriggo on #86.
     let key = args.key.read()?;
     let admin = lee_core::account::AccountId::new(signing_account(&key)?);
+    crate::authority::check_admin(endpoint, program, &admin, "register a feed").await?;
     let call = kanon_sdk::call::register_feed(&program, admin, &feed);
     let accepted = chain::sign_and_send(
         sequencer,
@@ -162,6 +166,7 @@ pub async fn deregister(args: &FeedArgs, endpoint: &Endpoint, json: bool) -> Res
     let key = args.key.read()?;
 
     let admin = lee_core::account::AccountId::new(signing_account(&key)?);
+    crate::authority::check_admin(endpoint, program, &admin, "deregister a feed").await?;
     let call = kanon_sdk::call::deregister_feed(&program, admin, feed_id);
     let accepted = chain::sign_and_send(
         sequencer,
@@ -184,7 +189,15 @@ pub async fn deregister(args: &FeedArgs, endpoint: &Endpoint, json: bool) -> Res
 ///
 /// As [`register`].
 pub async fn pause(args: &FeedArgs, endpoint: &Endpoint, json: bool) -> Result<(), Failure> {
-    feed_lever(args, endpoint, json, kanon_sdk::call::pause_feed, "paused").await
+    feed_lever(
+        args,
+        endpoint,
+        json,
+        kanon_sdk::call::pause_feed,
+        true,
+        "paused",
+    )
+    .await
 }
 
 /// Lets a paused feed accept submissions again.
@@ -198,6 +211,7 @@ pub async fn unpause(args: &FeedArgs, endpoint: &Endpoint, json: bool) -> Result
         endpoint,
         json,
         kanon_sdk::call::unpause_feed,
+        false,
         "unpaused",
     )
     .await
@@ -213,6 +227,7 @@ async fn feed_lever(
         lee_core::account::AccountId,
         [u8; 32],
     ) -> kanon_sdk::Call,
+    paused: bool,
     done: &str,
 ) -> Result<(), Failure> {
     let program = endpoint.program()?;
@@ -221,6 +236,23 @@ async fn feed_lever(
     let key = args.key.read()?;
 
     let admin = lee_core::account::AccountId::new(signing_account(&key)?);
+    let want = if paused {
+        "pause a feed"
+    } else {
+        "unpause a feed"
+    };
+    crate::authority::check_admin(endpoint, program, &admin, want).await?;
+    let client = kanon_chain::client().map_err(|error| Failure::Chain(error.to_string()))?;
+    match chain::registered_feed(&client, sequencer, program, &feed_id, &args.feed).await {
+        Ok(feed) if feed.paused == paused => {
+            return Err(Failure::Refused(format!("{} is already {done}", args.feed)));
+        }
+        Ok(_) => {}
+        Err(Failure::Chain(error)) => {
+            eprintln!("kanon: the feed could not be read, so its state was not checked: {error}");
+        }
+        Err(other) => return Err(other),
+    }
     let call = call(&program, admin, feed_id);
     let accepted = chain::sign_and_send(
         sequencer,
@@ -279,6 +311,7 @@ pub async fn signers(args: &SignersArgs, endpoint: &Endpoint, json: bool) -> Res
     // As `register`: the key is the last thing read.
     let key = args.key.read()?;
     let admin = lee_core::account::AccountId::new(signing_account(&key)?);
+    crate::authority::check_admin(endpoint, program, &admin, "replace a signer set").await?;
     let call = kanon_sdk::call::update_signer_set(
         &program,
         admin,
