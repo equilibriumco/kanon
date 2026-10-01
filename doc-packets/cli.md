@@ -8,6 +8,10 @@ Doc packet for logos-co/logos-docs, `resources/templates/doc-packet.md`
 Every output block below was captured on 2026-10-01 against a local LEZ v0.3
 sequencer, with the CLI and relayer built from this branch. Hashes, nonces and
 account ids are that run's; prices are RedStone's live ones at the time.
+
+The repository commit under *Scope* is the code the commands were checked
+against (`kanon-cli/tests/operator_doc.rs` holds them to the binary); the
+outputs were captured on its ancestors the same day.
 -->
 
 ## Minimum required information
@@ -37,7 +41,7 @@ account ids are that run's; prices are RedStone's live ones at the time.
 ### 2. Scope
 
 - **Repositories:**
-  - `https://github.com/equilibriumco/logos-kanon-dev` at `<commit>` -- **private
+  - `https://github.com/equilibriumco/logos-kanon-dev` at `70478204aeb7` -- **private
     today**: the docs team needs access, or this packet waits for the public
     delivery repository.
   - `https://github.com/logos-blockchain/logos-execution-zone` at `v0.3.0`

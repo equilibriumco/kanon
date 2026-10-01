@@ -6,7 +6,11 @@ Doc packet for logos-co/logos-docs, `resources/templates/doc-packet.md`
 `type:journey`; this copy is the source.
 
 The happy path's output was captured on 2026-10-01 against a local LEZ v0.3
-sequencer with a feed deployed and published as `cli.md` describes. The cost
+sequencer with a feed deployed and published as `cli.md` describes.
+
+The repository commit under *Scope* is the code the commands were checked
+against (`kanon-cli/tests/operator_doc.rs` holds them to the binary); the
+outputs were captured on its ancestors the same day. The cost
 figures are `COSTS.md`'s v0.3 phase table, asserted by `methods/tests/phases.rs`.
 -->
 
@@ -35,7 +39,7 @@ figures are `COSTS.md`'s v0.3 phase table, asserted by `methods/tests/phases.rs`
 ### 2. Scope
 
 - **Repositories:** `https://github.com/equilibriumco/logos-kanon-dev` at
-  `<commit>` -- **private today**; and LEZ at `v0.3.0`, as `cli.md` says.
+  `70478204aeb7` -- **private today**; and LEZ at `v0.3.0`, as `cli.md` says.
 - **Runtime target:** local (a standalone LEZ v0.3 sequencer), until the
   testnet deployment.
 - **Prerequisites:** `cli.md`'s, and a feed registered and published as its
