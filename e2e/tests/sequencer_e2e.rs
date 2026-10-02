@@ -295,6 +295,25 @@ async fn deploy_the_aggregator() -> Deployment {
         },
         "the config account holds an authority other than the genesis key this build carries"
     );
+
+    // What `kanon program` exists to establish: the header the loader wrote
+    // names the image id of this very build. The loader recomputes it from
+    // the segments, so this is the deployed bytecode, not a claim about it.
+    // @diogofriggo on #106.
+    let (code, out, err) = kanon(
+        &kanon_binary(),
+        &chain::sequencer_url(),
+        &program_hex(program),
+        &["program", "--json"],
+    );
+    assert_eq!(code, 0, "kanon program failed: {err}{out}");
+    let header: serde_json::Value = serde_json::from_str(&out).expect("--json prints one object");
+    assert_eq!(
+        header["image_id"],
+        serde_json::json!(kanon_methods::AGGREGATOR_ID),
+        "the deployed header's image id is not this build's AGGREGATOR_ID"
+    );
+    assert_eq!(header["immutable"], false, "the header is deployed mutable");
     Deployment { program, admin }
 }
 
