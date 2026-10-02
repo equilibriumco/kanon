@@ -1,0 +1,175 @@
+# Runbook
+
+What to do, for the operator of a Kanon deployment: the routine operations, and
+what to check when something goes wrong. It assumes the other documents and does
+not repeat them -- `RELAYER.md` is the daemon (configuration, every log code,
+exit codes, paying for submissions), `CLI.md` is every `kanon` command,
+`CENTRALISATION.md` is what each key controls. Every `kanon` invocation here is
+held to the binary by `kanon-cli/tests/operator_doc.rs`.
+
+Throughout:
+
+```sh
+export KANON_SEQUENCER_URL=https://testnet.lez.logos.co
+export KANON_PROGRAM_ID=<the program: its header account, hex>
+export KANON_KEY_FILE=<the admin key, chmod 600>      # for admin commands
+```
+
+## The keys
+
+| key | signs | if lost | if stolen |
+| --- | --- | --- | --- |
+| **admin** | every feed change and authority move | nobody can register, rotate, pause or retire a feed again; feeds already registered keep publishing | the thief controls every feed's roster; see *Incidents* |
+| **header** | replacing the program, and freezing it | the program can never be updated or frozen; it keeps running as it is | the thief can replace the program, until it is frozen |
+| **relayer** | submissions, and pays their fees | submissions stop until a new key is configured and funded | the thief can transfer its balance away; it cannot publish a price RedStone did not sign |
+| **payer** (deploy only) | the deployment's fees | nothing; it is used once | its balance |
+
+Keep each in its own file, `chmod 600`, never in the repository, and the admin
+and header keys apart (`CENTRALISATION.md`, claim 8). There is no recovery for a
+lost key: back each one up where it is lost independently of the others.
+
+## Routine
+
+### Deploy
+
+`scripts/deploy-aggregator.sh deploy`; its header lists what it needs. Build the
+guest in the container first, with `KANON_GENESIS_ADMIN` set to the admin key's
+account (`scripts/deploy-aggregator.sh account <admin key>`). The script records
+the addresses for `TESTNET.md`.
+
+### Verify a deployment
+
+```sh
+kanon program        # the image id, and whether it is frozen
+kanon dry-run BTC --gateway https://oracle-gateway-1.a.redstone.finance
+```
+
+`kanon program`'s image id must equal `AGGREGATOR_ID` from a container build of
+the same commit and genesis key. `kanon dry-run` must say `verified yes` with the
+registered roster, for each feed.
+
+### Rotate a feed's signer set
+
+When RedStone's roster changes -- a package from a signer the feed does not
+know refuses the whole payload (ADR 15), so the symptom is `dry-run` refusing
+with 601 and the feed going stale.
+
+1. Capture the roster the service now signs with: `python3
+   scripts/capture-signer-sets.py --minutes 5` (`FEEDS.md` says what it does and
+   does not establish).
+2. Replace it. This prints the set it is about to replace:
+
+   ```sh
+   kanon signers BTC --threshold 3 \
+     --signer 0x51ce04be4b3e32572c4ec9135221d0691ba7d202 \
+     --signer 0x8bb8f32df04c8b654987daaed53d6b6091e3b774 \
+     --signer 0x9c5ae89c4af6aa32ce58588dbaf90d18a855b6de \
+     --signer 0xdd682daec5a90dd295d14da4b0bec9281017b5be \
+     --signer 0xdeb22f54738d54976c4c0fe5ce6d408e40d88499
+   ```
+
+3. After the next block, `kanon dry-run BTC --gateway ...` says `verified yes`.
+
+A submission in flight during the rotation is refused with 107 and charged what
+it ran; the relayer reads the new registration next round.
+
+### Pause and resume a feed
+
+```sh
+kanon pause BTC       # nothing else about the feed changes
+kanon unpause BTC
+```
+
+The relayer skips a paused feed. Consumers see its price age past its window.
+
+### Fund the relayer
+
+The relayer's key pays every submission. Watch it with `[wallet]`
+(`RELAYER.md`); what a day costs is in `COSTS.md`'s summary. On the v0.3
+testnet there is no faucet: tokens come from proof-of-work mining on a Bedrock
+node.
+
+### Hand the admin authority over
+
+```sh
+kanon nominate <the successor's account, hex>                # the current admin
+KANON_KEY_FILE=<successor's key> kanon accept                 # the successor
+```
+
+Nothing moves until the successor accepts. Check with `kanon init`, which
+refuses and names the admin it finds.
+
+### Replace the program
+
+The header's key can point the program at new bytecode while it is unfrozen.
+Every derived address -- feeds, prices, the admin config -- stays where it is,
+because they derive from the program id, which is the header.
+
+```sh
+wallet program-loader update --elf aggregator.bin --header <header account> \
+  --segments <fresh accounts, as many as the wallet asks for> --payer <funded account>
+kanon program        # the new image id
+```
+
+### Freeze the program
+
+**Irreversible.** Afterwards the loader refuses every update, so a bug is fixed
+only by deploying a new program at a new id and moving consumers to it. Do it
+once the code is audited, or at mainnet (ADR M5-00:01, decision 9).
+
+```sh
+kanon program        # note the `segment` line: the first segment, base58
+wallet program-loader update-header --header <header account> \
+  --first-segment <that segment> --immutable --payer <funded account>
+kanon program        # frozen: yes
+```
+
+The wallet's own help calls `--immutable` "not protocol-enforced". The loader
+does enforce it: `program_loader` refuses an update to an immutable header, and
+LEZ documents the flag as "once true, this header can never be updated again".
+
+## Incidents
+
+### A feed is stale
+
+`kanon query BTC` shows an `observed` time older than the feed's window, or
+consumers refuse its price as stale. In order:
+
+| check | how | if so |
+| --- | --- | --- |
+| is the relayer running? | its process; its last log line | it exited: act on its exit code (`RELAYER.md`, *Exit codes*); restart only on 1 |
+| is the feed paused? | the relayer logs `feed_paused` | `kanon unpause BTC`, if the pause was not meant |
+| is the wallet empty? | the relayer's `wallet balance` line | fund it |
+| does the gateway serve the feed? | the relayer logs `feed_not_served`; `kanon dry-run` exits 3 | RedStone's side; check the feed id against `FEEDS.md` |
+| does the payload still verify? | the same `dry-run` | refused with 601: the roster moved, rotate it (above) |
+| are submissions being refused on chain? | the sequencer's log, `kanon:<code>` | see the codes below |
+
+### A submission was accepted and nothing changed
+
+`sendTransaction` returning a hash means queued, not executed. A refused
+transaction is still included and charged, and its reason is only in the
+sequencer's log, as `kanon:<code> <cause>`:
+
+| code | means | do |
+| --- | --- | --- |
+| 103 | the feed is paused | nothing, or unpause |
+| 106 | the feed is retired | remove it from the relayer, or register it again |
+| 107 | the registration changed between read and execution | nothing: the next round reads the new one |
+| 601 | a package from a signer the feed does not know | rotate the roster |
+| 602 | fewer signers than the threshold | RedStone published too few this round; it recovers |
+| 703 | not newer than the published price | nothing: another submission landed first |
+| 804 | the key is not the admin | check `KANON_KEY_FILE` |
+| 806 | `init` by a key that is not the build's genesis key | rebuild with the right `KANON_GENESIS_ADMIN` |
+
+Every code is defined beside its refusal in `aggregator-program/src/`.
+
+### A key is stolen
+
+| key | do, at once |
+| --- | --- |
+| admin | if you still hold it: `kanon nominate` a fresh key and `kanon accept` with it, before the thief does the same. If the thief has moved the authority, the feeds are theirs: deploy a new program and tell consumers to follow it |
+| header | if the program as it stands is the one you want, freeze it now -- you hold the key too, and a frozen header cannot be replaced. If the thief replaced it first, deploy a new program and tell consumers to follow it |
+| relayer | stop the relayer, configure a fresh key, fund it, and move what is left off the old one; prices are safe, since only RedStone's signatures verify |
+
+`revoke --permanently` ends the authority for good; use it only when holding it
+is worse than nobody holding it.
