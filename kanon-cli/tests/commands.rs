@@ -811,21 +811,48 @@ fn pause_and_unpause_send_the_lever_for_the_feed_named() {
 }
 
 #[test]
-fn a_feed_command_by_a_key_that_is_not_the_admin_is_refused_before_anything_is_sent() {
+fn every_feed_command_by_a_key_that_is_not_the_admin_is_refused_before_anything_is_sent() {
     // The courtesy check reaches the feed commands too: on v0.3 being told no
-    // on chain is charged. @diogofriggo on #100.
-    let chain = serving_config(&aggregator_program::admin::AdminAccount {
-        admin: Some(STRANGER),
-        pending: None,
-    });
-    let output = signed("deregister-stranger", &chain, &["deregister", "BTC"]);
-    assert_eq!(code(&output), 2, "stderr: {}", stderr(&output));
-    assert!(
-        stderr(&output).contains("is not the admin"),
-        "{}",
-        stderr(&output)
-    );
-    assert!(chain.submissions().is_empty());
+    // on chain is charged. All five, not one: with the check removed from four
+    // of them, a test running only `deregister` stayed green. @diogofriggo on
+    // #100.
+    let commands: [&[&str]; 5] = [
+        &[
+            "register",
+            "BTC",
+            "--base",
+            &"aa".repeat(32),
+            "--quote",
+            &"bb".repeat(32),
+            "--decimals",
+            "8",
+            "--max-age-ms",
+            "180000",
+            "--signer",
+            SIGNER_A,
+            "--threshold",
+            "1",
+        ],
+        &["deregister", "BTC"],
+        &["signers", "BTC", "--signer", SIGNER_A, "--threshold", "1"],
+        &["pause", "BTC"],
+        &["unpause", "BTC"],
+    ];
+    for args in commands {
+        let chain = serving_config(&aggregator_program::admin::AdminAccount {
+            admin: Some(STRANGER),
+            pending: None,
+        });
+        let output = signed(&format!("{}-stranger", args[0]), &chain, args);
+        assert_eq!(code(&output), 2, "{}: {}", args[0], stderr(&output));
+        assert!(
+            stderr(&output).contains("is not the admin"),
+            "{}: {}",
+            args[0],
+            stderr(&output)
+        );
+        assert!(chain.submissions().is_empty(), "{}", args[0]);
+    }
 }
 
 #[test]

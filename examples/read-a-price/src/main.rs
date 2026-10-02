@@ -23,6 +23,9 @@ use verifier_core::{AssetPair, SignerAddress};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The command line, as `doc-packets/sdk.md` quotes it.
+const USAGE: &str = "usage: read-a-price <sequencer-url> <program-id-hex> <feed> <gateway-url>";
+
 /// The RedStone data service the five day-one feeds are signed on.
 const DATA_SERVICE: &str = "redstone-primary-prod";
 
@@ -30,9 +33,7 @@ const DATA_SERVICE: &str = "redstone-primary-prod";
 async fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [sequencer, program, feed_name, gateway] = args.as_slice() else {
-        return Err(
-            "usage: read-a-price <sequencer-url> <program-id-hex> <feed> <gateway-url>".into(),
-        );
+        return Err(USAGE.into());
     };
     let program = AccountId::new(
         kanon_chain::account_bytes(program).ok_or("the program id is not 32 bytes of hex")?,
@@ -143,4 +144,66 @@ fn report(mode: &str, feed: &Feed<'_>, price: Result<Price, String>) -> bool {
 /// The SDK's errors are `no_std` types that implement `Debug` only.
 fn fail(error: impl std::fmt::Debug) -> String {
     format!("{error:?}")
+}
+
+#[cfg(test)]
+mod tests {
+    /// Every invocation of this example in the SDK packet, as its arguments.
+    /// A line ending in `\` continues on the next.
+    fn quoted() -> Vec<Vec<String>> {
+        let packet = include_str!("../../../doc-packets/sdk.md");
+        let mut found = Vec::new();
+        let mut pending = String::new();
+        for line in packet.lines() {
+            let line = line.trim();
+            if let Some(head) = line.strip_suffix('\\') {
+                pending.push_str(head);
+                pending.push(' ');
+                continue;
+            }
+            pending.push_str(line);
+            let logical = std::mem::take(&mut pending);
+            if let Some((_, args)) =
+                logical.split_once("--manifest-path examples/read-a-price/Cargo.toml --")
+            {
+                found.push(args.split_whitespace().map(str::to_owned).collect());
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn the_sdk_packets_invocation_is_one_this_example_accepts() {
+        // The packet's success command is ours, so it is held to the binary as
+        // its `kanon` invocations are (`kanon-cli/tests/operator_doc.rs`).
+        // @diogofriggo on #102.
+        let expected = super::USAGE
+            .split_whitespace()
+            .filter(|w| w.starts_with('<'))
+            .count();
+        let invocations = quoted();
+        assert!(
+            !invocations.is_empty(),
+            "the packet quotes no invocation, so this checks nothing"
+        );
+        for args in invocations {
+            assert_eq!(args.len(), expected, "{args:?} against `{}`", super::USAGE);
+            assert!(
+                kanon_chain::account_bytes(&args[1]).is_some(),
+                "{} is not a program id",
+                args[1]
+            );
+            assert!(
+                kanon_chain::padded_feed_id(&args[2]).is_some(),
+                "{} is not a feed id",
+                args[2]
+            );
+            for url in [&args[0], &args[3]] {
+                assert!(
+                    kanon_chain::is_transport_secure(url),
+                    "{url} would be refused"
+                );
+            }
+        }
+    }
 }
