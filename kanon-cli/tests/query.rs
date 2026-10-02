@@ -382,3 +382,60 @@ fn a_failure_under_json_is_a_json_object_rather_than_a_sentence() {
         "the object carries no message: {parsed}"
     );
 }
+
+#[test]
+fn program_reads_the_header_the_loader_holds() {
+    use borsh::BorshSerialize as _;
+
+    let header = lee_core::program::ProgramHeader {
+        image_id: [1, 2, 3, 4, 5, 6, 7, 0xdead_beef],
+        program_first_segment: lee_core::account::AccountId::new([0x5e; 32]),
+        immutable: false,
+    };
+    let mut data = Vec::new();
+    header.serialize(&mut data).expect("a header borshes");
+    let chain = fake_sequencer::serving(Answer::Data(data));
+
+    let output = kanon(&[
+        "program",
+        "--json",
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ]);
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    let answer: serde_json::Value =
+        serde_json::from_str(&stdout(&output)).expect("--json prints one object");
+    assert_eq!(
+        answer["image_id"],
+        serde_json::json!([1, 2, 3, 4, 5, 6, 7, 0xdead_beef_u32])
+    );
+    assert_eq!(answer["image_id_hex"].as_str().map(str::len), Some(64));
+    assert!(
+        answer["image_id_hex"]
+            .as_str()
+            .unwrap_or_default()
+            .ends_with("efbeadde"),
+        "the words are little-endian, as risc0's digest bytes are: {answer}"
+    );
+    assert_eq!(answer["first_segment"], "5e".repeat(32));
+    assert_eq!(answer["immutable"], false);
+    // Read at the program id itself: the header account is the program. (The
+    // fake answers in whichever shard is asked, so that the shard is the
+    // loader's is held by the decode above, not by this.)
+    let program = kanon_chain::account_bytes(PROGRAM).expect("hex");
+    assert_eq!(chain.asked(), vec![fake_sequencer::wire(&program)]);
+}
+
+#[test]
+fn program_where_nothing_is_deployed_exits_three() {
+    let chain = fake_sequencer::serving(Answer::Empty);
+    let output = kanon(&["program", "--sequencer", &chain.url, "--program", PROGRAM]);
+    assert_eq!(code(&output), 3, "stderr: {}", stderr(&output));
+    assert!(
+        stderr(&output).contains("no program is deployed"),
+        "{}",
+        stderr(&output)
+    );
+}

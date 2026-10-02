@@ -56,6 +56,28 @@ says so. `--json` carries all three as `price`, `price_exact` and
 
 Needs no key and signs nothing.
 
+### `kanon program`
+
+What the deployed program is. On LEZ v0.3 the program id is a header account
+in `program_loader`'s shard, and the header holds the bytecode's image id --
+recomputed by the loader from the segments, never supplied by the deployer --
+the first segment, and whether it is frozen.
+
+```
+$ kanon program
+program    8c755e2d1068c125dbdbca77b178185ea098076590a46217f5172fd786704f92
+image id   [999288028, 1671278011, 2255067901, 3549826966, 2384047614, 3457096032, 634601387, 1261833136]
+           dcec8f3bbbad9d63fd9a6986960f96d3fead198e60190fceab3fd325b00b364b
+segment    cd5280d73011013507ca96e265ac673dc88715cec0cb1afda5076877db23ee14 (EpVYaEoHrygNUTkjScxQZJawKF1Gf3TtbV7MSQzxMBnB)
+frozen     no: the header's key can still replace the program
+```
+
+The image id is the check that what is deployed is this source: a
+reproducible build (`cargo build --release --locked -p kanon-methods`, in the
+container) prints the same eight words as `AGGREGATOR_ID`, given the same
+`KANON_GENESIS_ADMIN`. The segment is what freezing the header needs. Exit 3
+when no program is deployed at `--program`.
+
 ## Writing
 
 Every writing command needs a key, and all but `submit` need the **admin's** key -- or, for `init` and `accept`, the genesis key's and the nominee's.
