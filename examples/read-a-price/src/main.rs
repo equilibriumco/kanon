@@ -1,0 +1,146 @@
+//! A Kanon price, read both ways.
+//!
+//! ```sh
+//! read-a-price <sequencer-url> <program-id-hex> <feed> <gateway-url>
+//! ```
+//!
+//! Push mode reads what the aggregator published: one account, decoded and
+//! checked, no signature verified here. Pull mode verifies what the gateway
+//! serves now, against the same registration, without the aggregator. Both
+//! take one [`kanon_sdk::Feed`] and answer one [`kanon_sdk::Price`], which is
+//! the point: switching modes changes which function is called, not how the
+//! feed is held or the answer read.
+//!
+//! This runs off chain, as a Logos module or a dashboard would. A consumer
+//! *program* does the same inside its own transaction; the reference
+//! consumers in `reference-consumers/` are those.
+
+use std::time::Duration;
+
+use kanon_sdk::lee_core::account::AccountId;
+use kanon_sdk::{payload, pull, push, Feed, LezClock, Price};
+use verifier_core::{AssetPair, SignerAddress};
+
+const TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The RedStone data service the five day-one feeds are signed on.
+const DATA_SERVICE: &str = "redstone-primary-prod";
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let [sequencer, program, feed_name, gateway] = args.as_slice() else {
+        return Err(
+            "usage: read-a-price <sequencer-url> <program-id-hex> <feed> <gateway-url>".into(),
+        );
+    };
+    let program = AccountId::new(
+        kanon_chain::account_bytes(program).ok_or("the program id is not 32 bytes of hex")?,
+    );
+    let feed_id =
+        kanon_chain::padded_feed_id(feed_name).ok_or("the feed id is longer than 32 bytes")?;
+    let client = kanon_chain::client().map_err(fail)?;
+
+    // The registration both modes verify against: the roster, the threshold,
+    // the pair and the window, as the aggregator's admin registered them.
+    let shard = kanon_chain::account_data(
+        &client,
+        sequencer,
+        &push::feed_selector(&program, &feed_id),
+        TIMEOUT,
+    )
+    .await
+    .map_err(fail)?
+    .unwrap_or_default();
+    let registration = push::registration(&shard).map_err(fail)?;
+    let signers: Vec<SignerAddress> = registration
+        .signers
+        .iter()
+        .copied()
+        .map(SignerAddress)
+        .collect();
+    let feed = Feed {
+        feed_id: &feed_id,
+        assets: AssetPair::new(registration.base_asset, registration.quote_asset),
+        decimals: registration.decimals,
+        max_age_ms: registration.max_age_ms,
+        signers: &signers,
+        threshold: registration.threshold,
+    };
+
+    // The chain's time, not this machine's: staleness is the chain's question.
+    let clock = kanon_sdk::clock_selector();
+    let clock_data = kanon_chain::account_data(&client, sequencer, &clock, TIMEOUT)
+        .await
+        .map_err(fail)?
+        .unwrap_or_default();
+    let now = LezClock::from_account(clock.account_id.value(), &clock_data).map_err(fail)?;
+
+    // Push: the price account the aggregator wrote.
+    let selector = push::price_selector(&program, &feed_id);
+    let published = kanon_chain::account_data(&client, sequencer, &selector, TIMEOUT)
+        .await
+        .map_err(fail)?
+        .unwrap_or_default();
+    let pushed = report(
+        "push",
+        &feed,
+        push::read_price(&program, &feed, &selector, &published, &now).map_err(fail),
+    );
+
+    // Pull: what the gateway serves now, verified here against the same feed.
+    let body = client
+        .get(payload::latest_url(gateway, DATA_SERVICE))
+        .timeout(TIMEOUT)
+        .send()
+        .await
+        .map_err(fail)?
+        .text()
+        .await
+        .map_err(fail)?;
+    let served =
+        payload::parse_latest(&body, |id| id == feed_name, |_| feed.decimals).map_err(fail)?;
+    let packages = served
+        .kept
+        .get(feed_name.as_str())
+        .ok_or("the gateway served no usable package for this feed")?;
+    let verified = pull::verify(
+        &payload::payload(packages),
+        &feed,
+        DATA_SERVICE,
+        clock.account_id.value(),
+        &clock_data,
+    )
+    .map_err(fail);
+    let pulled = report("pull", &feed, verified);
+    // A refusal is printed, and is also the run's answer: this is the check
+    // the SDK packet names as its success command, so it exits non-zero
+    // unless both modes produced a price. @diogofriggo on #102.
+    if pushed && pulled {
+        Ok(())
+    } else {
+        Err("a mode refused; see the line above".into())
+    }
+}
+
+/// Prints one mode's answer, and says whether it was a price.
+fn report(mode: &str, feed: &Feed<'_>, price: Result<Price, String>) -> bool {
+    let produced = price.is_ok();
+    match price {
+        Ok(price) => println!(
+            "{mode}  {} at {} ms{}",
+            kanon_sdk::feed::decimal_at(price.price_q64, feed.decimals),
+            price.timestamp_ms,
+            price
+                .signers
+                .map_or_else(String::new, |signers| format!(", {signers} signers")),
+        ),
+        Err(why) => println!("{mode}  refused: {why}"),
+    }
+    produced
+}
+
+/// The SDK's errors are `no_std` types that implement `Debug` only.
+fn fail(error: impl std::fmt::Debug) -> String {
+    format!("{error:?}")
+}

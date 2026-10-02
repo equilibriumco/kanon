@@ -127,6 +127,7 @@ jobs:
           cargo fmt --all --manifest-path kanon-relayer/Cargo.toml -- --check
           cargo fmt --all --manifest-path kanon-chain/Cargo.toml -- --check
           cargo fmt --all --manifest-path kanon-cli/Cargo.toml -- --check
+          cargo fmt --all --manifest-path examples/read-a-price/Cargo.toml -- --check
           cargo fmt --all \
             --manifest-path reference-consumers/pull/guest/Cargo.toml -- --check
           cargo fmt --all \
@@ -161,6 +162,8 @@ jobs:
             --manifest-path kanon-chain/Cargo.toml -- -D warnings
           cargo clippy --release --workspace --all-targets --locked \
             --manifest-path kanon-cli/Cargo.toml -- -D warnings
+          cargo clippy --release --workspace --all-targets --locked \
+            --manifest-path examples/read-a-price/Cargo.toml -- -D warnings
           cargo clippy --release --workspace --all-targets --locked \
             --manifest-path methods/guest/Cargo.toml -- -D warnings
           cargo clippy --release --workspace --all-targets --locked \
@@ -225,6 +228,9 @@ jobs:
           cargo test --release --locked --manifest-path kanon-chain/Cargo.toml
           cargo build --release --locked --manifest-path kanon-cli/Cargo.toml
           cargo test --release --locked --manifest-path kanon-cli/Cargo.toml
+          # An example that stops compiling is a documentation defect
+          # (`examples/README.md`), so it is built with the rest.
+          cargo build --release --locked --manifest-path examples/read-a-price/Cargo.toml
 
   no-std:
     name: no_std
@@ -508,7 +514,8 @@ jobs:
             e2e \
             kanon-relayer \
             kanon-chain \
-            kanon-cli
+            kanon-cli \
+            examples/read-a-price
           do
             echo "::group::cargo deny $ws"
             cargo deny --manifest-path "$ws/Cargo.toml" \

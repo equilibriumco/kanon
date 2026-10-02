@@ -680,19 +680,19 @@ note = "`README.md`'s *Using Kanon* is the path for both modes, in order: build,
 
 [[row]]
 id = "S5"
-status = "planned"
+status = "partial"
 tasks = ["M5-04"]
-implemented_in = []
-verified_by = []
-note = "Submitted through the logos-docs doc-packet template. The push-versus-pull guide has to be grounded in the P2 and P3 numbers, so it follows M5-07."
+implemented_in = ["doc-packets/sdk.md", "examples/read-a-price"]
+verified_by = ["doc:doc-packets/sdk.md", "ci:build-test", "test:one_payload_handling_path_serves_both_modes", "test:each_operation_costs_what_costs_md_publishes"]
+note = "`doc-packets/sdk.md` is on logos-docs' template, with the two sections S5 adds. *Recommended consumer pattern* gives four rules, each quoted from the reference consumer that applies it. *Push or pull* compares the measured v0.3 costs -- a push settlement 71,112 gas, a pull settlement 3,103,500, a push update 3,091,165 -- and works out where pull stops paying: under about one read per update. Its happy path is `examples/read-a-price`, which reads one feed through `kanon_sdk::push::read_price` and verifies the gateway's current payload through `kanon_sdk::pull::verify`, on one `Feed`, captured against a v0.3 sequencer; CI builds it. Partial until it is filed with logos-docs, and until M5-07's per-chain reference points join the cost guide."
 
 [[row]]
 id = "S6"
-status = "planned"
+status = "partial"
 tasks = ["M5-05"]
-implemented_in = []
-verified_by = []
-note = ""
+implemented_in = ["doc-packets/cli.md"]
+verified_by = ["doc:doc-packets/cli.md", "test:the_cli_registers_submits_reads_and_retires", "test:every_command_is_documented_and_nothing_else_is"]
+note = "`doc-packets/cli.md` is the operator and user journey on logos-docs' doc-packet template: a local sequencer, deploying with LEZ's wallet, `kanon init`, registering BTC against RedStone's roster, a submission from the live gateway, `query`, `dry-run`, the relayer, and pausing. Every output in it was captured on a LEZ v0.3 sequencer, with RedStone's own signatures. Partial until it is filed with logos-docs, and until the testnet deployment (M5-01) gives it a runtime target other than local."
 
 [[row]]
 id = "S7"
