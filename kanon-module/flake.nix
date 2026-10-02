@@ -14,10 +14,11 @@
     # below. Pinned to the same commit `rust-lib/Cargo.lock` resolves `lee` to,
     # and the flake refuses to evaluate if the two ever disagree.
     # The host the module is checked in (`nix run ./kanon-module#host-check`):
-    # Logos Core's headless daemon and its package manager, at the revisions the
-    # check was first run against.
-    logoscore-cli.url = "github:logos-co/logos-logoscore-cli/6a0a2f4e96aa078a0a30080595075bcf46fb9a5d";
-    lgpm.url = "github:logos-co/logos-package-manager/d3af2972f51d9c542537d80d60ad8d20282ddcd1";
+    # `logosctl`, Logos Core's headless host with package management built in,
+    # which replaced `logoscore`, `lgpd` and `lgpm` in testnet v0.3. The repo
+    # still builds the old `logoscore` (`.#cli`), frozen; `.#ctl` is the one
+    # its releases ship.
+    logoscore-cli.url = "github:logos-co/logos-logoscore-cli/e8c8e0fe6006cd463ef94c44146ea704f23a1c9a";
 
     lez-src = {
       url = "github:logos-blockchain/logos-execution-zone/db66590ab821a4e142c211017a3866d007f6fa77";
@@ -25,7 +26,7 @@
     };
   };
 
-  outputs = inputs@{ self, logos-module-builder, lez-src, logoscore-cli, lgpm, ... }:
+  outputs = inputs@{ self, logos-module-builder, lez-src, logoscore-cli, ... }:
     let
       nixpkgs = logos-module-builder.inputs.nixpkgs;
       lib = nixpkgs.lib;
@@ -140,14 +141,13 @@
             '';
           };
           # The module as a host meets it: the `.lgx` this flake builds, installed
-          # by `lgpm`, loaded into a headless `logoscore`, and driven through
-          # `logoscore call` -- start, watch, stop, and the daemon shut down with
+          # into a headless `logosctl` session, loaded, and driven through
+          # `logosctl call` -- start, watch, stop, and the daemon shut down with
           # the relayer still in it. `host-check.sh` says what each step proves.
           hostCheck = pkgs.writeShellApplication {
             name = "kanon-relayer-host-check";
             runtimeInputs = [
-              logoscore-cli.packages.${system}.cli
-              lgpm.packages.${system}.cli
+              logoscore-cli.packages.${system}.ctl
               pkgs.python3
               pkgs.coreutils
               pkgs.strace
