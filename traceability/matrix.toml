@@ -676,7 +676,7 @@ status = "partial"
 tasks = ["M5-03"]
 implemented_in = ["README.md"]
 verified_by = ["doc:README.md", "test:the_push_path_verifies_and_publishes_across_a_real_sequencer", "test:the_pull_path_verifies_and_settles_across_a_real_sequencer"]
-note = "`README.md`'s *Using Kanon* is the path for both modes, in order: build, deploy through `program_loader` with a mutable header, establish the admin, register F7's five feeds against `FEEDS.md`'s roster, push with the relayer, query, read from a consumer program, and verify inline with `pull-lib`. The build and every `kanon` command in it are ones the e2e suites or the CLI's own tests run; the deploy step is LEZ's wallet, which `e2e/` stands in for with a helper sending the same loader instructions. Partial for two things it says rather than hides: there are no v0.3 addresses to publish until M5-01 deploys, and establishing the authority, pausing and moving the authority have SDK calls but no `kanon` command."
+note = "`README.md`'s *Using Kanon* is the path for both modes, in order: build, deploy through `program_loader` with a mutable header, establish the admin with `kanon init`, register F7's five feeds against `FEEDS.md`'s roster, push with the relayer, query, read from a consumer program, and verify inline with `pull-lib`. The build and every `kanon` command in it are ones the e2e suites or the CLI's own tests run; the deploy step is LEZ's wallet, which `e2e/` stands in for with a helper sending the same loader instructions. Partial because there are no v0.3 addresses to publish until M5-01 deploys; the README says so rather than leaving the old v0.2 ones standing."
 
 [[row]]
 id = "S5"

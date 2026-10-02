@@ -66,14 +66,18 @@ funds.
 
 ### 3. Establish the admin authority
 
-The genesis key's account sends `initialise_admin` once; from then on the admin
-it names gates every administrative call, and hands over in two steps,
-nominate then accept (`[M2-06:01]`).
+Once, with the genesis key the guest was built with:
 
-**There is no `kanon` command for this yet**, nor for pausing a feed or moving
-the authority. The calls exist in the SDK -- `kanon_sdk::call::initialise_admin`,
-`pause_feed`, `nominate_admin`, `accept_admin`, `revoke_admin` -- and
-`e2e/tests/sequencer_e2e.rs`'s `deploy_the_aggregator` sends the first one.
+```sh
+KANON_KEY_FILE=<the genesis key> kanon init
+```
+
+From then on that account is the admin, and it gates every administrative
+command. It hands over in two steps, `kanon nominate <account>` then `kanon
+accept` with the successor's key, and `kanon revoke --permanently` gives it up
+for good (`[M2-06:01]`). Each reads the stored config first and refuses
+locally when the chain would refuse, since a refusal is still charged.
+`CLI.md` has all four.
 
 ### 4. Register the day-one feeds
 
@@ -112,7 +116,9 @@ cargo run --release --manifest-path kanon-relayer/Cargo.toml -- relayer.toml
 ```
 
 It also runs as a Logos Core module, `kanon-module/`. For one submission by
-hand, `kanon submit BTC --gateway <url>` does a single round.
+hand, `kanon submit BTC --gateway <url>` does a single round. `kanon pause BTC`
+stops a feed without changing what it means, and `kanon unpause BTC` resumes
+it; the relayer skips a paused feed.
 
 ### 6. Read a price
 
@@ -191,7 +197,7 @@ there.
 | `TESTNET.md` | the public testnet deployment, and how to confirm it is ours; today the v0.2 rehearsal |
 | `RELAYER.md` | running the daemon: configuration, every code it logs, and what to do about each |
 | `IDL.md` | the aggregator's IDL as delivered for LEZ v0.2, which is wrong for v0.3 until SPEL can regenerate it |
-| `CLI.md` | the six `kanon` commands, the exit codes they use, and what `--json` promises |
+| `CLI.md` | every `kanon` command, the exit codes they use, and what `--json` promises |
 | `CENTRALISATION.md` | what one operator, one key or one data provider controls, and where to check each claim |
 | `MANIPULATION-ANALYSIS.md` | the `maxAge` recommendation for both modes, and what signer compromise, replay and roster lag can and cannot do |
 | `deny.toml` | the licence gate: an allowlist, enforced in CI over every workspace |
