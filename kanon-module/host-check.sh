@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # The relayer module in a real Logos Core host (F8).
 #
-# Run it as `nix run ./kanon-module#host-check`, which puts `logoscore` and
-# `lgpm` on PATH at the flake's pinned revisions and sets KANON_LGX to the
-# `.lgx` the flake builds. What the Rust tests in `rust-lib/tests/` cannot show
+# Run it as `nix run ./kanon-module#host-check`, which puts `logosctl` on PATH
+# at the flake's pinned revision and sets KANON_LGX to the `.lgx` the flake
+# builds. `logosctl` is Logos Core's headless host with package management
+# built in: it replaced `logoscore`, `lgpd` and `lgpm` in testnet v0.3, and is
+# the one its releases ship. What the Rust tests in `rust-lib/tests/` cannot show
 # is that the package installs, that a host loads it, and that the host's own
 # call path -- Qt glue, IPC, JSON marshalling -- reaches the relayer. This does
 # that, and nothing else: no chain, no gateway, every endpoint a closed port.
@@ -18,10 +20,14 @@ set -euo pipefail
 : "${KANON_LGX:?run through nix run ./kanon-module#host-check}"
 
 work=$(mktemp -d)
+# One session: logosctl keeps the daemon's config, its installed modules and
+# its logs together under one directory, so a run touches nothing outside it.
+session="$work/session"
+ctl() { logosctl --config-dir "$session" "$@"; }
 daemon_pid=
 cleanup() {
   if [ -n "$daemon_pid" ] && kill -0 "$daemon_pid" 2>/dev/null; then
-    logoscore --config-dir "$work/config" stop >/dev/null 2>&1 || kill "$daemon_pid" || true
+    ctl daemon stop >/dev/null 2>&1 || kill "$daemon_pid" || true
   fi
   if [ -z "${KEEP:-}" ]; then rm -rf "$work"; else echo "kept: $work"; fi
 }
@@ -33,10 +39,13 @@ fail() {
   echo "FAILED"
   echo "  $1" >&2
   [ -f "$work/daemon.log" ] && { echo "--- daemon log ---" >&2; tail -20 "$work/daemon.log" >&2; }
+  for log in "$session"/logs/daemon*.log; do
+    [ -f "$log" ] && { echo "--- $log ---" >&2; tail -20 "$log" >&2; }
+  done
   exit 1
 }
 
-# Asserts a Python expression over the JSON `logoscore` printed, bound to `r`.
+# Asserts a Python expression over the JSON `logosctl --json` printed, bound to `r`.
 expect() {
   local answer=$1 check=$2
   python3 -c '
@@ -46,7 +55,15 @@ sys.exit(0 if eval(sys.argv[2]) else 1)
 ' "$answer" "$check" || fail "wanted $check, got: $answer"
 }
 
-call() { logoscore --config-dir "$work/config" call kanon_relayer "$@"; }
+# `str:` on every argument: logosctl types an untagged argument by its shape,
+# and the relayer's configuration is TOML whose first line is `[data_service]`,
+# which reads as the start of a JSON array.
+call() {
+  local method=$1 args=() arg
+  shift
+  for arg in "$@"; do args+=("str:$arg"); done
+  ctl call kanon_relayer "$method" "${args[@]}" --json
+}
 
 # A port nothing listens on: bound, read, released.
 port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
@@ -69,30 +86,40 @@ id = \"BTC\""
 }
 config=$(configure "\"http://127.0.0.1:$port\"")
 
-step "lgpm installs the package"
 lgx=$(find "$KANON_LGX" -name '*.lgx' | head -1)
 [ -n "$lgx" ] || fail "no .lgx under $KANON_LGX"
-lgpm --modules-dir "$work/modules" --allow-unsigned install --file "$lgx" >"$work/install.log" 2>&1 \
-  || fail "$(tail -5 "$work/install.log")"
-ok
 
-step "a headless logoscore starts and lists the module"
-# Under `strace -f`, so every module process the daemon spawns is followed to
-# its end (`host_exits`). Only `execve` is traced; the exit line strace writes
-# for each process comes regardless.
+# The package is this flake's own build and carries no signature, so the
+# session installs unsigned packages: `none` skips the check rather than
+# printing a warning per install. Read at daemon start, so written first.
+mkdir -p "$session/daemon"
+printf 'signature_policy: none\n' >"$session/daemon/config.yaml"
+
+step "a headless logosctl daemon starts"
+# In the foreground under `strace -f`, so every module process the daemon
+# spawns is followed to its end (`host_exits`). Only `execve` is traced; the
+# exit line strace writes for each process comes regardless. `--detach` would
+# fork the daemon away from strace.
 strace -f -q -e trace=execve -o "$work/strace.out" \
-  logoscore --config-dir "$work/config" -D -m "$work/modules" >"$work/daemon.log" 2>&1 &
+  logosctl --config-dir "$session" daemon start >"$work/daemon.log" 2>&1 &
 daemon_pid=$!
 for _ in $(seq 1 60); do
-  if listed=$(logoscore --config-dir "$work/config" list-modules 2>/dev/null); then break; fi
+  if status=$(ctl daemon status --json 2>/dev/null); then break; fi
   sleep 0.5
 done
-[ -n "${listed:-}" ] || fail "the daemon never answered"
+[ -n "${status:-}" ] || fail "the daemon never answered"
+expect "$status" 'r["daemon"]["status"] == "running"'
+ok
+
+step "logosctl installs the package"
+ctl package install --file "$lgx" -y --json >"$work/install.log" 2>&1 \
+  || fail "$(tail -5 "$work/install.log")"
+listed=$(ctl module ls --json) || fail "module ls: $listed"
 expect "$listed" 'any(m["name"] == "kanon_relayer" for m in r)'
 ok
 
-step "load-module loads it"
-expect "$(logoscore --config-dir "$work/config" load-module kanon_relayer)" 'r["status"] == "ok"'
+step "module load loads it"
+ctl module load kanon_relayer --json >"$work/load.log" 2>&1 || fail "$(tail -5 "$work/load.log")"
 ok
 
 step "version is the relayer library's"
@@ -174,18 +201,18 @@ wait_for_host_exit() {
 # module's unload hook, and the process then has to exit on its own. Until the
 # relayer's last log line could meet a closed pipe safely, it aborted here
 # every time (`rust-lib/tests/closed_stderr.rs`).
-step "unload-module with a relayer running exits cleanly"
+step "module unload with a relayer running exits cleanly"
 expect "$(call start "$config")" 'r["result"]["success"] is True'
-expect "$(logoscore --config-dir "$work/config" unload-module kanon_relayer)" 'r["status"] == "ok"'
+ctl module unload kanon_relayer --json >"$work/unload.log" 2>&1 || fail "$(tail -5 "$work/unload.log")"
 wait_for_host_exit
 end=$(host_exits | tail -1)
 [ "$end" = "exited with 0" ] || fail "the module's process ended: $end"
 ok
 
 step "the daemon shuts down with a relayer running, cleanly"
-expect "$(logoscore --config-dir "$work/config" load-module kanon_relayer)" 'r["status"] == "ok"'
+ctl module load kanon_relayer --json >"$work/load.log" 2>&1 || fail "$(tail -5 "$work/load.log")"
 expect "$(call start "$config")" 'r["result"]["success"] is True'
-logoscore --config-dir "$work/config" stop >/dev/null
+ctl daemon stop >/dev/null
 for _ in $(seq 1 40); do kill -0 "$daemon_pid" 2>/dev/null || break; sleep 0.25; done
 kill -0 "$daemon_pid" 2>/dev/null && fail "the daemon is still running"
 daemon_pid=

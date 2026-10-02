@@ -21,7 +21,7 @@
 #   sequencer     a standalone LEZ sequencer comes up, and the push path
 #                 verifies and publishes across it (`e2e/`, its own workspace)
 #   module        the relayer as a Logos Core module builds, passes its tests,
-#                 and runs in a headless `logoscore` (`kanon-module/`, nix)
+#                 and runs in a headless `logosctl` (`kanon-module/`, nix)
 #
 # Where the jobs run. Two repository variables, both optional:
 #
@@ -809,7 +809,7 @@ jobs:
   # would meet a manifest whose path dependency does not exist yet.
   #
   # The host check is the part only this job can show: that the `.lgx` the
-  # flake builds installs, that a headless `logoscore` loads it, and that a
+  # flake builds installs, that a headless `logosctl` loads it, and that a
   # relayer running when its module goes away is stopped by the module rather
   # than dying with its process. It found a crash the Rust tests had not.
   module:
