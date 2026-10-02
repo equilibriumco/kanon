@@ -35,16 +35,26 @@ fn the_example_carries_f7s_five_feeds() {
 }
 
 #[test]
-fn the_example_heartbeat_does_not_exceed_the_longest_window_a_feed_may_register() {
-    // MAX_MAX_AGE_MS is fifteen minutes. A heartbeat longer than a feed's own
-    // `max_age_ms` lets the published price age out of validity between
-    // submissions, so the example must not ship a value that does it.
-    const MAX_MAX_AGE_MS: u64 = 15 * 60 * 1_000;
+fn the_example_heartbeat_fits_inside_the_window_this_repository_registers() {
+    // A heartbeat longer than a feed's own `max_age_ms` lets the published price
+    // age out of validity between submissions. Held against the window the
+    // deploy script actually registers -- not the fifteen-minute ceiling any
+    // feed may, which is what this used to check, and passed at 900,000 against
+    // feeds registered with 180,000. @diogofriggo on #105.
+    const INCLUSION_ALLOWANCE_MS: u64 = 30_000;
+    let script = include_str!("../../scripts/deploy-aggregator.sh");
+    let registered: u64 = script
+        .split("MAX_AGE_MS:-")
+        .nth(1)
+        .and_then(|rest| rest.split('}').next())
+        .and_then(|digits| digits.parse().ok())
+        .expect("the deploy script states its default MAX_AGE_MS");
     let heartbeat = example().triggers.heartbeat_ms;
     assert!(
-        heartbeat <= MAX_MAX_AGE_MS,
-        "the example heartbeat is {heartbeat} ms, past the {MAX_MAX_AGE_MS} ms ceiling a feed \
-         may legally register, so a price published on it could expire before the next round"
+        heartbeat + INCLUSION_ALLOWANCE_MS <= registered,
+        "the example heartbeat is {heartbeat} ms; with {INCLUSION_ALLOWANCE_MS} ms for a \
+         submission to land, that outlasts the {registered} ms window the deploy script \
+         registers, so the published price would go stale between rounds"
     );
 }
 

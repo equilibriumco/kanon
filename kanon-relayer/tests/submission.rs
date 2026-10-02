@@ -747,3 +747,62 @@ fn a_gas_limit_no_block_can_run_is_refused_at_load() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_heartbeat_longer_than_the_feeds_window_is_said() {
+    // The fixture's heartbeat is 400 ms; a 10-second window leaves less than
+    // the 30 seconds a submission is allowed to land in. The submission still
+    // goes: late is better than not at all.
+    let path = key_file("window", KEY, 0o600);
+    let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
+    let chain = fake_sequencer::serving_feeds_with_window(1_800_000_000_000, 10_000).await;
+    let text = config(
+        &gateway.url,
+        &chain.url,
+        &format!("\n[signer]\nkey_file = \"{}\"\n", path.display()),
+    );
+    let relayer = Relayer::new(RelayerConfig::parse(&text).expect("the fixture config is valid"));
+
+    let capture = capture::Capture::start();
+    relayer
+        .run(async { tokio::time::sleep(Duration::from_millis(300)).await })
+        .await;
+
+    let event = capture.reason("heartbeat_outlasts_window");
+    assert_eq!(event.field("max_age_ms"), Some("10000"));
+    assert!(
+        !chain.submissions().is_empty(),
+        "the late submission must still be sent"
+    );
+}
+
+#[tokio::test]
+async fn a_heartbeat_inside_the_feeds_window_says_nothing() {
+    // The default fixture registers 900,000 ms; 400 ms plus the allowance fits.
+    let path = key_file("window-ok", KEY, 0o600);
+    let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
+    let chain = fake_sequencer::at(1_800_000_000_000).await;
+    let text = config(
+        &gateway.url,
+        &chain.url,
+        &format!("\n[signer]\nkey_file = \"{}\"\n", path.display()),
+    );
+    let relayer = Relayer::new(RelayerConfig::parse(&text).expect("the fixture config is valid"));
+
+    let capture = capture::Capture::start();
+    relayer
+        .run(async { tokio::time::sleep(Duration::from_millis(300)).await })
+        .await;
+
+    assert!(
+        !chain.submissions().is_empty(),
+        "a submission was due and sent"
+    );
+    assert!(
+        capture
+            .events()
+            .iter()
+            .all(|event| event.field("reason") != Some("heartbeat_outlasts_window")),
+        "warned about a heartbeat that fits the window"
+    );
+}

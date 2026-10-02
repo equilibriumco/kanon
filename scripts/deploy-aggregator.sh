@@ -31,7 +31,9 @@
 #                        and the record the run writes. Must not exist yet.
 #
 # and optionally ADMIN_FUNDING (default 10000000000 base units), MAX_AGE_MS
-# (default 180000) and THRESHOLD (default 3).
+# (default 900000: fifteen minutes, the longest a feed may, and what the example
+# relayer configuration's fourteen-minute heartbeat fits inside) and THRESHOLD
+# (default 3).
 #
 # Key files are 64 hex characters, `chmod 600`, as `kanon` requires. Their
 # contents are never printed. LEZ's wallet takes a private key only as a
@@ -157,7 +159,7 @@ cmd_deploy() {
   esac
   [ -f "$KANON_ELF" ] || die "no guest at $KANON_ELF"
   [ ! -e "$KANON_WORK" ] || die "$KANON_WORK exists; each run gets a directory of its own"
-  local funding="${ADMIN_FUNDING:-10000000000}" max_age="${MAX_AGE_MS:-180000}"
+  local funding="${ADMIN_FUNDING:-10000000000}" max_age="${MAX_AGE_MS:-900000}"
   local threshold="${THRESHOLD:-3}"
 
   mkdir -p "$KANON_WORK"
