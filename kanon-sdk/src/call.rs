@@ -248,8 +248,14 @@ fn admin_accounts(
 pub const MAX_GAS: u64 = 10_000_000;
 
 /// Gas a submission declares for what does not grow with the roster: the
-/// zkVM's floor, the decode, the median and both applies.
-pub const SUBMISSION_GAS_BASE: u64 = 150_000;
+/// zkVM's floor, the decode, the median, both applies, and reading a payload as
+/// long as the decoder accepts.
+///
+/// The last is the payload's to choose, not the roster's. Unsigned metadata
+/// pads a payload to `MAX_PAYLOAD_BYTES` without a key, and that read costs
+/// about 152,000 at every roster size, so it belongs in the base: without it a
+/// one-signer feed sent a long payload ran out of gas. @diogofriggo on #99.
+pub const SUBMISSION_GAS_BASE: u64 = 320_000;
 
 /// Gas a submission declares per registered signer: a package's hash and
 /// signature recovery, about 605,000 cycles, with headroom.
@@ -267,15 +273,16 @@ pub const SUBMISSION_GAS_PER_SIGNER: u64 = 650_000;
 /// verifies can carry, one per signer, so it bounds what the submission runs.
 ///
 /// `methods/tests/phases.rs` holds this above the measured cost of a
-/// submission from every roster size a feed may register, and under
-/// [`MAX_GAS`]: five signers measure 3,091,165 against 3,400,000 declared,
-/// twelve 7,317,659 against 7,950,000.
+/// submission from every roster size a feed may register, with its payload
+/// padded to the longest the decoder reads, and under [`MAX_GAS`].
+///
+/// Not clamped to [`MAX_GAS`]. Past it a transaction is one no block admits,
+/// which the sequencer refuses at the door; clamped, it would be admitted
+/// under-declared, run out, and be charged the whole limit.
 #[must_use]
 pub fn submission_gas(signers: usize) -> u64 {
     let signers = u64::try_from(signers).unwrap_or(u64::MAX);
-    SUBMISSION_GAS_BASE
-        .saturating_add(SUBMISSION_GAS_PER_SIGNER.saturating_mul(signers))
-        .min(MAX_GAS)
+    SUBMISSION_GAS_BASE.saturating_add(SUBMISSION_GAS_PER_SIGNER.saturating_mul(signers))
 }
 
 /// The gas every other call declares: registering, rotating, pausing or

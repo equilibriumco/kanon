@@ -629,8 +629,11 @@ fn the_submission_gas_covers_every_roster_a_feed_may_register() {
     use kanon_sdk::call::{submission_gas, ADMIN_GAS};
 
     assert_eq!(kanon_sdk::call::MAX_GAS, MAX_GAS, "two copies of LEZ's cap");
+    // Padded at every size, not only at twelve: the read of a long payload is
+    // a constant the roster does not pay for, so it bites hardest where the
+    // per-signer slack is smallest, at one signer. @diogofriggo on #99.
     for signers in 1..=verifier_core::feed::MAX_SIGNERS {
-        let cost = a_roster_submission(signers, 0).total();
+        let cost = a_roster_submission(signers, verifier_core::decode::MAX_PAYLOAD_BYTES).total();
         let declared = submission_gas(signers);
         println!("{signers:>2} signers: costs {cost:>9}, declares {declared:>9}");
         assert!(

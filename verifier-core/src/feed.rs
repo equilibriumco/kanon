@@ -61,10 +61,11 @@ impl AssetPair {
 /// each package costs a signature recovery, about 604,000 cycles. On LEZ v0.3 a
 /// transaction may spend at most 10,000,000 gas, one per cycle, and the same
 /// figure caps a block. Twelve signers measure 7,317,659 for a whole
-/// submission and declare 7,950,000 (`kanon_sdk::call::submission_gas`), which
+/// submission and declare 8,120,000 (`kanon_sdk::call::submission_gas`), which
 /// `the_largest_roster_a_feed_may_register_fits_the_gas_a_submission_declares`
-/// asserts, leaving a fifth of the block to everyone else; fifteen is the most
-/// whose declared gas would fit a transaction at all. ADR M5-00:01, decision 10.
+/// asserts, leaving a fifth of the block to everyone else; fourteen is the most
+/// whose declared gas would fit a transaction at all (9,420,000; fifteen
+/// would declare 10,070,000, past the cap). ADR M5-00:01, decision 10.
 ///
 /// `redstone-primary-prod` publishes every feed from five (`FEEDS.md`). A
 /// service with more than twelve cannot be registered whole, and a roster that
@@ -87,6 +88,9 @@ pub const MAX_SIGNERS: usize = 12;
 /// one needs. The assertion below holds the two together.
 pub const MAX_RECOVERIES: usize = MAX_SIGNERS;
 
+// Cannot fire while `MAX_RECOVERIES` is defined as `MAX_SIGNERS`. It is for
+// the day someone gives it a value of its own: below the roster, a payload
+// from every registered signer would be refused as too many packages.
 const _: () = assert!(
     MAX_RECOVERIES >= MAX_SIGNERS,
     "a payload from every registered signer must not be refused as too many packages"

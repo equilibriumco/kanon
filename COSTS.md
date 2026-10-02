@@ -88,7 +88,7 @@ submission is a full roster, and that is what `MAX_SIGNERS` is sized to:
 | 12 signers, the most a feed may register | 7,317,659 |
 | the same, padded to `MAX_PAYLOAD_BYTES` with unsigned metadata | 7,470,126 |
 
-Both are under the 7,950,000 a full roster's submission declares, which
+Both are under the 8,120,000 a full roster's submission declares, which
 `the_largest_roster_a_feed_may_register_fits_the_gas_a_submission_declares` and
 `the_longest_payload_a_full_roster_may_send_fits_as_well` assert. At the
 milestone4 limit of 32 a full roster measured 19,417,652 and could not have been
@@ -113,9 +113,9 @@ executes one on the product ELF and finds 619,531.
 The declared limit is also a cap per block -- the gas already charged in a block
 plus the next transaction's declared limit must fit 10,000,000 -- so the
 relayer and the CLI size it to the roster rather than declaring a flat ceiling:
-`kanon_sdk::call::submission_gas`, 150,000 plus 650,000 a signer, which
+`kanon_sdk::call::submission_gas`, 320,000 plus 650,000 a signer, which
 `the_submission_gas_covers_every_roster_a_feed_may_register` holds above every
-measured roster size. Admin calls declare 1,000,000. Not in these figures: the
+roster size with its payload padded to `MAX_PAYLOAD_BYTES`. Admin calls declare 1,000,000. Not in these figures: the
 fee program's reserve and refund runs and the per-block tail, which the chain
 runs unmetered.
 

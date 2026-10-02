@@ -150,9 +150,9 @@ fn expected(call: &kanon_sdk::Call, gas_limit: u64) -> lee::public_transaction::
 // The CLI's documented defaults, stated rather than imported: the binary is not
 // a library, and a changed default should fail here.
 
-/// A submission against the fixture's two registered signers: 150,000 plus
+/// A submission against the fixture's two registered signers: 320,000 plus
 /// 650,000 a signer (`CLI.md`).
-const SUBMIT_GAS: u64 = 1_450_000;
+const SUBMIT_GAS: u64 = 1_620_000;
 
 /// Every other signed command (`CLI.md`).
 const ADMIN_GAS: u64 = 1_000_000;

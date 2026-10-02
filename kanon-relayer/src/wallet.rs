@@ -124,8 +124,8 @@ pub fn log_balance(account: &str, balance: u128, level: Level) {
 pub fn log_monitoring_disabled() {
     tracing::warn!(
         reason = "no_wallet_thresholds",
-        "wallet monitoring is off: no [wallet] thresholds are configured. Nothing spends the \
-         balance at the pinned LEZ, which has no fees, so this is safe today and will not be \
-         once fees land"
+        "wallet monitoring is off: no [wallet] thresholds are configured. Every submission \
+         pays its fee from the signing key, and nothing will warn before that balance runs \
+         out and submissions stop"
     );
 }

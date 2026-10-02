@@ -574,8 +574,75 @@ async fn the_push_path_verifies_and_publishes_across_a_real_sequencer() {
     // And U3's own half: the six `kanon` commands, against this chain.
     the_cli_registers_submits_reads_and_retires(&chain).await;
 
+    // Which leaves a feed that published under one pair and was then retired:
+    // the state a later apply refuses in, after an earlier one wrote.
+    a_refusal_in_a_later_apply_discards_an_earlier_write(&chain).await;
+
     // Last, because it moves the authority, and back.
     the_authority_hands_over_in_two_steps_and_back(&chain).await;
+}
+
+/// A refusal in a later apply undoes what an earlier apply wrote (ADR
+/// M5-00:01, decision 11).
+///
+/// A registration's applies run in the order its plan names them: the admin
+/// config, then the feed account -- which writes the new registration -- then
+/// the price account, which refuses a pair other than the one it has already
+/// published (`PairChanged`, 903). `CLITEST` is retired and its price account
+/// holds `aa..`/`bb..`, so registering it again under `bb..`/`aa..` writes in
+/// the second apply and exits in the third. If LEZ kept an earlier apply's
+/// write when a later one exits, the feed would read as registered afterwards;
+/// it must still read as retired. @diogofriggo on #99.
+async fn a_refusal_in_a_later_apply_discards_an_earlier_write(chain: &Deployment) {
+    let mut feed_id = [0_u8; 32];
+    feed_id[..CLI_FEED.len()].copy_from_slice(CLI_FEED.as_bytes());
+    let feed_account = aggregator_program::feed_account_id(&chain.program, &feed_id);
+    let price_account = aggregator_program::price_account_id(&chain.program, &feed_account);
+    assert_eq!(
+        shard_now(chain.program, feed_account).await,
+        RETIRED,
+        "the CLI section should have left its feed retired"
+    );
+    let price_before = shard_now(chain.program, price_account).await;
+    assert!(
+        !price_before.is_empty(),
+        "the CLI's feed never published, so no pair guards it"
+    );
+
+    let roster: Vec<verifier_core::SignerAddress> = CLI_SIGNER_SEEDS
+        .iter()
+        .map(|seed| address_of(&signing_key(*seed)))
+        .collect();
+    let call = kanon_sdk::call::register_feed(
+        &chain.program,
+        chain.admin,
+        &kanon_sdk::Feed {
+            feed_id: &feed_id,
+            // The pair the CLI registered, the other way round.
+            assets: verifier_core::AssetPair::new([0xBB; 32], [0xAA; 32]),
+            decimals: 8,
+            max_age_ms: 300_000,
+            signers: &roster,
+            threshold: 2,
+        },
+    );
+    let nonce_before = chain::nonces(&[chain.admin]).await;
+    send_call(chain.program, &call).await;
+    assert_eq!(
+        chain::nonces(&[chain.admin]).await[0].0,
+        nonce_before[0].0 + 1,
+        "the re-registration was not included and executed: its signer's nonce did not move"
+    );
+    assert_eq!(
+        shard_now(chain.program, feed_account).await,
+        RETIRED,
+        "the feed shard the second apply wrote survived the third apply's refusal"
+    );
+    assert_eq!(
+        shard_now(chain.program, price_account).await,
+        price_before,
+        "a refused re-registration moved the price account"
+    );
 }
 
 /// `kanon nominate` then `kanon accept`, to a second key and back again
