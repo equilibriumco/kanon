@@ -57,6 +57,12 @@ wallet program-loader deploy \
   --payer <a funded account>
 ```
 
+`scripts/deploy-aggregator.sh deploy` does this step and the next two in one
+run -- the deploy, `kanon init`, and the five registrations, each waited on
+before the next -- and writes a record of the addresses. Its header lists what
+it reads; it refuses to start when the guest was built for another admin than
+the key it is given, since that `init` would be refused and charged.
+
 Leave `--immutable` off. The header stays mutable until it is frozen with
 `UpdateHeader { immutable: true }`, so a fix can ship without moving any
 derived address, and the header's key can replace the program until then
