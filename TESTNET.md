@@ -2,6 +2,18 @@
 
 What is deployed, where, and how to check it without trusting this file.
 
+> **Nothing below exists on the testnet any more.** It records the 2026-09-11
+> deployment to the LEZ v0.2 testnet. On 2026-09-30 the testnet restarted as a
+> fresh LEZ v0.3 chain, so the program, the config and the five feed accounts
+> are gone, and the v0.3 deployment (M5-01) replaces this page.
+>
+> That deployment is `scripts/deploy-aggregator.sh deploy`, rehearsed end to
+> end against a local v0.3 sequencer on 2026-10-02: five program segments, the
+> admin established, and BTC, ETH, SOL, XMR and ZEC registered against
+> RedStone's roster, each then verified with `kanon dry-run` from the live
+> gateway, 5 of 5 signers. What is waiting is funding: v0.3 has no faucet, and
+> testnet tokens come from proof-of-work mining on a Bedrock node.
+
 Recorded 2026-09-11 against `https://testnet.lez.logos.co`. This is what satisfies
 **F7** ("BTC/USD, ETH/USD, SOL/USD, XMR/USD and ZEC/USD registered on LEZ
 devnet/testnet") and the M2 half of **S1**.
