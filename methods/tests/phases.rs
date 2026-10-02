@@ -656,3 +656,98 @@ fn the_submission_gas_covers_every_roster_a_feed_may_register() {
         "a registration costs {registering}, more than the {ADMIN_GAS} an admin call declares"
     );
 }
+
+/// The base fee per unit of gas, execution and storage alike, at a fresh v0.3
+/// chain: `fee_core::market::BASE_FEE_EXEC_MIN`. It moves by up to an eighth a
+/// block with demand and never falls below this, so a figure at this fee is a
+/// floor, not an estimate.
+const BASE_FEE: u64 = 8;
+
+/// F7's five feeds on a fifteen-minute heartbeat (`MAX_MAX_AGE_MS`, the most a
+/// feed may go between publications): submissions a day, before any
+/// deviation-triggered one.
+const SUBMISSIONS_PER_DAY: u64 = 5 * 24 * 4;
+
+/// A precompile's cost per call, at zero and at both ends of M0's band
+/// (`[M3-09:01]`). Ten calls a five-package verification: a hash and a
+/// recovery each.
+const PRECOMPILE_CALL_COSTS: [u64; 3] = [0, 1_000, 10_000];
+
+/// `COSTS.md`'s summary, computed here from the measured phase table and
+/// printed, so no figure in it is typed by hand: `cargo test --release -p
+/// kanon-methods --test phases -- --nocapture the_cost_summary`. Pinned, so a
+/// figure that moves fails here as well as in the table it comes from.
+#[test]
+fn the_cost_summary_is_reproducible() {
+    let v = vectors::named("BTC");
+    let total = |name: &str| {
+        measured()
+            .into_iter()
+            .find(|(n, _)| *n == name)
+            .expect("measured")
+            .1
+            .total()
+    };
+    let update = total("submit, update, 5 signers");
+    let pull = total("pull settle, 5 signers");
+    let read = total("aggregator-read settle");
+
+    // Storage gas is the transaction's bytes; the instruction is most of them
+    // and the whole of what grows, so it is the floor stated.
+    let calldata = u64::try_from(
+        borsh::to_vec(&aggregator_program::Instruction::SubmitPrice {
+            registration: registration(&v),
+            payload: v.payload.clone(),
+        })
+        .expect("encodes")
+        .len(),
+    )
+    .expect("fits");
+    let per_submission = BASE_FEE * (update + calldata);
+    let per_day = per_submission * SUBMISSIONS_PER_DAY;
+
+    println!("\n| per submission, 5 signers | gas | fee at base fee {BASE_FEE} |");
+    println!("| --- | ---: | ---: |");
+    println!("| execution | {update} | {} |", BASE_FEE * update);
+    println!(
+        "| storage, at least the instruction | {calldata} | {} |",
+        BASE_FEE * calldata
+    );
+    println!("| **total** | | **{per_submission}** |");
+    println!("\n{SUBMISSIONS_PER_DAY} submissions a day: {per_day} base units");
+
+    println!("\n| operation | today | precompile, c = 0 | c = 1,000 | c = 10,000 |");
+    println!("| --- | ---: | ---: | ---: | ---: |");
+    let mut ratios = Vec::new();
+    for (name, today) in [("push update", update), ("pull settlement", pull)] {
+        let after: Vec<u64> = PRECOMPILE_CALL_COSTS
+            .iter()
+            .map(|c| today - lez::REMOVABLE + 10 * c)
+            .collect();
+        let cells: Vec<String> = after
+            .iter()
+            .map(|a| {
+                // Tenths, in integers, so the figure is the same everywhere.
+                let tenths = today * 10 / a;
+                ratios.push(tenths);
+                format!("{a} ({}.{}x)", tenths / 10, tenths % 10)
+            })
+            .collect();
+        println!("| {name} | {today} | {} |", cells.join(" | "));
+    }
+    println!("| push read | {read} | {read} (1.0x: it verifies nothing) | | |");
+
+    // The two primitives' share of a submission, in basis points, rounded down.
+    let share_bps = lez::REMOVABLE * 10_000 / update;
+    println!(
+        "\nrecovery and keccak256: {}.{:02}% of a five-signer submission",
+        share_bps / 100,
+        share_bps % 100
+    );
+
+    assert_eq!(share_bps, 9_738);
+    assert_eq!(calldata, 940);
+    assert_eq!(per_submission, 24_736_840);
+    assert_eq!(per_day, 11_873_683_200);
+    assert_eq!(ratios, [381, 339, 170, 332, 300, 160]);
+}

@@ -1,17 +1,70 @@
-# What an update costs
+# What Kanon costs
 
-Cycle costs of `verifier_core::verify_feed`, broken down by component, measured
-inside the product guest over payloads RedStone published.
-
-Every figure here is generated and asserted by `methods/tests/cost.rs`. It is not
-transcribed: the same code that prints the table is what CI compares against, so
-a published figure and an asserted figure cannot drift apart.
+What it costs, on LEZ v0.3, to verify and publish a RedStone price, to read
+one, and to keep feeds fresh -- and what a native signature primitive would
+change. Every figure is printed by the test that asserts it, so a published
+number and an asserted one cannot drift apart:
 
 ```sh
-cargo test --release -p kanon-methods                                  # assert
-cargo test --release -p kanon-methods -- --nocapture the_cost_table    # regenerate
+cargo test --release -p kanon-methods                                    # assert
+cargo test --release -p kanon-methods --test phases -- --nocapture the_cost_summary
 cargo test --release -p kanon-methods --test phases -- --nocapture the_phase_table
+cargo test --release -p kanon-methods -- --nocapture the_cost_table      # components
 ```
+
+## Summary (M5-07)
+
+On LEZ v0.3 gas is cycles, one for one, so these are also what is paid: gas
+times the base fee, which starts at 8 base units and rises with demand. All on
+the BTC capture, five signers.
+
+| operation | gas | where it goes |
+| --- | ---: | --- |
+| push update (aggregator) | 3,091,165 | 97.38% signature recovery and keccak256 |
+| pull settlement (consumer verifies) | 3,103,500 | the same verification, in the consumer |
+| push read (consumer reads the account) | 71,112 | no verification at all |
+| register a feed | 56,209 | |
+| largest submission a feed allows: 12 signers, 32 KiB payload | 7,470,126 | under the 10,000,000 cap |
+
+**What relaying costs.** A five-signer submission is 3,091,165 execution gas
+plus at least 940 storage gas (its instruction: the payload and the
+registration it carries), so **24,736,840 base units** at the minimum base fee.
+F7's five feeds on a fifteen-minute heartbeat are 480 submissions a day:
+**11,873,683,200 base units a day**, before any deviation-triggered update, and
+more whenever the base fee is above its floor. At 10^9 base units to the token
+that is about twelve tokens a day, if LEZ's native unit is Bedrock's; that is
+an open question with Logos. A refused submission is charged only what it ran
+(ADR M5-00:01, decision 11).
+
+**What a precompile would change.** Signature recovery and keccak256 are
+3,010,240 of a five-signer verification. A native primitive for each removes
+them and adds ten calls of unknown cost `c` (`[M3-09:01]`):
+
+| operation | today | c = 0 | c = 1,000 | c = 10,000 |
+| --- | ---: | ---: | ---: | ---: |
+| push update | 3,091,165 | 80,925 (38.1x) | 90,925 (33.9x) | 180,925 (17.0x) |
+| pull settlement | 3,103,500 | 93,260 (33.2x) | 103,260 (30.0x) | 193,260 (16.0x) |
+| push read | 71,112 | 71,112 (1.0x: it verifies nothing) | | |
+
+On v0.3 that is a saving in fees, not only in cycles: at `c` = 1,000 a day of
+the relaying above would cost about a thirty-fourth as much. A pull consumer
+saves on every read it makes; a push consumer saves nothing directly, and the
+aggregator's operator saves on every update.
+
+**Against a chain with the primitives** -- cited, not measured here. Ethereum
+prices `ecrecover` at 3,000 gas a call (precompile `0x01`) and keccak256 at 30
+gas plus 6 a word. RFP-020 puts RedStone's EVM verification at 50,000 to
+100,000 gas end to end, so five recoveries, 15,000 gas, are 15% to 30% of it.
+On LEZ the same work is 97.38% of a submission: the missing primitive does not
+make verification dearer, it makes it nearly the whole cost. Gas on the two
+chains is not the same unit, so only the shares compare.
+
+What is not here: what a precompile would do to proof size or proving time,
+and proving time generally -- public execution is not proven by the submitter.
+
+The sections below are the detail: the component table (what a verification is
+made of), the v0.3 phase table (what each phase of each operation costs), and
+the milestone4 record measured on LEZ v0.2.
 
 ## The table
 
