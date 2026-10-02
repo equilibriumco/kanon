@@ -251,8 +251,10 @@ fn the_exit_codes_the_document_publishes_are_the_ones_the_binary_uses() {
     }
 }
 
-/// The doc packets, which quote `kanon` invocations a docs team will publish.
-const PACKETS: [(&str, &str); 2] = [
+/// The documents outside CLI.md that quote `kanon` invocations for someone to
+/// run: the doc packets, which a docs team will publish, and the runbook, which
+/// an operator follows when something is wrong.
+const PACKETS: [(&str, &str); 3] = [
     (
         "doc-packets/cli.md",
         include_str!("../../doc-packets/cli.md"),
@@ -261,6 +263,7 @@ const PACKETS: [(&str, &str); 2] = [
         "doc-packets/sdk.md",
         include_str!("../../doc-packets/sdk.md"),
     ),
+    ("RUNBOOK.md", include_str!("../../RUNBOOK.md")),
 ];
 
 /// Every `kanon` invocation inside a fenced block: its subcommand and the long
@@ -331,8 +334,8 @@ fn every_kanon_invocation_a_doc_packet_quotes_is_one_the_binary_accepts() {
         }
     }
     assert!(
-        seen >= 8,
-        "only {seen} `kanon` invocations were found in the packets, so this checks almost nothing"
+        seen >= 15,
+        "only {seen} `kanon` invocations were found in the documents, so this checks almost nothing"
     );
     assert!(wrong.is_empty(), "{wrong:#?}");
 }

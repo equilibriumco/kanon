@@ -231,6 +231,7 @@ jobs:
           # An example that stops compiling is a documentation defect
           # (`examples/README.md`), so it is built with the rest.
           cargo build --release --locked --manifest-path examples/read-a-price/Cargo.toml
+          cargo test --release --locked --manifest-path examples/read-a-price/Cargo.toml
 
   no-std:
     name: no_std

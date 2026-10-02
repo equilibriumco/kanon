@@ -62,6 +62,7 @@ mod authority;
 mod chain;
 mod dry_run;
 mod gateway;
+mod program;
 mod query;
 mod submit;
 
@@ -84,6 +85,9 @@ struct Cli {
 enum Command {
     /// Read the canonical price account for a feed (M4-14).
     Query(query::Args),
+
+    /// What the deployed program is: its image id, and whether it is frozen.
+    Program,
 
     /// Fetch a gateway and push one price onto the chain (M4-13).
     Submit(submit::Args),
@@ -186,6 +190,7 @@ fn main() -> ExitCode {
     let result = runtime.block_on(async {
         match &cli.command {
             Command::Query(args) => query::run(args, &cli.endpoint, cli.json).await,
+            Command::Program => program::run(&cli.endpoint, cli.json).await,
             Command::Submit(args) => submit::run(args, &cli.endpoint, cli.json).await,
             Command::Register(args) => admin::register(args, &cli.endpoint, cli.json).await,
             Command::Deregister(args) => admin::deregister(args, &cli.endpoint, cli.json).await,
