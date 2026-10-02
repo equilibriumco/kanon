@@ -96,7 +96,9 @@ export KANON_SEQUENCER_URL=https://testnet.lez.logos.co
 export KANON_PROGRAM_ID=<the header account from step 2>
 export KANON_KEY_FILE=<the admin's key, chmod 600>
 
-kanon register BTC --base <BTC's asset id> --quote <USD's asset id> \
+kanon register BTC \
+  --base 4254430000000000000000000000000000000000000000000000000000000000 \
+  --quote 5553440000000000000000000000000000000000000000000000000000000000 \
   --decimals 8 --max-age-ms 900000 --threshold 3 \
   --signer 0x51ce04be4b3e32572c4ec9135221d0691ba7d202 \
   --signer 0x8bb8f32df04c8b654987daaed53d6b6091e3b774 \
@@ -106,9 +108,9 @@ kanon register BTC --base <BTC's asset id> --quote <USD's asset id> \
 ```
 
 and the same for ETH, SOL, XMR and ZEC. The asset ids are 32-byte LEZ account
-ids naming the assets, and are a deployment input: nothing in this repository
-defines them. A feed may register at most twelve signers (ADR M5-00:01,
-decision 10).
+ids naming the assets; no LEZ token stands for these, so Kanon's convention is
+the symbol in ASCII, zero-padded, and `FEEDS.md` lists all six. A feed may
+register at most twelve signers (ADR M5-00:01, decision 10).
 
 The window, `--max-age-ms`, is fifteen minutes by default: the longest a feed
 may, and RedStone's own fallback. The relayer's heartbeat has to sit inside it
