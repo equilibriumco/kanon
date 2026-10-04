@@ -60,6 +60,12 @@ readonly SIGNERS=(
 )
 readonly FEEDS=(BTC ETH SOL XMR ZEC)
 
+# The window each feed is registered with unless MAX_AGE_MS says otherwise:
+# fifteen minutes, the longest a feed may. One value for `deploy` and
+# `register` alike; kanon-relayer's example-config test reads it here to hold
+# the example heartbeat inside it.
+readonly DEFAULT_MAX_AGE_MS=900000
+
 # An asset's LEZ account id: its symbol, ASCII, zero-padded to 32 bytes -- the
 # convention FEEDS.md records, since no LEZ token stands for these assets and
 # consumers need the ids to check a pair.
@@ -168,7 +174,7 @@ cmd_deploy() {
   esac
   [ -f "$KANON_ELF" ] || die "no guest at $KANON_ELF"
   [ ! -e "$KANON_WORK" ] || die "$KANON_WORK exists; each run gets a directory of its own"
-  local funding="${ADMIN_FUNDING:-10000000000}" max_age="${MAX_AGE_MS:-900000}"
+  local funding="${ADMIN_FUNDING:-10000000000}" max_age="${MAX_AGE_MS:-$DEFAULT_MAX_AGE_MS}"
   local threshold="${THRESHOLD:-3}"
 
   mkdir -p "$KANON_WORK"
@@ -214,7 +220,7 @@ cmd_deploy() {
   log "program $PROGRAM_HEX"
   # The header can be deployed once. Anything that fails from here is finished
   # by `register`, which skips whatever is already on chain.
-  log "if a step below fails, finish it with: KANON_PROGRAM_ID=$PROGRAM_HEX $0 register"
+  log "if a step below fails, finish it with: KANON_PROGRAM_ID=$PROGRAM_HEX KANON_WORK=<a new directory> $0 register"
 
   local before
   before=$(nonce "$payer")
@@ -222,6 +228,8 @@ cmd_deploy() {
     --amount "$funding" >/dev/null 2>&1 || die "funding the admin failed"
   wait_past "$payer" "$before" "funding the admin"
 
+  local usd
+  usd=$(asset_id USD)
   establish_and_register "$admin" "$admin_hex" "$max_age" "$threshold"
 
   write_record "$admin_hex" "$(b58_to_hex "$payer")" "$usd" "$max_age" "$threshold"
@@ -251,7 +259,7 @@ establish_and_register() {
     log "admin established"
   fi
 
-  local feed signer_args=() s usd empty code
+  local feed signer_args=() s empty code usd
   for s in "${SIGNERS[@]}"; do signer_args+=(--signer "$s"); done
   usd=$(asset_id USD)
   # `dry-run` reads the registration before the payload, and exits 3 when there
@@ -261,10 +269,14 @@ establish_and_register() {
   for feed in "${FEEDS[@]}"; do
     code=0
     kanon dry-run "$feed" --payload "$empty" >/dev/null 2>&1 || code=$?
+    # 3 is no registration, or a retired one; 5 is a registration read and an
+    # empty payload refused against it. Everything else -- the sequencer, the
+    # arguments, a bug -- is not an answer about this feed, and is fatal
+    # rather than read as "registered". @diogofriggo on #108.
     case "$code" in
       3) ;;
-      1) die "could not read $feed's registration: the sequencer did not answer" ;;
-      *) log "$feed already registered"; continue ;;
+      5) log "$feed already registered"; continue ;;
+      *) die "could not read $feed's registration (kanon dry-run exit $code)" ;;
     esac
     before=$(nonce "$admin")
     kanon register "$feed" --base "$(asset_id "$feed")" --quote "$usd" --decimals 8 \
@@ -288,12 +300,16 @@ cmd_register() {
   esac
   [[ "$KANON_PROGRAM_ID" =~ ^[0-9a-fA-F]{64}$ ]] || die "KANON_PROGRAM_ID is not 32 bytes of hex"
   [ ! -e "$KANON_WORK" ] || die "$KANON_WORK exists; each run gets a directory of its own"
-  local max_age="${MAX_AGE_MS:-900000}" threshold="${THRESHOLD:-3}" admin
+  local max_age="${MAX_AGE_MS:-$DEFAULT_MAX_AGE_MS}" threshold="${THRESHOLD:-3}" admin
   mkdir -p "$KANON_WORK"
   wallet_home "$KANON_WORK/wallet" "$KANON_SEQUENCER_URL"
   admin=$(import_key "$KANON_ADMIN_KEY")
   [ -n "$admin" ] || die "the admin key would not import"
   PROGRAM_HEX="${KANON_PROGRAM_ID,,}"
+  # A well-formed id that names no program reads as five unregistered feeds,
+  # and `register` would send `init` and five registrations to nothing.
+  kanon program >/dev/null 2>&1 \
+    || die "no program is deployed at $PROGRAM_HEX on $KANON_SEQUENCER_URL; check KANON_PROGRAM_ID"
   establish_and_register "$admin" "$(b58_to_hex "$admin")" "$max_age" "$threshold"
   write_record "$(b58_to_hex "$admin")" "" "$(asset_id USD)" "$max_age" "$threshold"
   log "done; the record is $KANON_WORK/deployment.md"
@@ -308,8 +324,16 @@ write_record() {
     printf '| | |\n| --- | --- |\n'
     printf '| program (header account) | `%s` |\n' "$PROGRAM_HEX"
     printf '| admin | `%s` |\n' "$admin_hex"
-    [ -z "$payer_hex" ] || printf '| payer | `%s` |\n' "$payer_hex"
-    [ -z "${KANON_ELF:-}" ] || printf '| guest sha256 | `%s` |\n' "$(sha256sum "$KANON_ELF" | cut -d' ' -f1)"
+    if [ -n "$payer_hex" ]; then
+      printf '| payer | `%s` |\n' "$payer_hex"
+    else
+      printf '| payer | not recorded: completed by `register` |\n'
+    fi
+    if [ -n "${KANON_ELF:-}" ]; then
+      printf '| guest sha256 | `%s` |\n' "$(sha256sum "$KANON_ELF" | cut -d' ' -f1)"
+    else
+      printf '| guest sha256 | not recorded: completed by `register`; `kanon program` gives the image id |\n'
+    fi
     printf '| roster | the five signers in FEEDS.md, threshold %s |\n' "$threshold"
     printf '| max age | %s ms |\n' "$max_age"
     printf '| quote asset | `%s` (USD) |\n\n' "$usd"

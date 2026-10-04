@@ -345,7 +345,7 @@ const REFUSALS_BEFORE_STOPPING: u32 = 3;
 /// What a submission is allowed for getting from due to in a block, against a
 /// feed's window: two blocks of a v0.3 sequencer, which lands one every ten to
 /// fifteen seconds.
-const INCLUSION_ALLOWANCE_MS: u64 = 30_000;
+pub const INCLUSION_ALLOWANCE_MS: u64 = 30_000;
 
 /// The daemon, holding what an operator configured.
 #[derive(Debug, Clone)]
@@ -729,6 +729,17 @@ impl Relayer {
             let (key, next) = match signing {
                 Signing::Ready { key, nonce } => (key, nonce),
                 Signing::NotConfigured => {
+                    // No submission follows, but a heartbeat that outlasts
+                    // the feed's window is worth saying before submission is
+                    // switched on: observe mode is how a configuration gets
+                    // checked. One read, once per heartbeat per feed.
+                    // @diogofriggo on #108.
+                    if let Ok(registration) = self
+                        .registration(client, program, &feed_id, round_deadline)
+                        .await
+                    {
+                        self.check_window(&feed.id, &registration);
+                    }
                     tracing::info!(
                         feed = %feed.id,
                         decision = decision.code(),
@@ -784,25 +795,7 @@ impl Relayer {
                 }
             };
 
-            // A feed's price is valid for `max_age_ms` after the round it came
-            // from, and the next one is not due for a heartbeat, then has to
-            // land. Configured longer than that, the published price ages out
-            // between publications -- consumers refuse it as stale for part of
-            // every heartbeat while this daemon reports nothing wrong. Said,
-            // not refused: submitting late is still better than not at all.
-            // @diogofriggo on #105.
-            let heartbeat_ms = self.config.triggers.heartbeat_ms;
-            if heartbeat_ms.saturating_add(INCLUSION_ALLOWANCE_MS) > registration.max_age_ms {
-                tracing::warn!(
-                    feed = %feed.id,
-                    heartbeat_ms,
-                    max_age_ms = registration.max_age_ms,
-                    reason = "heartbeat_outlasts_window",
-                    "the heartbeat, plus the time a submission takes to land, is longer than \
-                     the window the feed is registered with, so its price goes stale between \
-                     publications; lower heartbeat_ms"
-                );
-            }
+            self.check_window(&feed.id, &registration);
 
             let due = Due {
                 feed: &feed.id,
@@ -1073,6 +1066,26 @@ impl Relayer {
     ///
     /// `Err` carries the reason code for the log line: the read's own, or why
     /// what was read is not a live registration.
+    /// Says so when `feed`'s registered window is shorter than the heartbeat
+    /// plus the time a submission takes to land: its published price would
+    /// age out between publications, and consumers refuse it as stale for part
+    /// of every heartbeat while nothing else looks wrong. Said, not refused:
+    /// submitting late is still better than not at all. @diogofriggo on #105.
+    fn check_window(&self, feed: &str, registration: &aggregator_program::FeedAccount) {
+        let heartbeat_ms = self.config.triggers.heartbeat_ms;
+        if heartbeat_ms.saturating_add(INCLUSION_ALLOWANCE_MS) > registration.max_age_ms {
+            tracing::warn!(
+                feed = %feed,
+                heartbeat_ms,
+                max_age_ms = registration.max_age_ms,
+                reason = "heartbeat_outlasts_window",
+                "the heartbeat, plus the time a submission takes to land, is longer than \
+                 the window the feed is registered with, so its price goes stale between \
+                 publications; lower heartbeat_ms"
+            );
+        }
+    }
+
     async fn registration(
         &self,
         client: &reqwest::Client,

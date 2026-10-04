@@ -41,14 +41,27 @@ fn the_example_heartbeat_fits_inside_the_window_this_repository_registers() {
     // deploy script actually registers -- not the fifteen-minute ceiling any
     // feed may, which is what this used to check, and passed at 900,000 against
     // feeds registered with 180,000. @diogofriggo on #105.
-    const INCLUSION_ALLOWANCE_MS: u64 = 30_000;
+    use kanon_relayer::INCLUSION_ALLOWANCE_MS;
+
+    // The script's one default, by name, so a second default cannot drift
+    // past this unread. @diogofriggo on #108.
     let script = include_str!("../../scripts/deploy-aggregator.sh");
-    let registered: u64 = script
-        .split("MAX_AGE_MS:-")
-        .nth(1)
-        .and_then(|rest| rest.split('}').next())
-        .and_then(|digits| digits.parse().ok())
-        .expect("the deploy script states its default MAX_AGE_MS");
+    let mut defaults = script
+        .lines()
+        .filter_map(|line| line.strip_prefix("readonly DEFAULT_MAX_AGE_MS="));
+    let registered: u64 = defaults
+        .next()
+        .and_then(|digits| digits.trim().parse().ok())
+        .expect("the deploy script states `readonly DEFAULT_MAX_AGE_MS=`");
+    assert!(
+        defaults.next().is_none(),
+        "the deploy script states its default window twice"
+    );
+    assert_eq!(
+        script.matches("MAX_AGE_MS:-").count(),
+        script.matches("MAX_AGE_MS:-$DEFAULT_MAX_AGE_MS}").count(),
+        "a MAX_AGE_MS fallback in the deploy script is not the shared default"
+    );
     let heartbeat = example().triggers.heartbeat_ms;
     assert!(
         heartbeat + INCLUSION_ALLOWANCE_MS <= registered,
