@@ -8,7 +8,10 @@
 #   source.tar.gz   `git archive` of the commit, lockfiles included
 #   image-ids.txt   the three program guests' image ids, from a container build
 #   guests.sha256   the ELFs those ids are computed from
-#   tests.log       the product workspace's whole test suite, run here
+#   tests.log       the product workspace's whole test suite, run here as CI
+#                   runs it: with no genesis key
+#   build.log       the guest build with the genesis keys given, whose ids and
+#                   ELFs the next two files are
 #   licences.log    `cargo deny` over every workspace, as CI runs it
 #   advisories.log  `cargo deny check advisories`, informational
 #   lines.txt       lines of code per crate in scope, tests excluded
@@ -94,11 +97,18 @@ log "writing $out"
 log "source"
 git archive --format=tar.gz --prefix="kanon-${commit:0:12}/" -o "$out/source.tar.gz" HEAD
 
-log "tests (the product workspace, release; this builds every guest)"
-cargo test --release --locked --workspace >"$out/tests.log" 2>&1 \
+# The suite runs as CI's does, with no genesis key: the cycle counts COSTS.md
+# publishes are an unconfigured build's, and a key is compiled into its guest, so
+# a configured one can measure a cycle apart and fail the guardrails that pin
+# them. The keys apply to the build after it, which is what gets deployed.
+log "tests (the product workspace, release, unconfigured as CI runs it)"
+env -u KANON_GENESIS_ADMIN -u KANON_PULL_GENESIS_AUTHORITY -u KANON_READ_GENESIS_AUTHORITY \
+  cargo test --release --locked --workspace >"$out/tests.log" 2>&1 \
   || die "the test suite failed; see $out/tests.log"
 
-log "image ids"
+log "image ids (rebuilt with the genesis keys given)"
+cargo build --release --locked -p kanon-methods >"$out/build.log" 2>&1 \
+  || die "the guest build failed; see $out/build.log"
 cargo test --release --locked -p kanon-methods --test build_mode -- \
   --ignored --nocapture --exact print_the_image_ids 2>/dev/null \
   | grep -E '^(aggregator|pull|read) ' >"$out/image-ids.txt"
@@ -161,7 +171,7 @@ builder=$(sed -n 's/^ *"\(r0\.[^"]*@sha256:[0-9a-f]*\)";$/\1/p' methods/build.rs
   printf '## Image ids\n\n```\n%s\n```\n\n' "$(cat "$out/image-ids.txt")"
   printf '## Lines in scope\n\n```\n%s\n```\n\n' "$(cat "$out/lines.txt")"
   printf '## Files\n\n```\n'
-  (cd "$out" && sha256sum source.tar.gz image-ids.txt guests.sha256 tests.log licences.log advisories.log lines.txt)
+  (cd "$out" && sha256sum source.tar.gz image-ids.txt guests.sha256 tests.log build.log licences.log advisories.log lines.txt)
   printf '```\n'
 } >"$out/MANIFEST.md"
 

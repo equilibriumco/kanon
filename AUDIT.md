@@ -21,7 +21,10 @@ them, the whole product test suite as it ran, `cargo deny` over every
 workspace, lines of code in scope, and a manifest hashing all of it. The
 script's header says what each file is. The genesis keys are compiled into the
 guests, so a deployed image id is reproduced only with the keys that deployment
-was built with; `kanon program` reads the deployed one back.
+was built with; `kanon program` reads the deployed one back. The suite runs
+first with no key, as CI runs it, because the cycle counts `COSTS.md` publishes
+are an unconfigured build's: a configured guest is a different ELF and can
+measure a cycle apart.
 
 ## Scope
 
