@@ -1062,10 +1062,6 @@ impl Relayer {
             .ok()
     }
 
-    /// The feed as the chain stores it, which a submission has to carry.
-    ///
-    /// `Err` carries the reason code for the log line: the read's own, or why
-    /// what was read is not a live registration.
     /// Says so when `feed`'s registered window is shorter than the heartbeat
     /// plus the time a submission takes to land: its published price would
     /// age out between publications, and consumers refuse it as stale for part
@@ -1086,6 +1082,10 @@ impl Relayer {
         }
     }
 
+    /// The feed as the chain stores it, which a submission has to carry.
+    ///
+    /// `Err` carries the reason code for the log line: the read's own, or why
+    /// what was read is not a live registration.
     async fn registration(
         &self,
         client: &reqwest::Client,

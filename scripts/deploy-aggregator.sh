@@ -220,7 +220,10 @@ cmd_deploy() {
   log "program $PROGRAM_HEX"
   # The header can be deployed once. Anything that fails from here is finished
   # by `register`, which skips whatever is already on chain.
-  log "if a step below fails, finish it with: KANON_PROGRAM_ID=$PROGRAM_HEX KANON_WORK=<a new directory> $0 register"
+  # The window and threshold go in the hint too: `register` takes them from the
+  # environment, and without them a resume registers the rest at the defaults,
+  # leaving one deployment with two windows. @diogofriggo on #108.
+  log "if a step below fails, finish it with: KANON_PROGRAM_ID=$PROGRAM_HEX MAX_AGE_MS=$max_age THRESHOLD=$threshold KANON_WORK=<a new directory> $0 register"
 
   local before
   before=$(nonce "$payer")
@@ -235,6 +238,10 @@ cmd_deploy() {
   write_record "$admin_hex" "$(b58_to_hex "$payer")" "$usd" "$max_age" "$threshold"
   log "done; the record is $KANON_WORK/deployment.md"
 }
+
+# What this run did to each feed, for the record: `registered`, or `skipped`
+# when the feed was registered before the run began.
+declare -A RAN=()
 
 # Establishes the admin unless it already is, then registers each feed that is
 # not registered yet. What is already on chain is skipped rather than sent
@@ -275,7 +282,7 @@ establish_and_register() {
     # rather than read as "registered". @diogofriggo on #108.
     case "$code" in
       3) ;;
-      5) log "$feed already registered"; continue ;;
+      5) log "$feed already registered"; RAN[$feed]=skipped; continue ;;
       *) die "could not read $feed's registration (kanon dry-run exit $code)" ;;
     esac
     before=$(nonce "$admin")
@@ -284,6 +291,7 @@ establish_and_register() {
       || die "kanon register $feed was refused"
     wait_past "$admin" "$before" "registering $feed"
     log "registered $feed"
+    RAN[$feed]=registered
   done
 }
 
@@ -316,7 +324,7 @@ cmd_register() {
 }
 
 write_record() {
-  local admin_hex="$1" payer_hex="$2" usd="$3" max_age="$4" threshold="$5" feed
+  local admin_hex="$1" payer_hex="$2" usd="$3" max_age="$4" threshold="$5" feed ran
   {
     printf '# Kanon on %s\n\n' "$KANON_SEQUENCER_URL"
     printf 'Deployed %s by `scripts/deploy-aggregator.sh` from `%s`.\n\n' \
@@ -334,12 +342,18 @@ write_record() {
     else
       printf '| guest sha256 | not recorded: completed by `register`; `kanon program` gives the image id |\n'
     fi
-    printf '| roster | the five signers in FEEDS.md, threshold %s |\n' "$threshold"
-    printf '| max age | %s ms |\n' "$max_age"
     printf '| quote asset | `%s` (USD) |\n\n' "$usd"
-    printf '| feed | base asset |\n| --- | --- |\n'
+    # Per feed, because a run states only what it did. A feed registered before
+    # it began keeps whatever window and roster it was registered with, which
+    # this run did not read. @diogofriggo on #108.
+    printf '| feed | base asset | this run |\n| --- | --- | --- |\n'
     for feed in "${FEEDS[@]}"; do
-      printf '| %s | `%s` |\n' "$feed" "$(asset_id "$feed")"
+      case "${RAN[$feed]:-}" in
+        registered) ran="registered: the five signers in FEEDS.md, threshold $threshold, max age $max_age ms" ;;
+        skipped) ran="already registered; its window and roster were not read" ;;
+        *) ran="not reached" ;;
+      esac
+      printf '| %s | `%s` | %s |\n' "$feed" "$(asset_id "$feed")" "$ran"
     done
     printf '\nCheck any of it without trusting this file:\n\n'
     printf '```sh\nexport KANON_SEQUENCER_URL=%s KANON_PROGRAM_ID=%s\n' "$KANON_SEQUENCER_URL" "$PROGRAM_HEX"
