@@ -795,10 +795,16 @@ impl Relayer {
             // Each stranger is named, because a signer the gateway serves and
             // the roster lacks is a divergence an operator acts on.
             //
-            // The candidate price above was taken over every package served:
-            // the registration is read only once a feed is due, and the median
-            // a trigger compares is an estimate either way. What is published
-            // is the roster's median, verified on chain.
+            // The candidate price above was taken over every package served,
+            // because the registration is read only once a feed is due, and
+            // reading it every poll is the cost this skip exists to avoid. What
+            // is published is the roster's median. The two can differ in a
+            // direction that matters: a move confined to the roster's signers
+            // can leave the all-signers median inside `deviation_bps`, so the
+            // deviation trigger stays quiet and the move waits for the
+            // heartbeat. A muted trigger, never a wrong price, and only while
+            // the gateway serves strangers -- which the warning below says.
+            // @diogofriggo on #110.
             let on_roster = gateway::on_roster(packages, &registration.signers);
             for stranger in &on_roster.strangers {
                 tracing::warn!(

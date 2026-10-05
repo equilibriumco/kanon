@@ -242,29 +242,39 @@ async fn payload(
         eprintln!("kanon: {feed}: a package was dropped: {error}");
     }
 
-    reconstructed
+    let packages = reconstructed
         .kept
         .get(&args.feed)
         .filter(|packages| !packages.is_empty())
-        .map(|packages| {
-            let on_roster = kanon_sdk::payload::on_roster(packages, &registered.signers);
-            for stranger in &on_roster.strangers {
-                eprintln!(
-                    "kanon: {}: left out a package from 0x{}, which the feed's roster does not \
-                     hold",
-                    args.feed,
-                    crate::admin::hex(stranger)
-                );
-            }
-            kanon_sdk::payload::payload(&on_roster.kept)
-        })
         .ok_or_else(|| {
             Failure::Absent(format!(
                 "the gateway served no usable package for {}: check the feed id against \
                  FEEDS.md, and --decimals if the service publishes it at another scale",
                 args.feed
             ))
-        })
+        })?;
+
+    let on_roster = kanon_sdk::payload::on_roster(packages, &registered.signers);
+    for stranger in &on_roster.strangers {
+        eprintln!(
+            "kanon: {}: left out a package from 0x{}, which the feed's roster does not hold",
+            args.feed,
+            crate::admin::hex(stranger)
+        );
+    }
+    // Checked again after the filter. A roster with nothing in common with the
+    // service would otherwise pass the check above, build an empty payload and
+    // exit 5, blaming the payload for what is a roster question.
+    // @diogofriggo on #110.
+    if on_roster.kept.is_empty() {
+        return Err(Failure::Absent(format!(
+            "none of the {} packages the gateway served for {} is from a signer the feed's \
+             roster holds; each is named above",
+            packages.len(),
+            args.feed
+        )));
+    }
+    Ok(kanon_sdk::payload::payload(&on_roster.kept))
 }
 
 /// The chain's clock: the clock program's shard of the every-block clock
