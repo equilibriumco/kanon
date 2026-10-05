@@ -16,7 +16,8 @@
 #   advisories.log  `cargo deny check advisories` over the product workspace
 #                   and the three guest workspaces, informational
 #   in-guests.txt   for each crate an advisory names, how many of its symbols
-#                   each program guest's ELF carries
+#                   each program guest's ELF carries, under control rows for
+#                   crates every guest links
 #   lines.txt       lines of code per crate in scope, tests excluded
 #   MANIFEST.md     the commit, the toolchain, the build inputs, and a sha256
 #                   of every file above
@@ -92,7 +93,9 @@ readonly GUESTS=(
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 
-git diff --quiet HEAD -- || die "the working tree has changes; commit or stash them first"
+# `git status` rather than `git diff`: an untracked file is not in the archive,
+# and the build and the tests would still read it. @diogofriggo on #109.
+[ -z "$(git status --porcelain)" ] || die "the working tree has changes or untracked files; commit or stash them first"
 docker buildx version >/dev/null 2>&1 || die "docker buildx is not available; the guests compile in a container"
 docker info >/dev/null 2>&1 || die "no docker daemon answers; the guests compile in a container"
 
@@ -189,21 +192,38 @@ for line in open(sys.argv[1]):
 print("\n".join(sorted(crates)))
 PY
 rm "$advised"
+
+# Controls first, as rows of the same table, so a column of zeros below them is
+# visibly a scan that found nothing rather than one that read nothing. Every
+# program guest links `lee_core` and `risc0_zkvm`, and the run stops if either
+# reads zero; `verifier_core` is there to read, and is zero in the read
+# consumer, which verifies nothing. @diogofriggo on #109.
+readonly CONTROLS=(lee_core risc0_zkvm)
+symbols() { nm -C "$1" | grep -cE -- "(^|[^A-Za-z0-9_])$2::" || true; }
 {
   printf '%-24s' crate
   for guest in "${GUESTS[@]}"; do printf ' %26s' "${guest#*/}"; done
   printf '\n'
-  while read -r crate; do
-    [ -n "$crate" ] || continue
+  for crate in "${CONTROLS[@]/#/control:}" verifier_core $(cat "$out/in-guests.list"); do
     printf '%-24s' "$crate"
     for guest in "${GUESTS[@]}"; do
+      # The ELF, not the `.bin` beside it: that is RISC Zero's program
+      # format, which `nm` cannot read.
       elf="target/riscv-guest/kanon-methods/${guest%/*}/riscv32im-risc0-zkvm-elf/docker/${guest#*/}"
-      printf ' %26d' "$(nm -C "$elf" | grep -cE -- "(^|[^A-Za-z0-9_])${crate}::" || true)"
+      [ -f "$elf" ] || die "$elf is missing; was the build containerised?"
+      printf ' %26d' "$(symbols "$elf" "${crate#control:}")"
     done
     printf '\n'
-  done <"$out/in-guests.list"
+  done
 } >"$out/in-guests.txt"
 rm "$out/in-guests.list"
+for guest in "${GUESTS[@]}"; do
+  elf="target/riscv-guest/kanon-methods/${guest%/*}/riscv32im-risc0-zkvm-elf/docker/${guest#*/}"
+  for control in "${CONTROLS[@]}"; do
+    [ "$(symbols "$elf" "$control")" -gt 0 ] \
+      || die "${guest#*/} shows no $control symbols, which every guest links; in-guests.txt cannot be trusted"
+  done
+done
 
 # A line of code is a line that is neither blank nor only a comment, in a crate's
 # `src/`, above the file's first `#[cfg(test)]`. Test modules in this

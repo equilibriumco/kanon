@@ -533,9 +533,28 @@ jobs:
       #
       # Until 0.20 this step scanned nothing: 0.18.2 could not parse the 2026
       # entries in the advisory database and reported that error instead.
+      #
+      # The product workspace and the three program guests' own: a guest
+      # resolves separately, so an advisory against something only a guest
+      # pulls in is invisible to the first. `audit-bundle.sh` scans the same
+      # four (`GUESTS_WORKSPACES`), held equal by `traceability/tests/audit.rs`.
       - name: cargo deny advisories (informational)
         continue-on-error: true
-        run: cargo deny check advisories
+        run: |
+          config="$PWD/deny.toml"
+          status=0
+          cargo deny check advisories || status=1
+          for ws in \
+            methods/guest \
+            reference-consumers/pull/guest \
+            reference-consumers/aggregator-read/guest
+          do
+            echo "::group::cargo deny advisories $ws"
+            cargo deny --manifest-path "$ws/Cargo.toml" --config "$config" \
+              check advisories || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
 
   # M4-12's "a CLI generated from" the IDL is SPEL's own `spel`: it reads an IDL
   # and becomes a command line for the program. `IDL.md` shows it working; this

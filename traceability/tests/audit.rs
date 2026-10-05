@@ -156,12 +156,12 @@ fn the_scope_the_page_declares_is_the_one_the_bundle_counts() {
     );
 }
 
-#[test]
-fn the_bundle_checks_licences_over_the_workspaces_ci_does() {
-    // CI's loop lists one workspace per line, indented, each ending in ` \`.
-    let workflow = read(".github/workflows/ci.yml");
-    let ci: Vec<String> = workflow
+/// The workspaces a CI step's `for ws in` loop names, one per line, from the
+/// step whose name contains `step` onwards.
+fn ci_loop(workflow: &str, step: &str) -> Vec<String> {
+    workflow
         .lines()
+        .skip_while(|line| !(line.contains("- name:") && line.contains(step)))
         .skip_while(|line| line.trim() != "for ws in \\")
         .skip(1)
         .map_while(|line| {
@@ -170,7 +170,15 @@ fn the_bundle_checks_licences_over_the_workspaces_ci_does() {
                 .or_else(|| (line.trim() != "do").then(|| line.trim()))
         })
         .map(str::to_owned)
-        .collect();
+        .collect()
+}
+
+#[test]
+fn the_bundle_checks_licences_over_the_workspaces_ci_does() {
+    let ci = ci_loop(
+        &read(".github/workflows/ci.yml"),
+        "cargo deny (every workspace)",
+    );
     let bundle = bash_array(&read("scripts/audit-bundle.sh"), "DENY_WORKSPACES");
 
     assert!(
@@ -181,5 +189,20 @@ fn the_bundle_checks_licences_over_the_workspaces_ci_does() {
     assert_eq!(
         ci, bundle,
         "the bundle's DENY_WORKSPACES and CI's cargo deny loop differ"
+    );
+}
+
+#[test]
+fn ci_scans_advisories_over_the_guest_workspaces_the_bundle_does() {
+    let ci = ci_loop(
+        &read(".github/workflows/ci.yml"),
+        "cargo deny advisories (informational)",
+    );
+    let bundle = bash_array(&read("scripts/audit-bundle.sh"), "GUESTS_WORKSPACES");
+
+    assert!(!bundle.is_empty(), "the bundle names no guest workspace");
+    assert_eq!(
+        ci, bundle,
+        "CI's advisory loop and the bundle's GUESTS_WORKSPACES differ"
     );
 }
