@@ -13,7 +13,10 @@
 #   build.log       the guest build with the genesis keys given, whose ids and
 #                   ELFs the next two files are
 #   licences.log    `cargo deny` over every workspace, as CI runs it
-#   advisories.log  `cargo deny check advisories`, informational
+#   advisories.log  `cargo deny check advisories` over the product workspace
+#                   and the three guest workspaces, informational
+#   in-guests.txt   for each crate an advisory names, how many of its symbols
+#                   each program guest's ELF carries
 #   lines.txt       lines of code per crate in scope, tests excluded
 #   MANIFEST.md     the commit, the toolchain, the build inputs, and a sha256
 #                   of every file above
@@ -34,8 +37,9 @@
 #                                  directory of its own, which must not exist.
 #
 # Needs docker with buildx (the guests compile in RISC Zero's builder image,
-# which is what makes their image ids reproducible), cargo-deny, and a clean
-# working tree: a bundle for a commit has to be built from that commit.
+# which is what makes their image ids reproducible) and a clean working tree: a
+# bundle for a commit has to be built from that commit. cargo-deny is installed
+# under target/tools at the version CI pins, the first time it is needed.
 set -euo pipefail
 
 log() { printf '[audit] %s\n' "$*" >&2; }
@@ -71,8 +75,14 @@ readonly DENY_WORKSPACES=(
   examples/read-a-price
 )
 
-# The program guests, as `<package>/<binary>` under the container build's
-# output. The cost probes beside them are measurement, not product.
+# The program guests' workspaces, and the guests themselves as
+# `<package>/<binary>` under the container build's output. The cost probes beside
+# them are measurement, not product.
+readonly GUESTS_WORKSPACES=(
+  methods/guest
+  reference-consumers/pull/guest
+  reference-consumers/aggregator-read/guest
+)
 readonly GUESTS=(
   kanon-guest/aggregator
   reference-consumer-pull-guest/pull_consumer
@@ -83,7 +93,6 @@ root=$(git rev-parse --show-toplevel)
 cd "$root"
 
 git diff --quiet HEAD -- || die "the working tree has changes; commit or stash them first"
-cargo deny --version >/dev/null 2>&1 || die "cargo-deny is not installed"
 docker buildx version >/dev/null 2>&1 || die "docker buildx is not available; the guests compile in a container"
 docker info >/dev/null 2>&1 || die "no docker daemon answers; the guests compile in a container"
 
@@ -121,19 +130,90 @@ for guest in "${GUESTS[@]}"; do
   sha256sum "$elf"
 done >"$out/guests.sha256"
 
-log "licences"
+# CI's version, because its command line is not stable across releases: 0.20
+# refuses the `check --config` 0.18 takes.
+deny_version=$(sed -n 's/^ *tool: cargo-deny@\([0-9.]*\)$/\1/p' .github/workflows/ci.yml | sort -u)
+[[ "$deny_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+  || die "ci.yml does not pin one cargo-deny version (found: ${deny_version:-none})"
+deny="$root/target/tools/cargo-deny-$deny_version/bin/cargo-deny"
+if [ ! -x "$deny" ]; then
+  log "installing cargo-deny $deny_version under target/tools"
+  cargo install --quiet --locked --root "$root/target/tools/cargo-deny-$deny_version" "cargo-deny@$deny_version"
+fi
+
+# Every workspace runs, and any one failing fails the bundle. Inside a group
+# guarded by `||`, bash ignores `set -e`, so the failures are counted rather
+# than left to it.
+log "licences (cargo-deny $deny_version)"
 config="$root/deny.toml"
+failed=()
 {
-  cargo deny check licenses bans sources
+  printf '== .\n'
+  "$deny" check licenses bans sources || failed+=(.)
   for ws in "${DENY_WORKSPACES[@]}"; do
     printf '\n== %s\n' "$ws"
-    cargo deny --manifest-path "$ws/Cargo.toml" check --config "$config" licenses bans sources
+    "$deny" --manifest-path "$ws/Cargo.toml" check --config "$config" licenses bans sources || failed+=("$ws")
   done
-} >"$out/licences.log" 2>&1 || die "cargo deny failed; see $out/licences.log"
+} >"$out/licences.log" 2>&1
+[ ${#failed[@]} -eq 0 ] || die "cargo deny failed for ${failed[*]}; see $out/licences.log"
 
-log "advisories (informational)"
-advisories=0
-cargo deny check advisories >"$out/advisories.log" 2>&1 || advisories=$?
+# Advisories need a cargo-deny that can read today's advisory database, and CI's
+# cannot: 0.18.2 fails to parse the 2026 entries, so its informational step
+# reports an error rather than a scan. Pinned apart from the licence check for
+# that reason, and installed the same way.
+readonly ADVISORY_DENY_VERSION=0.20.2
+adeny="$root/target/tools/cargo-deny-$ADVISORY_DENY_VERSION/bin/cargo-deny"
+if [ ! -x "$adeny" ]; then
+  log "installing cargo-deny $ADVISORY_DENY_VERSION under target/tools"
+  cargo install --quiet --locked --root "$root/target/tools/cargo-deny-$ADVISORY_DENY_VERSION" "cargo-deny@$ADVISORY_DENY_VERSION"
+fi
+
+log "advisories (cargo-deny $ADVISORY_DENY_VERSION, informational)"
+advisories=()
+advised="$out/advised.json"
+: >"$advised"
+for ws in . "${GUESTS_WORKSPACES[@]}"; do
+  {
+    printf '== %s\n' "$ws"
+    "$adeny" --manifest-path "$ws/Cargo.toml" --config "$config" check advisories || advisories+=("$ws")
+    printf '\n'
+  } >>"$out/advisories.log" 2>&1
+  "$adeny" --format json --manifest-path "$ws/Cargo.toml" --config "$config" check advisories 2>>"$advised" >/dev/null || true
+done
+
+# A crate an advisory names is in the lockfile; whether its code is in a program
+# is a different question, and the one that matters on chain. Named symbols are
+# the evidence. Code inlined into a caller carries the caller's name, so a zero
+# is strong evidence rather than proof, and a non-zero is a reason to look.
+log "advised crates in the guests"
+python3 - "$advised" >"$out/in-guests.list" <<'PY'
+import json, sys
+crates = set()
+for line in open(sys.argv[1]):
+    try:
+        fields = json.loads(line).get("fields", {})
+    except ValueError:
+        continue
+    for graph in fields.get("graphs", []) if fields.get("advisory") else []:
+        crates.add(graph["Krate"]["name"].replace("-", "_"))
+print("\n".join(sorted(crates)))
+PY
+rm "$advised"
+{
+  printf '%-24s' crate
+  for guest in "${GUESTS[@]}"; do printf ' %26s' "${guest#*/}"; done
+  printf '\n'
+  while read -r crate; do
+    [ -n "$crate" ] || continue
+    printf '%-24s' "$crate"
+    for guest in "${GUESTS[@]}"; do
+      elf="target/riscv-guest/kanon-methods/${guest%/*}/riscv32im-risc0-zkvm-elf/docker/${guest#*/}"
+      printf ' %26d' "$(nm -C "$elf" | grep -cE -- "(^|[^A-Za-z0-9_])${crate}::" || true)"
+    done
+    printf '\n'
+  done <"$out/in-guests.list"
+} >"$out/in-guests.txt"
+rm "$out/in-guests.list"
 
 # A line of code is a line that is neither blank nor only a comment, in a crate's
 # `src/`, above the file's first `#[cfg(test)]`. Test modules in this
@@ -162,16 +242,20 @@ builder=$(sed -n 's/^ *"\(r0\.[^"]*@sha256:[0-9a-f]*\)";$/\1/p' methods/build.rs
   printf '| | |\n| --- | --- |\n'
   printf '| commit | `%s` |\n' "$commit"
   printf '| rustc | `%s` |\n' "$(rustc --version)"
-  printf '| cargo-deny | `%s` |\n' "$(cargo deny --version)"
+  printf '| cargo-deny | `%s` |\n' "$("$deny" --version)"
   printf '| guest builder | `risczero/risc0-guest-builder:%s` |\n' "$builder"
   for var in KANON_GENESIS_ADMIN KANON_PULL_GENESIS_AUTHORITY KANON_READ_GENESIS_AUTHORITY; do
     printf '| %s | `%s` |\n' "$var" "${!var:-unset (all zeros)}"
   done
-  printf '| advisories | `cargo deny check advisories` exited %s |\n\n' "$advisories"
+  if [ ${#advisories[@]} -eq 0 ]; then
+    printf '| advisories | none reported |\n\n'
+  else
+    printf '| advisories | reported in `%s`; see advisories.log and in-guests.txt |\n\n' "${advisories[*]}"
+  fi
   printf '## Image ids\n\n```\n%s\n```\n\n' "$(cat "$out/image-ids.txt")"
   printf '## Lines in scope\n\n```\n%s\n```\n\n' "$(cat "$out/lines.txt")"
   printf '## Files\n\n```\n'
-  (cd "$out" && sha256sum source.tar.gz image-ids.txt guests.sha256 tests.log build.log licences.log advisories.log lines.txt)
+  (cd "$out" && sha256sum source.tar.gz image-ids.txt guests.sha256 tests.log build.log licences.log advisories.log in-guests.txt lines.txt)
   printf '```\n'
 } >"$out/MANIFEST.md"
 
