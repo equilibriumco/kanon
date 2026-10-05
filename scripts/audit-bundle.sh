@@ -82,6 +82,7 @@ cd "$root"
 git diff --quiet HEAD -- || die "the working tree has changes; commit or stash them first"
 cargo deny --version >/dev/null 2>&1 || die "cargo-deny is not installed"
 docker buildx version >/dev/null 2>&1 || die "docker buildx is not available; the guests compile in a container"
+docker info >/dev/null 2>&1 || die "no docker daemon answers; the guests compile in a container"
 
 commit=$(git rev-parse HEAD)
 out="${KANON_AUDIT_OUT:-$root/target/audit-bundle}/kanon-${commit:0:12}"
