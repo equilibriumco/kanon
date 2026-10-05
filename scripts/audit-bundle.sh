@@ -80,7 +80,7 @@ root=$(git rev-parse --show-toplevel)
 cd "$root"
 
 git diff --quiet HEAD -- || die "the working tree has changes; commit or stash them first"
-command -v cargo-deny >/dev/null || die "cargo-deny is not installed"
+cargo deny --version >/dev/null 2>&1 || die "cargo-deny is not installed"
 docker buildx version >/dev/null 2>&1 || die "docker buildx is not available; the guests compile in a container"
 
 commit=$(git rev-parse HEAD)
