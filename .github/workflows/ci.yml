@@ -489,7 +489,7 @@ jobs:
 
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-deny@0.18.2
+          tool: cargo-deny@0.20.2
 
       # The product workspace, then `m0/`, then every guest workspace. Each
       # resolves separately, with its own lockfile and, for the guests, its own
@@ -519,8 +519,8 @@ jobs:
             examples/read-a-price
           do
             echo "::group::cargo deny $ws"
-            cargo deny --manifest-path "$ws/Cargo.toml" \
-              check --config "$config" licenses bans sources
+            cargo deny --manifest-path "$ws/Cargo.toml" --config "$config" \
+              check licenses bans sources
             echo "::endgroup::"
           done
 
@@ -530,6 +530,9 @@ jobs:
       # filed this morning against a transitive dependency would fail the
       # licence gate. Failing loudly on a real vulnerability is right; blocking
       # a licence check on database drift is not.
+      #
+      # Until 0.20 this step scanned nothing: 0.18.2 could not parse the 2026
+      # entries in the advisory database and reported that error instead.
       - name: cargo deny advisories (informational)
         continue-on-error: true
         run: cargo deny check advisories
@@ -841,7 +844,7 @@ jobs:
 
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-deny@0.18.2
+          tool: cargo-deny@0.20.2
 
       # The generated scaffold and the SDK source, both gitignored, at the
       # revisions `flake.lock` pins. Everything below needs them.
@@ -859,7 +862,7 @@ jobs:
       - name: cargo deny
         run: |
           cargo deny --manifest-path kanon-module/rust-lib/Cargo.toml \
-            check --config "$PWD/deny.toml" licenses bans sources
+            --config "$PWD/deny.toml" check licenses bans sources
 
       # The module through the C ABI a host drives, events included, and the
       # closed-stderr case the host check found.

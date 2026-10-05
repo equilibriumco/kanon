@@ -130,8 +130,9 @@ for guest in "${GUESTS[@]}"; do
   sha256sum "$elf"
 done >"$out/guests.sha256"
 
-# CI's version, because its command line is not stable across releases: 0.20
-# refuses the `check --config` 0.18 takes.
+# CI's version, because neither its command line nor its licence matching is
+# stable across releases: 0.20 takes `--config` before `check`, not after, and
+# matches an exception's SPDX id exactly where 0.18 did not.
 deny_version=$(sed -n 's/^ *tool: cargo-deny@\([0-9.]*\)$/\1/p' .github/workflows/ci.yml | sort -u)
 [[ "$deny_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
   || die "ci.yml does not pin one cargo-deny version (found: ${deny_version:-none})"
@@ -152,33 +153,22 @@ failed=()
   "$deny" check licenses bans sources || failed+=(.)
   for ws in "${DENY_WORKSPACES[@]}"; do
     printf '\n== %s\n' "$ws"
-    "$deny" --manifest-path "$ws/Cargo.toml" check --config "$config" licenses bans sources || failed+=("$ws")
+    "$deny" --manifest-path "$ws/Cargo.toml" --config "$config" check licenses bans sources || failed+=("$ws")
   done
 } >"$out/licences.log" 2>&1
 [ ${#failed[@]} -eq 0 ] || die "cargo deny failed for ${failed[*]}; see $out/licences.log"
 
-# Advisories need a cargo-deny that can read today's advisory database, and CI's
-# cannot: 0.18.2 fails to parse the 2026 entries, so its informational step
-# reports an error rather than a scan. Pinned apart from the licence check for
-# that reason, and installed the same way.
-readonly ADVISORY_DENY_VERSION=0.20.2
-adeny="$root/target/tools/cargo-deny-$ADVISORY_DENY_VERSION/bin/cargo-deny"
-if [ ! -x "$adeny" ]; then
-  log "installing cargo-deny $ADVISORY_DENY_VERSION under target/tools"
-  cargo install --quiet --locked --root "$root/target/tools/cargo-deny-$ADVISORY_DENY_VERSION" "cargo-deny@$ADVISORY_DENY_VERSION"
-fi
-
-log "advisories (cargo-deny $ADVISORY_DENY_VERSION, informational)"
+log "advisories (cargo-deny $deny_version, informational)"
 advisories=()
 advised="$out/advised.json"
 : >"$advised"
 for ws in . "${GUESTS_WORKSPACES[@]}"; do
   {
     printf '== %s\n' "$ws"
-    "$adeny" --manifest-path "$ws/Cargo.toml" --config "$config" check advisories || advisories+=("$ws")
+    "$deny" --manifest-path "$ws/Cargo.toml" --config "$config" check advisories || advisories+=("$ws")
     printf '\n'
   } >>"$out/advisories.log" 2>&1
-  "$adeny" --format json --manifest-path "$ws/Cargo.toml" --config "$config" check advisories 2>>"$advised" >/dev/null || true
+  "$deny" --format json --manifest-path "$ws/Cargo.toml" --config "$config" check advisories 2>>"$advised" >/dev/null || true
 done
 
 # A crate an advisory names is in the lockfile; whether its code is in a program
