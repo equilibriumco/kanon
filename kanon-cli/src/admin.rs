@@ -340,7 +340,7 @@ pub async fn signers(args: &SignersArgs, endpoint: &Endpoint, json: bool) -> Res
 }
 
 /// An Ethereum address as it is written, without the prefix.
-fn hex(address: &[u8; SignerAddress::LEN]) -> String {
+pub(crate) fn hex(address: &[u8; SignerAddress::LEN]) -> String {
     address.iter().fold(String::new(), |mut text, byte| {
         use std::fmt::Write as _;
         write!(text, "{byte:02x}").expect("writing to a String");

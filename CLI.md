@@ -125,6 +125,14 @@ gateway being down until you read the hint. Reading it also means submitting
 to an unregistered feed stops with exit 3 and the reason, rather than after a
 1.8 MB fetch and a refusal on chain.
 
+**Only the roster's packages are sent.** The gateway serves every signer the
+data service has, and the program refuses a whole payload over one package from
+a signer the feed's roster lacks, and charges for the refusal. So each package
+from outside the roster is left out and named on stderr (`left out a package
+from 0x…`); a signer named there is a roster that has drifted from RedStone's
+(`RUNBOOK.md`, *Rotate a feed's signer set*). If what is left is short of the
+threshold, nothing is sent and the exit is 1: the next round may serve enough.
+
 This is the relayer's round, once, by hand: one gateway, one request, no retry,
 no heartbeat and no deviation. It is for a feed that has just been registered and
 has nothing on its account yet, a chain being brought up, or an operator checking
@@ -291,7 +299,9 @@ exit 5
 | `--data-service` | `redstone-primary-prod` | The service the gateway serves. |
 
 The scale a fetched payload is reconstructed at is read from the feed account,
-the same way `submit` reads it.
+the same way `submit` reads it, and a fetched payload is the one `submit` would
+send: the roster's packages, each stranger named on stderr. A `--payload` file is
+checked as it is.
 
 Exactly one of `--gateway` and `--payload`. Use the first to ask "would a fresh
 payload be accepted right now", and the second to ask "why was *this* one

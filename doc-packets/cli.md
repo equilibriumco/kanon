@@ -341,9 +341,10 @@ verified to "no" (`CLI.md`).
    segment account per 96 KiB of the program, and says how many when it is
    wrong.
 
-Out of scope for this release: a testnet deployment (pending), feeds whose
-service signs with more than twelve signers, and the IDL-generated `spel` CLI,
-which waits for SPEL to support LEZ v0.3.
+Out of scope for this release: a testnet deployment (pending), and the
+IDL-generated `spel` CLI, which waits for SPEL to support LEZ v0.3. A service
+that signs with more than twelve is served by registering twelve of them:
+`submit` sends only the roster's packages.
 
 ### 7. Additional context
 

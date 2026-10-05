@@ -108,6 +108,31 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
             ))
         })?;
 
+    // Only the roster's packages are sent, as the relayer sends them: the
+    // program refuses a whole payload over one stranger, and the refusal is
+    // charged. Each stranger is named, because it is a roster that has drifted
+    // from RedStone's.
+    let on_roster = kanon_sdk::payload::on_roster(packages, &registered.signers);
+    for stranger in &on_roster.strangers {
+        eprintln!(
+            "kanon: {}: left out a package from 0x{}, which the feed's roster does not hold",
+            args.feed,
+            crate::admin::hex(stranger)
+        );
+    }
+    if on_roster.signers() < usize::from(registered.threshold) {
+        // 1 rather than 2: a thin round is the gateway's, and the next may
+        // serve enough. A roster that has drifted is the strangers above.
+        return Err(Failure::Chain(format!(
+            "the gateway served {} of {}'s roster signers and the threshold is {}, so nothing \
+             was sent",
+            on_roster.signers(),
+            args.feed,
+            registered.threshold
+        )));
+    }
+    let packages = &on_roster.kept;
+
     // The registration read above is what the submission carries: the program
     // verifies against it and refuses one that is not what is stored.
     let call =

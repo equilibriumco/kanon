@@ -21,7 +21,8 @@
 //! change that is about where code lives.
 
 pub use kanon_sdk::payload::{
-    latest_url, parse_latest, payload, PackageError, Reconstructed, SignedPackage,
+    latest_url, on_roster, parse_latest, payload, OnRoster, PackageError, Reconstructed,
+    SignedPackage,
 };
 
 /// Why a fetch did not produce a body.
