@@ -278,7 +278,7 @@ failure directions, and they are not symmetric.
 | direction | during the lag | character |
 | --- | --- | --- |
 | A signer is **removed** upstream | its key still counts here | **security**: a revoked key keeps its vote |
-| A signer is **added** upstream | the relayer and `kanon submit` leave its packages out and log `package_from_unregistered_signer`; a payload that still carries one is `UnauthorisedSigner` | **visibility**: nothing is refused or charged on the push path, and the log line is the signal |
+| A signer is **added** upstream | the relayer and `kanon submit` leave its packages out and name the signer (the relayer as `package_from_unregistered_signer`, `kanon` on stderr); a payload that still carries one is `UnauthorisedSigner` | **visibility**: nothing is refused or charged on the push path, and that line is the signal |
 
 The removal direction is the one that matters. RedStone can revoke a signer because
 its key leaked. Kanon continues to count that signer until an admin updates the set.
@@ -293,8 +293,9 @@ that the work is not optional.
 
 The addition direction costs nothing on the push path. The relayer and `kanon
 submit` send only the roster's packages and name each signer they leave out, so
-an added signer appears as `package_from_unregistered_signer` in the log, not as a
-refused submission that LEZ charges for. The program is unchanged: it still
+an added signer appears as a line saying so -- `package_from_unregistered_signer`
+in the relayer's log, `left out a package from 0x…` on `kanon`'s stderr -- not as
+a refused submission that LEZ charges for. The program is unchanged: it still
 refuses any payload carrying a package from outside the set, whoever submits it
 (*What the membership check does do*), so a submitter that forwards everything is
 refused as before.
@@ -302,7 +303,8 @@ refused as before.
 What fails closed is a roster served too thinly. If fewer of its signers are
 served than the threshold, the relayer sends nothing and logs
 `roster_short_of_threshold`, where it used to send a payload the program refused
-with `ThresholdNotMet` and charged for. Either way it is a missing update, not a
+and charged for: `UnauthorisedSigner` if a stranger was among the packages, which
+is checked first, and `ThresholdNotMet` if not. Either way it is a missing update, not a
 stale or wrong price. Registration also rejects a threshold larger than the
 signer count, so nobody can create the unreachable configuration on purpose.
 
