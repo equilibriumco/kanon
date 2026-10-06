@@ -137,8 +137,10 @@ Accepted, documented, and not bugs to report. Each is argued where it is linked.
   and `RUNBOOK.md`, *Freeze the program*.
 - **Pull consumers keep their own roster,** and nothing updates it for them.
   `MANIPULATION-ANALYSIS.md`, *Signer-set update delays*.
-- **At most twelve signers a feed.** A service signing with more cannot be served
-  until a submitter keeps only the roster's packages. [ADR M5-00:01][m500],
+- **At most twelve signers a roster.** A service signing with more is served by
+  registering twelve of them: the relayer and `kanon submit` send only the
+  roster's packages and name each signer they leave out. Which twelve is the
+  operator's choice, and the program cannot tell. [ADR M5-00:01][m500],
   decision 10.
 - **Submission is permissionless,** and on LEZ v0.3 a refused one is charged to
   whoever sent it. `MANIPULATION-ANALYSIS.md`, *Signer compromise*.
