@@ -147,6 +147,41 @@ Rehearsed on a local Bedrock and sequencer on 2026-10-06: 1,000,000 and 250,000,
 each minted exactly, in 15 to 20 seconds. LEZ's own end-to-end test of this path
 is disabled at v0.3.0, so this rehearsal is the evidence it works there.
 
+
+### Keep the fee ledger
+
+LEZ records no fee per transaction, only balances, so what the relayer spends is
+measured by sampling its account. Hourly is plenty:
+
+```sh
+python3 scripts/fee-ledger.py snapshot --sequencer https://testnet.lez.logos.co \
+  --account <the relayer's account, 64 hex>
+```
+
+Add `--ledger <file>` to `fund-from-bedrock.py` and each deposit is recorded as
+it lands; record any other funding with `fee-ledger.py deposit --amount <n>`, or
+the month's spend comes out short by it. `fee-ledger.py report --month YYYY-MM`
+gives the spend, the transactions signed, the cost of each against what
+`COSTS.md` expects of a submission, and how many days the balance lasts at that
+rate. A cost per transaction well above the expected one is a rising base fee,
+refused submissions, or something else spending from the relayer's key.
+
+### Write the monthly report
+
+The watches' output is the report's source: append every scheduled run's
+`--json` report to a log, one file for the freshness check and one for the
+roster watch. Then, at the start of each month:
+
+```sh
+python3 scripts/monthly-report.py --month 2026-10 --network "the LEZ testnet" \
+  --freshness-log freshness.jsonl --roster-log roster.jsonl --ledger ledger.jsonl \
+  > report-2026-10.md
+```
+
+It fills the measured sections of `ops/monthly-operating-report.md`:
+availability per feed, the roster watches per gateway with every stranger or
+silent signer seen, and the ledger's figures. Incidents, changes and next month
+are left for you to write; "none" is an answer.
 ### Hand the admin authority over
 
 ```sh
