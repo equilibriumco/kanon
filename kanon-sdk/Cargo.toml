@@ -66,9 +66,10 @@ payload = ["dep:base64", "dep:serde", "dep:serde_json", "dep:thiserror"]
 
 [dev-dependencies]
 # Default features, deliberately. The conformance vectors, read through
-# `verifier-core`'s own `tests/support/vectors.rs`, want plain JSON; `arbitrary_precision` is the *normal*
-# dependency's business, under the `payload` feature. A dev dependency is also
-# outside `--edges normal`, so this one cannot reach anything that ships.
+# `verifier-core`'s own `tests/support/vectors.rs`, want plain JSON;
+# `arbitrary_precision` is the *normal* dependency's business, under the
+# `payload` feature. A dev dependency is also outside `--edges normal`, so this
+# one cannot reach anything that ships.
 serde_json = "1"
 # The committed RedStone capture, read through the same module `verifier-core`'s
 # own conformance suite reads it with, so the two cannot disagree about the
