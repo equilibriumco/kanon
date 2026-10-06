@@ -366,7 +366,10 @@ do not serve the same rounds (`FEEDS.md`). What to do when it fires is
 `RUNBOOK.md`, *A roster has drifted*.
 
 The signers are the ones recovered from each package's signature, not the
-addresses the gateway labels them with. Needs no key and signs nothing.
+addresses the gateway labels them with. A package that does not reconstruct is
+dropped and said on stderr, and the report's `dropped` counts them: its signer
+is missing from the round, so a silent signer beside a non-zero `dropped` may be
+a scale or format problem rather than a removal. Needs no key and signs nothing.
 
 ## What the exit codes mean
 

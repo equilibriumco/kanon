@@ -184,3 +184,39 @@ fn watching_no_rounds_is_refused() {
     let output = watch(&chain, &gateway.url, &["--rounds", "0"]);
     assert_eq!(output.status.code(), Some(2));
 }
+
+#[test]
+fn a_package_that_does_not_reconstruct_is_reported_as_dropped_not_only_as_silence() {
+    // One signer's value altered after signing: the signature no longer
+    // recovers to that signer at any scale, so the package is dropped and the
+    // signer is missing from the round. That reads as a removal unless the
+    // drop is said too. @diogofriggo on #117.
+    let mut served: serde_json::Value = serde_json::from_str(SERVED).expect("the capture parses");
+    let packages = served["BTC"].as_array_mut().expect("BTC packages");
+    let altered = packages
+        .iter_mut()
+        .find(|package| {
+            package["signerAddress"]
+                .as_str()
+                .map(str::to_lowercase)
+                .as_deref()
+                == Some(CAPTURED[4])
+        })
+        .expect("the fifth signer's package");
+    altered["dataPoints"][0]["value"] = serde_json::json!(1.0);
+    let body: &'static str = Box::leak(served.to_string().into_boxed_str());
+
+    let gateway = fake_gateway::serving(200, body);
+    let chain = chain_with(&CAPTURED, 3);
+    let output = watch(&chain, &gateway.url, &["--json"]);
+
+    assert_eq!(output.status.code(), Some(6), "{output:?}");
+    let report = report(&output);
+    assert_eq!(report["silent"], serde_json::json!([CAPTURED[4]]));
+    assert_eq!(report["dropped"], 1);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("kanon: BTC: a package was dropped:"),
+        "{stderr}"
+    );
+}

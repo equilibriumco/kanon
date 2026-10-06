@@ -73,6 +73,10 @@ struct Report {
     rounds: Vec<Round>,
     strangers: Vec<String>,
     silent: Vec<String>,
+    /// The most of the feed's packages any one fetch dropped because they did
+    /// not reconstruct. Their signers are missing from the rounds, so a silent
+    /// signer may be one of them rather than a removal.
+    dropped: usize,
     drift: bool,
 }
 
@@ -117,7 +121,7 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
         chain::registered_feed(&client, sequencer, program, &feed_id, &args.feed).await?;
     let roster: BTreeSet<[u8; 20]> = registered.signers.iter().copied().collect();
 
-    let seen = watch(args, registered.decimals).await?;
+    let (seen, dropped) = watch(args, registered.decimals).await?;
 
     let served: BTreeSet<[u8; 20]> = seen
         .values()
@@ -140,6 +144,7 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
             .collect(),
         strangers: served.difference(&roster).map(address).collect(),
         silent: roster.difference(&served).map(address).collect(),
+        dropped,
         drift: false,
     };
     let report = Report {
@@ -173,9 +178,16 @@ type Rounds = BTreeMap<u64, (BTreeSet<[u8; 20]>, u64)>;
 /// [`Failure::Chain`] when it does not within `args.timeout_s`, or will not
 /// answer; [`Failure::Absent`] when it does not serve the feed;
 /// [`Failure::Refused`] when its answer is not a gateway's.
-async fn watch(args: &Args, decimals: u8) -> Result<Rounds, Failure> {
+async fn watch(args: &Args, decimals: u8) -> Result<(Rounds, usize), Failure> {
     let mut seen = Rounds::new();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(args.timeout_s);
+    let started = tokio::time::Instant::now();
+    let deadline = started + Duration::from_secs(args.timeout_s);
+    // Said once per distinct reason, as `dry-run` and `submit` say them: here
+    // more than anywhere, because what this reports is which signers were
+    // present, and a dropped package is a signer missing for another reason.
+    // @diogofriggo on #117.
+    let mut reasons = BTreeSet::new();
+    let mut dropped = 0;
     loop {
         let body = gateway::fetch(&args.gateway, &args.data_service).await?;
         let fetched_at = now_ms();
@@ -188,6 +200,18 @@ async fn watch(args: &Args, decimals: u8) -> Result<Rounds, Failure> {
                     ))
                 },
             )?;
+        let ours: Vec<String> = reconstructed
+            .rejected
+            .iter()
+            .filter(|(feed, _)| *feed == args.feed)
+            .map(|(_, error)| error.to_string())
+            .collect();
+        dropped = dropped.max(ours.len());
+        for reason in ours {
+            if reasons.insert(reason.clone()) {
+                eprintln!("kanon: {}: a package was dropped: {reason}", args.feed);
+            }
+        }
         let packages = reconstructed
             .kept
             .get(&args.feed)
@@ -206,7 +230,7 @@ async fn watch(args: &Args, decimals: u8) -> Result<Rounds, Failure> {
             signers.insert(package.signer);
         }
         if seen.len() >= args.rounds {
-            return Ok(seen);
+            return Ok((seen, dropped));
         }
         if tokio::time::Instant::now() + POLL > deadline {
             return Err(Failure::Chain(format!(
@@ -215,7 +239,7 @@ async fn watch(args: &Args, decimals: u8) -> Result<Rounds, Failure> {
                 seen.len(),
                 if seen.len() == 1 { "" } else { "s" },
                 args.feed,
-                args.timeout_s
+                started.elapsed().as_secs()
             )));
         }
         tokio::time::sleep(POLL).await;
@@ -257,5 +281,13 @@ fn print(report: &Report, json: bool) -> Result<(), Failure> {
     println!("on roster  at least {fewest} per round");
     println!("strangers  {}", list(&report.strangers));
     println!("silent     {}", list(&report.silent));
+    if report.dropped > 0 {
+        println!(
+            "dropped    up to {} package{} a fetch did not reconstruct; a silent signer may be one \
+             of them rather than a removal",
+            report.dropped,
+            if report.dropped == 1 { "" } else { "s" }
+        );
+    }
     Ok(())
 }
