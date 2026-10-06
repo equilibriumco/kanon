@@ -71,16 +71,18 @@ readonly DEFAULT_MAX_AGE_MS=900000
 # consumers need the ids to check a pair.
 asset_id() { python3 -c 'import sys; print(sys.argv[1].encode().ljust(32, b"\0").hex())' "$1"; }
 
+# The rules every operator script shares live in scripts/lez.py, held to the
+# Rust implementations by traceability/tests/scripts_lez.rs.
+LEZ_PY="$(dirname "$0")/lez.py"
+
 # Base58, as the wallet prints an account, to the hex `kanon` takes.
-b58_to_hex() {
-  python3 - "$1" <<'PY'
-import sys
-alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
-n = 0
-for c in sys.argv[1]:
-    n = n * 58 + alphabet.index(c)
-print(n.to_bytes(32, "big").hex())
-PY
+b58_to_hex() { python3 "$LEZ_PY" hex "$1" || die "not an account id: $1"; }
+
+# https, or http to this machine only, with the authority parsed rather than
+# prefix-matched: `http://127.0.0.1.evil.tld` is a DNS name. @diogofriggo on #115.
+check_sequencer_url() {
+  python3 "$LEZ_PY" check-url "$KANON_SEQUENCER_URL" >/dev/null \
+    || die "KANON_SEQUENCER_URL must be https, or http on loopback, with no credentials"
 }
 
 key_hex() {
@@ -168,10 +170,7 @@ cmd_deploy() {
     KANON_HEADER_KEY KANON_WALLET KANON_BIN KANON_WORK; do
     [ -n "${!v:-}" ] || die "set $v"
   done
-  case "$KANON_SEQUENCER_URL" in
-    https://*|http://127.0.0.1*|http://localhost*) ;;
-    *) die "KANON_SEQUENCER_URL must be https, or http on loopback" ;;
-  esac
+  check_sequencer_url
   [ -f "$KANON_ELF" ] || die "no guest at $KANON_ELF"
   [ ! -e "$KANON_WORK" ] || die "$KANON_WORK exists; each run gets a directory of its own"
   local funding="${ADMIN_FUNDING:-10000000000}" max_age="${MAX_AGE_MS:-$DEFAULT_MAX_AGE_MS}"
@@ -302,10 +301,7 @@ cmd_register() {
   for v in KANON_SEQUENCER_URL KANON_PROGRAM_ID KANON_ADMIN_KEY KANON_WALLET KANON_BIN KANON_WORK; do
     [ -n "${!v:-}" ] || die "set $v"
   done
-  case "$KANON_SEQUENCER_URL" in
-    https://*|http://127.0.0.1*|http://localhost*) ;;
-    *) die "KANON_SEQUENCER_URL must be https, or http on loopback" ;;
-  esac
+  check_sequencer_url
   [[ "$KANON_PROGRAM_ID" =~ ^[0-9a-fA-F]{64}$ ]] || die "KANON_PROGRAM_ID is not 32 bytes of hex"
   [ ! -e "$KANON_WORK" ] || die "$KANON_WORK exists; each run gets a directory of its own"
   local max_age="${MAX_AGE_MS:-$DEFAULT_MAX_AGE_MS}" threshold="${THRESHOLD:-3}" admin
