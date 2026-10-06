@@ -80,36 +80,36 @@ confidence-threshold = 0.93
 # be a stated position rather than a silent one, so it is written down here and
 # raised rather than waved through.
 #
-# The licences are spelled in the deprecated bare form (`LGPL-3.0`, which also
-# matches `LGPL-3.0-only` and `LGPL-3.0-or-later`) because that is the form
-# cargo-deny's parser accepts in an exception. Modernising it to `LGPL-3.0-only`
-# fails config parsing, so it is deliberate rather than stale.
+# Each exception names the exact SPDX id its crate declares. Until cargo-deny
+# 0.18 only the deprecated bare `LGPL-3.0` was accepted here, and it matched
+# both `-only` and `-or-later`; 0.20 matches exactly and refuses the bare form,
+# so the spelling follows the version CI pins.
 [[licenses.exceptions]]
 # Arbitrary-precision arithmetic used by risc0's rv32im circuit, host side.
 name = "malachite"
-allow = ["LGPL-3.0"]
+allow = ["LGPL-3.0-only"]
 
 [[licenses.exceptions]]
 name = "malachite-base"
-allow = ["LGPL-3.0"]
+allow = ["LGPL-3.0-only"]
 
 [[licenses.exceptions]]
 name = "malachite-float"
-allow = ["LGPL-3.0"]
+allow = ["LGPL-3.0-only"]
 
 [[licenses.exceptions]]
 name = "malachite-nz"
-allow = ["LGPL-3.0"]
+allow = ["LGPL-3.0-only"]
 
 [[licenses.exceptions]]
 name = "malachite-q"
-allow = ["LGPL-3.0"]
+allow = ["LGPL-3.0-only"]
 
 [[licenses.exceptions]]
 # Build-time only: risc0's recursion circuit uses it to fetch prebuilt proving
 # artefacts. It runs during a build and is not linked into anything shipped.
 name = "downloader"
-allow = ["LGPL-3.0"]
+allow = ["LGPL-3.0-or-later"]
 
 [[licenses.exceptions]]
 # Build-time only, through `dirs-sys` under risc0's kernel build. MPL-2.0 is

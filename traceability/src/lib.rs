@@ -139,6 +139,50 @@ pub fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
+/// Every file under `root` carrying one of `extensions`.
+///
+/// `target` is build output and `.git` is history: neither holds anything this
+/// repository would want to make a claim about.
+#[must_use]
+pub fn sources(root: &Path, extensions: &[&str]) -> Vec<PathBuf> {
+    fn walk(dir: &Path, extensions: &[&str], found: &mut Vec<PathBuf>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            if name == "target" || name == ".git" {
+                continue;
+            }
+            if path.is_dir() {
+                walk(&path, extensions, found);
+            } else if path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| extensions.contains(&ext))
+            {
+                found.push(path);
+            }
+        }
+    }
+
+    let mut found = Vec::new();
+    walk(root, extensions, &mut found);
+    found
+}
+
+/// The text of every Rust source under `root`, joined, for finding a function by
+/// name.
+#[must_use]
+pub fn all_rust_source_text(root: &Path) -> String {
+    sources(root, &["rs"])
+        .iter()
+        .filter_map(|path| fs::read_to_string(path).ok())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Loads and parses `requirements.toml` and `matrix.toml`.
 ///
 /// # Panics
