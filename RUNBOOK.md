@@ -48,6 +48,21 @@ kanon dry-run BTC --gateway https://oracle-gateway-1.a.redstone.finance
 the same commit and genesis key. `kanon dry-run` must say `verified yes` with the
 registered roster, for each feed.
 
+### Watch freshness
+
+Whether every feed's price is inside its window, read from the chain alone, so it
+does not depend on the relayer being up to report that the relayer is down. On a
+schedule, alerting on exit 7:
+
+```sh
+kanon freshness BTC ETH SOL XMR ZEC
+```
+
+Every minute is reasonable: a missed heartbeat leaves about half a minute before
+the price goes stale under the default configuration, and this is what notices
+it. Exit 7 names each feed that is stale, going stale, or never published; a
+paused feed is reported and not alerted on. What to do is *A feed is stale*.
+
 ### Watch the roster
 
 The roster a feed is registered with is a copy of RedStone's, and nothing
@@ -175,8 +190,8 @@ LEZ documents the flag as "once true, this header can never be updated again".
 
 ### A feed is stale
 
-`kanon query BTC` shows an `observed` time older than the feed's window, or
-consumers refuse its price as stale. In order:
+`kanon freshness` exits 7, `kanon query BTC` shows an `observed` time older
+than the feed's window, or consumers refuse its price as stale. In order:
 
 | check | how | if so |
 | --- | --- | --- |
