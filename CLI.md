@@ -329,6 +329,43 @@ Two things this does **not** take as arguments, on purpose:
 
 Needs no key and signs nothing.
 
+### `kanon freshness <feed>...`
+
+Whether each feed's published price is inside its window, by the chain's own
+clock. It reads only the chain, so it says the same whether the relayer is
+running or not: a scheduler alerting on it catches the relayer stopping,
+running dry, or being refused, which the relayer's own log cannot report about
+itself.
+
+```
+$ kanon freshness BTC ETH SOL XMR ZEC
+BTC    fresh           age 412.3 s, 487.6 s of its 900.0 s window left
+ETH    fresh           age 412.3 s, 487.6 s of its 900.0 s window left
+SOL    going stale     age 875.1 s, 24.8 s of its 900.0 s window left
+XMR    STALE           age 1203.0 s, 0.0 s of its 900.0 s window left
+ZEC    paused          age 3600.0 s, 0.0 s of its 900.0 s window left
+```
+
+| flag | default | what it is |
+| --- | --- | --- |
+| `--warn-ms` | 30000 | Call a feed going stale when less than this is left of its window. |
+
+A feed is judged against the window it is registered with, the one its
+submissions are verified against. *going stale* has less than `--warn-ms` left:
+by default the time a submission is allowed to land, so with less than that
+remaining the next heartbeat can no longer arrive in time. Under the defaults, a
+15-minute window, a 14-minute heartbeat and a poll of a quarter of it, a healthy
+feed bottoms out at about 35 to 50 s left: the heartbeat falls due on a poll, and
+the round it publishes is already some 6 to 20 s old before it lands: a round is
+first served about 6 s after its slot and stays the newest for the next 10
+(`FEEDS.md`). The
+default does not fire on that; it fires once a heartbeat has been missed.
+
+Any feed stale, going stale, or never published exits 7, after the report. A
+paused feed is reported and not alerted on: it goes stale because someone paused
+it. `--json` gives each feed's `state`, `window_ms`, `observed_ms`, `age_ms` and
+`remaining_ms`, and the chain's `now_ms`. Needs no key and signs nothing.
+
 ## What the exit codes mean
 
 Borrowed from the relayer's, because an operator running both should not have to
@@ -342,6 +379,7 @@ learn two schemes.
 | 3 | the chain answered and there is nothing there |
 | 4 | a bug in `kanon`: it produced an answer it could not render |
 | 5 | `kanon dry-run` only: the payload did not verify |
+| 7 | `kanon freshness` only: a feed is stale, going stale, or never published |
 
 3 is separate from 2 because the two are not alike to a caller. A feed that has
 never published is a true answer to the question asked — and a feed registered an
@@ -356,6 +394,9 @@ a code of its own because the exit status is the machine-readable part: a script
 that only checks status must be able to tell "this would be accepted" from "this
 would be rejected", and 0 for both makes that impossible. Which of the twenty-odd
 reasons it was is the chain code beside it.
+
+7 is the same kind of answer for `kanon freshness`: the check ran, and a feed is
+not fresh. A scheduler alerts on 7 and retries on 1.
 
 ## `--json`
 

@@ -61,6 +61,7 @@ mod admin;
 mod authority;
 mod chain;
 mod dry_run;
+mod freshness;
 mod gateway;
 mod program;
 mod query;
@@ -121,6 +122,9 @@ enum Command {
 
     /// Verify a payload off chain, the way a pull consumer would (M4-16).
     DryRun(dry_run::Args),
+
+    /// Whether each feed's published price is inside its window (M5-11).
+    Freshness(freshness::Args),
 }
 
 /// What went wrong, at the resolution the exit code turns on.
@@ -145,6 +149,11 @@ enum Failure {
     /// A dry run that ran and answered no, with the chain's own code for why.
     #[error("the payload did not verify: {0} (chain code {1})")]
     Rejected(String, u32),
+
+    /// A freshness check that ran and found a feed stale, going stale, or never
+    /// published.
+    #[error("a feed is not fresh: {0}")]
+    Stale(String),
 }
 
 impl Failure {
@@ -155,6 +164,7 @@ impl Failure {
             Self::Absent(_) => 3,
             Self::Bug(_) => 4,
             Self::Rejected(..) => 5,
+            Self::Stale(_) => 7,
         }
     }
 
@@ -202,6 +212,7 @@ fn main() -> ExitCode {
             Command::Accept(args) => authority::accept(args, &cli.endpoint, cli.json).await,
             Command::Revoke(args) => authority::revoke(args, &cli.endpoint, cli.json).await,
             Command::DryRun(args) => dry_run::run(args, &cli.endpoint, cli.json).await,
+            Command::Freshness(args) => freshness::run(args, &cli.endpoint, cli.json).await,
         }
     });
 
