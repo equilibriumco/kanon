@@ -62,12 +62,14 @@ fn the_example_heartbeat_fits_inside_the_window_this_repository_registers() {
         script.matches("MAX_AGE_MS:-$DEFAULT_MAX_AGE_MS}").count(),
         "a MAX_AGE_MS fallback in the deploy script is not the shared default"
     );
-    let heartbeat = example().triggers.heartbeat_ms;
+    // The heartbeat as the relayer keeps it, rounded up to whole polls.
+    let heartbeat = example().effective_heartbeat_ms();
     assert!(
         heartbeat + INCLUSION_ALLOWANCE_MS <= registered,
-        "the example heartbeat is {heartbeat} ms; with {INCLUSION_ALLOWANCE_MS} ms for a \
-         submission to land, that outlasts the {registered} ms window the deploy script \
-         registers, so the published price would go stale between rounds"
+        "the example's heartbeat, rounded up to whole polls, is {heartbeat} ms; with \
+         {INCLUSION_ALLOWANCE_MS} ms for a submission to land, that outlasts the \
+         {registered} ms window the deploy script registers, so the published price would \
+         go stale between rounds"
     );
 }
 

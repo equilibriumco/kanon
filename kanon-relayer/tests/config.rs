@@ -433,3 +433,21 @@ fn a_back_off_that_could_swallow_a_round_is_refused() {
         );
     }
 }
+
+#[test]
+fn the_effective_heartbeat_is_the_heartbeat_rounded_up_to_whole_polls() {
+    let with = |heartbeat: u64, poll: Option<u64>| {
+        let mut config = RelayerConfig::parse(&valid()).expect("valid");
+        config.triggers.heartbeat_ms = heartbeat;
+        config.triggers.poll_ms = poll;
+        config.effective_heartbeat_ms()
+    };
+    // The defaults: 840 s polled every quarter of it is four polls exactly.
+    assert_eq!(with(840_000, None), 840_000);
+    // A poll that does not divide it: published at the fourth poll, 900 s.
+    assert_eq!(with(840_000, Some(300_000)), 900_000);
+    // A poll that divides it, and the two extremes validation allows.
+    assert_eq!(with(840_000, Some(420_000)), 840_000);
+    assert_eq!(with(840_000, Some(840_000)), 840_000);
+    assert_eq!(with(840_000, Some(1)), 840_000);
+}

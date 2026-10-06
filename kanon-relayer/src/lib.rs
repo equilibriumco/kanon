@@ -1117,16 +1117,24 @@ impl Relayer {
     /// of every heartbeat while nothing else looks wrong. Said, not refused:
     /// submitting late is still better than not at all. @diogofriggo on #105.
     fn check_window(&self, feed: &str, registration: &aggregator_program::FeedAccount) {
+        // The heartbeat as the relayer can keep it: rounded up to whole polls,
+        // since a heartbeat falling due between two looks is acted on at the
+        // second. Checked against the bare heartbeat, a poll that does not
+        // divide it published stale every cycle with nothing said.
         let heartbeat_ms = self.config.triggers.heartbeat_ms;
-        if heartbeat_ms.saturating_add(INCLUSION_ALLOWANCE_MS) > registration.max_age_ms {
+        let effective_ms = self.config.effective_heartbeat_ms();
+        if effective_ms.saturating_add(INCLUSION_ALLOWANCE_MS) > registration.max_age_ms {
             tracing::warn!(
                 feed = %feed,
                 heartbeat_ms,
+                poll_ms = self.config.poll_ms(),
+                effective_heartbeat_ms = effective_ms,
                 max_age_ms = registration.max_age_ms,
                 reason = "heartbeat_outlasts_window",
-                "the heartbeat, plus the time a submission takes to land, is longer than \
-                 the window the feed is registered with, so its price goes stale between \
-                 publications; lower heartbeat_ms"
+                "the heartbeat, rounded up to whole polls, plus the time a submission \
+                 takes to land, is longer than the window the feed is registered with, so \
+                 its price goes stale between publications; lower heartbeat_ms, or pick a \
+                 poll_ms that divides it"
             );
         }
     }

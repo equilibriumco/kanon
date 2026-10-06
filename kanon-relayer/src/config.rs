@@ -475,6 +475,23 @@ impl RelayerConfig {
             .unwrap_or_else(|| (self.triggers.heartbeat_ms / 4).max(1))
     }
 
+    /// The longest the relayer can go between publications when no price moves:
+    /// the heartbeat, rounded up to a whole number of polls.
+    ///
+    /// The relayer looks every [`Self::poll_ms`], not continuously, so a heartbeat
+    /// that falls due between two looks is acted on at the second. With the
+    /// defaults the heartbeat is exactly four polls and this is the heartbeat;
+    /// with a poll that does not divide it, it is up to one poll more, which is
+    /// what a feed's window has to hold.
+    #[must_use]
+    pub fn effective_heartbeat_ms(&self) -> u64 {
+        let poll = self.poll_ms().max(1);
+        self.triggers
+            .heartbeat_ms
+            .div_ceil(poll)
+            .saturating_mul(poll)
+    }
+
     /// The back-off settings, with anything omitted derived from the heartbeat.
     ///
     /// A quarter of the heartbeat for the ceiling and a fortieth for the first
