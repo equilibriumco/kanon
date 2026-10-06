@@ -18,6 +18,11 @@ publish = false
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 
+[dev-dependencies]
+# The encoder `kanon-chain` uses, as the reference `tests/scripts_lez.rs` holds
+# `scripts/lez.py` to. Already in the lockfile.
+bs58 = "0.5"
+
 [[bin]]
 name = "render-traceability"
 path = "src/bin/render.rs"

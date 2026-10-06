@@ -28,6 +28,14 @@ node's wallet API is how it spends them; nothing here holds a Bedrock secret.
 - **Success is the LEZ balance rising by the amount**, not Bedrock accepting the
   deposit: an accepted Bedrock transaction is not a finalized one, and only a
   finalized deposit is minted.
+- **The fee is bounded,** by `--max-fee`, the amount by default: never pay more
+  to move funds than is moved. The node refuses a deposit whose fee exceeds it.
+  The fee is funded from the wallet's other notes, not from the deposited one,
+  which the deposit consumes and re-creates whole in the channel, so the mint is
+  the full amount whatever the fee.
+- **URLs and account ids follow `scripts/lez.py`**, which the deploy script uses
+  too and `traceability/tests/scripts_lez.rs` holds to the relayer's and
+  `kanon-chain`'s rules.
 
 Exit codes: 0 funded; 1 the network, or the mint did not arrive in time (look
 again before depositing again: the deposit may still land); 2 refused before
@@ -36,48 +44,14 @@ anything was sent.
 
 import argparse
 import json
+import os
 import sys
 import time
 import urllib.error
 import urllib.request
 
-B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
-
-
-class Refused(Exception):
-    """Wrong arguments or state; nothing was sent. Exit 2."""
-
-
-def account_bytes(text):
-    """A LEZ account id, as 64 hex characters or base58, to its 32 bytes."""
-    if len(text) == 64:
-        try:
-            return bytes.fromhex(text)
-        except ValueError:
-            pass
-    n = 0
-    for c in text:
-        if c not in B58:
-            raise Refused(f"{text!r} is neither 64 hex characters nor base58")
-        n = n * 58 + B58.index(c)
-    if n >= 1 << 256:
-        raise Refused(f"{text!r} is longer than an account id")
-    return n.to_bytes(32, "big")
-
-
-def base58(raw):
-    n = int.from_bytes(raw, "big")
-    out = ""
-    while n:
-        n, r = divmod(n, 58)
-        out = B58[r] + out
-    return out or "1"
-
-
-def check_url(url, flag):
-    if url.startswith("https://") or url.startswith(("http://127.0.0.1", "http://localhost")):
-        return url.rstrip("/")
-    raise Refused(f"{flag} must be https, or http on loopback: {url}")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from lez import Refused, account_bytes, base58, check_url  # noqa: E402 -- the shared rules
 
 
 def http(method, url, body=None, timeout=30):
@@ -119,6 +93,7 @@ def main():
     parser.add_argument("--to", required=True, help="the LEZ account to fund, hex or base58")
     parser.add_argument("--amount", required=True, type=int, help="base units")
     parser.add_argument("--wait-s", type=int, default=600, help="how long to wait for the mint")
+    parser.add_argument("--max-fee", type=int, help="the most the Bedrock fee may be (default: the amount)")
     parser.add_argument("--dry-run", action="store_true", help="say what would be sent, send nothing")
     args = parser.parse_args()
 
@@ -128,6 +103,9 @@ def main():
         recipient = account_bytes(args.to)
         if args.amount <= 0:
             raise Refused("--amount must be positive")
+        max_fee = args.amount if args.max_fee is None else args.max_fee
+        if max_fee <= 0:
+            raise Refused("--max-fee must be positive")
 
         channel = rpc(sequencer, "getChannelId", [])
         before = int(rpc(sequencer, "getAccountBalance", [base58(recipient)]))
@@ -166,7 +144,7 @@ def main():
             "deposit": {"channel_id": channel, "inputs": [note], "metadata": list(recipient)},
             "change_public_key": args.bedrock_key,
             "funding_public_keys": [args.bedrock_key],
-            "max_tx_fee": 2**64 - 1,
+            "max_tx_fee": max_fee,
         })
         log(f"deposit accepted by Bedrock: {sent.get('hash')}; waiting for the mint")
 

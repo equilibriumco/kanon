@@ -27,19 +27,20 @@ the BTC capture, five signers.
 | largest submission a feed allows: 12 signers, 32 KiB payload | 7,470,126 | under the 10,000,000 cap |
 
 **What relaying costs.** A five-signer submission is 3,091,165 execution gas
-plus at least 940 storage gas (its instruction: the payload and the
-registration it carries), so **24,736,840 base units** at the minimum base fee.
-F7's five feeds, registered with a fifteen-minute window and relayed on the
-example configuration's fourteen-minute heartbeat, are 514 submissions a day:
+plus at least 940 storage gas (its instruction: the payload and the registration
+it carries), so **24,736,840 base units** at the minimum base fee. F7's five
+feeds, registered with a fifteen-minute window and relayed on the example
+configuration's fourteen-minute heartbeat, are 514 submissions a day:
 **12,714,735,760 base units a day**, before any deviation-triggered update, and
-more whenever the base fee is above its floor. A LEZ base unit is a Bedrock one:
-a deposit into the LEZ channel is minted one for one (`RUNBOOK.md`, *Fund the
-relayer*), and Bedrock amounts carry no decimals. What is still open is how much
-mining yields against this figure, not the rate between the two. The window sets
-the cadence: a three-minute one
-needs a heartbeat inside it, 2,880 submissions a day and 71,242,099,200 base
-units, 5.6 times as much. A refused submission is charged only what it ran
-(ADR M5-00:01, decision 11).
+more whenever the base fee is above its floor. A LEZ base unit is a Bedrock one.
+That rests on LEZ v0.3.0's source, where the sequencer hands a deposit's amount
+to the bridge's mint unchanged, and on one local rehearsal that minted 1,000,000
+and 250,000 exactly (`RUNBOOK.md`, *Fund the relayer*); it has not yet been seen
+on the testnet. Bedrock amounts carry no decimals. What is still open is how
+much mining yields against this figure, not the rate between the two. The window
+sets the cadence: a three-minute one needs a heartbeat inside it, 2,880
+submissions a day and 71,242,099,200 base units, 5.6 times as much. A refused
+submission is charged only what it ran (ADR M5-00:01, decision 11).
 
 **What a precompile would change.** Signature recovery and keccak256 are
 3,010,240 of a five-signer verification. A native primitive for each removes
