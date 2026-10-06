@@ -46,6 +46,7 @@ anything was sent.
 """
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -85,6 +86,16 @@ def exact_note(balance, amount):
     return next((note for note, value in balance["notes"].items() if value == amount), None)
 
 
+def record_deposit(path, amount, note):
+    """Appends the deposit to the fee ledger, through the ledger's own writer."""
+    spec = importlib.util.spec_from_file_location(
+        "fee_ledger", os.path.join(os.path.dirname(os.path.abspath(__file__)), "fee-ledger.py")
+    )
+    ledger = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ledger)
+    ledger.append(path, {"kind": "deposit", "time": ledger.now_iso(), "amount": amount, "note": note})
+
+
 def log(text):
     print(f"[fund] {text}", file=sys.stderr)
 
@@ -98,6 +109,7 @@ def main():
     parser.add_argument("--amount", required=True, type=int, help="base units")
     parser.add_argument("--wait-s", type=int, default=600, help="how long to wait for the mint")
     parser.add_argument("--max-fee", type=int, help="the most the Bedrock fee may be (default: the amount)")
+    parser.add_argument("--ledger", help="a fee ledger to record the deposit in (scripts/fee-ledger.py)")
     parser.add_argument("--dry-run", action="store_true", help="say what would be sent, send nothing")
     args = parser.parse_args()
 
@@ -164,6 +176,8 @@ def main():
             now = int(rpc(sequencer, "getAccountBalance", [base58(recipient)]))
             if now >= before + args.amount:
                 log(f"funded: {before} -> {now} after {time.time() - started:.0f} s")
+                if args.ledger:
+                    record_deposit(args.ledger, args.amount, f"bedrock {sent.get('hash')}")
                 print(json.dumps({
                     "recipient": base58(recipient), "amount": args.amount, "channel": channel,
                     "bedrock_tx": sent.get("hash"), "balance_before": before, "balance_after": now,
