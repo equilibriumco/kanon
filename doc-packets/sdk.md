@@ -251,7 +251,8 @@ case for pull is freshness and independence, not cost.
 and keccak256 are 97.38% of a push update on LEZ, because LEZ has no host
 primitive for either and the program computes both. On Ethereum, `ecrecover` is
 a 3,000-gas precompile, and RFP-020 puts RedStone's EVM verification at 50,000
-to 100,000 gas, so five recoveries are 15% to 30% of it -- cited, not measured
+to 100,000 gas, so five recoveries alone are 30% of a 50,000-gas verification and
+15% of a 100,000-gas one, keccak256 left out on that side -- cited, not measured
 here. Gas on the two chains is not the same unit; only the shares compare. A
 native primitive would change the choice above: at 1,000 gas a call, a pull
 read falls from 3,103,500 to 103,260 (30.0x), and pull stays the cheaper mode
