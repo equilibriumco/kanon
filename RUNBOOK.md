@@ -98,7 +98,7 @@ final on Bedrock, one Bedrock unit to one base unit.
 python3 scripts/fund-from-bedrock.py \
   --bedrock http://127.0.0.1:18080 --bedrock-key <the mining node's public key> \
   --sequencer https://testnet.lez.logos.co \
-  --to <the account to fund> --amount <base units> --dry-run
+  --to <the account to fund, 64 hex> --amount <base units> --dry-run
 ```
 
 Drop `--dry-run` to send. The channel comes from the sequencer itself

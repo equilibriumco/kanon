@@ -11,7 +11,7 @@ credits `u128::from(amount)`.
     python3 scripts/fund-from-bedrock.py \\
         --bedrock http://127.0.0.1:18080 --bedrock-key <hex public key> \\
         --sequencer https://testnet.lez.logos.co \\
-        --to <LEZ account, hex or base58> --amount 1000000 [--dry-run]
+        --to <LEZ account, 64 hex characters> --amount 1000000 [--dry-run]
 
 `--bedrock` is a node whose wallet holds `--bedrock-key`: on the testnet, the
 node that mined the funds, since mining rewards are claimed to its key. The
@@ -33,6 +33,9 @@ node's wallet API is how it spends them; nothing here holds a Bedrock secret.
   The fee is funded from the wallet's other notes, not from the deposited one,
   which the deposit consumes and re-creates whole in the channel, so the mint is
   the full amount whatever the fee.
+- **The recipient is 64 hex characters,** never base58: a base58 id has no
+  checksum, and one that loses its last character is usually another valid
+  account. The length of hex is what catches a bad paste.
 - **URLs and account ids follow `scripts/lez.py`**, which the deploy script uses
   too and `traceability/tests/scripts_lez.rs` holds to the relayer's and
   `kanon-chain`'s rules.
@@ -45,6 +48,7 @@ anything was sent.
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -90,7 +94,7 @@ def main():
     parser.add_argument("--bedrock", required=True, help="Bedrock node API URL")
     parser.add_argument("--bedrock-key", required=True, help="the Bedrock wallet public key, hex")
     parser.add_argument("--sequencer", required=True, help="LEZ sequencer URL")
-    parser.add_argument("--to", required=True, help="the LEZ account to fund, hex or base58")
+    parser.add_argument("--to", required=True, help="the LEZ account to fund, as 64 hex characters")
     parser.add_argument("--amount", required=True, type=int, help="base units")
     parser.add_argument("--wait-s", type=int, default=600, help="how long to wait for the mint")
     parser.add_argument("--max-fee", type=int, help="the most the Bedrock fee may be (default: the amount)")
@@ -100,6 +104,13 @@ def main():
     try:
         bedrock = check_url(args.bedrock, "--bedrock")
         sequencer = check_url(args.sequencer, "--sequencer")
+        # Hex only, because its length is fixed: base58 has no checksum, and a
+        # 44-character id that loses its last character is usually the
+        # canonical spelling of another, valid account. Here that account
+        # would receive the funds. `python3 scripts/lez.py hex <base58>`
+        # converts. @diogofriggo on #115.
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", args.to):
+            raise Refused("--to must be 64 hex characters; `python3 scripts/lez.py hex <base58>` converts")
         recipient = account_bytes(args.to)
         if args.amount <= 0:
             raise Refused("--amount must be positive")

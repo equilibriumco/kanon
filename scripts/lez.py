@@ -43,7 +43,14 @@ class Refused(Exception):
 
 def check_url(url, flag="the URL"):
     """`url` without a trailing slash, or `Refused` saying why not."""
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError as error:
+        # `urlsplit` validates a bracketed host itself, and a URL it cannot
+        # split is refused like any other, exit 2, never a traceback: in the
+        # funding script exit 1 means "the deposit may still land".
+        # @diogofriggo on #115.
+        raise Refused(f"{flag} is not a URL ({error}): {url}") from None
     if parts.scheme not in ("http", "https"):
         raise Refused(f"{flag} must be https, or http on loopback: {url}")
     match = AUTHORITY.match(parts.netloc)
@@ -80,10 +87,13 @@ def account_bytes(text):
             raise Refused(f"{text!r} is neither 64 hex characters nor base58")
         n = n * 58 + B58.index(c)
     body = n.to_bytes((n.bit_length() + 7) // 8, "big") if n else b""
-    raw = b"\0" * zeros + body
-    if len(raw) > 32:
-        raise Refused(f"{text!r} is longer than an account id")
-    return raw.rjust(32, b"\0")
+    raw = (b"\0" * zeros + body).rjust(32, b"\0")
+    # Canonical spelling only. Anything shorter than 32 bytes would otherwise
+    # be padded into a different, valid account: drop the last character of a
+    # pasted id and it still decodes. @diogofriggo on #115.
+    if len(raw) > 32 or base58(raw) != text:
+        raise Refused(f"{text!r} is not a 32-byte account id in base58")
+    return raw
 
 
 def main(argv):

@@ -13,19 +13,26 @@ use std::{fs, process::Command};
 
 use traceability::repo_root;
 
-fn lez(args: &[&str]) -> (bool, String) {
+/// A script's exit code and stdout. The code, not just success: the scripts
+/// document 2 as "refused, nothing sent" and 1 as "the network, look again",
+/// and a traceback exits 1. @diogofriggo on #115.
+fn script(name: &str, args: &[&str]) -> (Option<i32>, String) {
     let output = Command::new("python3")
-        .arg(repo_root().join("scripts/lez.py"))
+        .arg(repo_root().join("scripts").join(name))
         .args(args)
         .output()
         .expect("python3 runs");
     (
-        output.status.success(),
+        output.status.code(),
         String::from_utf8(output.stdout)
             .expect("utf-8")
             .trim()
             .to_owned(),
     )
+}
+
+fn lez(args: &[&str]) -> (Option<i32>, String) {
+    script("lez.py", args)
 }
 
 /// The string literals of the array that follows `for {binding} in [` in the
@@ -62,7 +69,11 @@ fn every_endpoint_the_relayer_refuses_the_scripts_refuse() {
         hostile.len()
     );
     for url in &hostile {
-        assert!(!lez(&["check-url", url]).0, "scripts/lez.py accepted {url}");
+        assert_eq!(
+            lez(&["check-url", url]).0,
+            Some(2),
+            "scripts/lez.py did not refuse {url}"
+        );
     }
 }
 
@@ -75,7 +86,11 @@ fn every_endpoint_the_relayer_allows_the_scripts_allow() {
         allowed.len()
     );
     for url in &allowed {
-        assert!(lez(&["check-url", url]).0, "scripts/lez.py refused {url}");
+        assert_eq!(
+            lez(&["check-url", url]).0,
+            Some(0),
+            "scripts/lez.py refused {url}"
+        );
     }
 }
 
@@ -127,4 +142,53 @@ fn the_scripts_spell_an_account_as_bs58_does() {
         .1,
         "78Skt7EQTvVwfWVYnA1XMjghv3aUR1V5wgQAfVLKJZG5"
     );
+}
+
+#[test]
+fn only_the_canonical_spelling_of_an_account_is_accepted() {
+    // A 32-byte id has exactly one base58 spelling. Thirty-one `1`s is 31 zero
+    // bytes, which padded to 32 are spelled with 32 `1`s; a leading `1` added to
+    // a real id is a zero byte too many; `0` is not a base58 digit.
+    let real = "78Skt7EQTvVwfWVYnA1XMjghv3aUR1V5wgQAfVLKJZG5";
+    for wrong in ["1".repeat(31), format!("1{real}"), "0".repeat(44)] {
+        assert_eq!(lez(&["hex", &wrong]).0, Some(2), "{wrong} was accepted");
+    }
+    assert_eq!(lez(&["hex", real]).0, Some(0));
+}
+
+#[test]
+fn the_funding_script_takes_only_a_hex_recipient() {
+    // Base58 has no checksum: the real id less its last character is the
+    // canonical spelling of another account, and would be funded. Hex's fixed
+    // length is what refuses a short paste. Refused before any request, so the
+    // unreachable endpoints here are never asked.
+    let real_hex = "5b0e4f6dddea8b9ef3118d6002a25c09ab379653ffb60586f4604f1fa6a0b392";
+    let truncated_b58 = "78Skt7EQTvVwfWVYnA1XMjghv3aUR1V5wgQAfVLKJZG";
+    assert_eq!(
+        lez(&["hex", truncated_b58]).0,
+        Some(0),
+        "it is another valid account, which is why --to takes hex"
+    );
+    for to in [
+        truncated_b58,
+        "78Skt7EQTvVwfWVYnA1XMjghv3aUR1V5wgQAfVLKJZG5",
+        &real_hex[..63],
+    ] {
+        let (code, _) = script(
+            "fund-from-bedrock.py",
+            &[
+                "--bedrock",
+                "http://127.0.0.1:1",
+                "--bedrock-key",
+                "00",
+                "--sequencer",
+                "http://127.0.0.1:1",
+                "--to",
+                to,
+                "--amount",
+                "1",
+            ],
+        );
+        assert_eq!(code, Some(2), "--to {to} was not refused");
+    }
 }
