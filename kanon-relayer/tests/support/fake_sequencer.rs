@@ -88,6 +88,8 @@ struct Behaviour {
     price_data: Vec<u8>,
     /// Whether the feeds the fixture registers are paused.
     paused: bool,
+    /// The window the feeds the fixture registers are registered with.
+    max_age_ms: u64,
 }
 
 impl Default for Behaviour {
@@ -98,6 +100,7 @@ impl Default for Behaviour {
             send_result: "\"0xaccepted\"",
             price_data: Vec::new(),
             paused: false,
+            max_age_ms: 900_000,
         }
     }
 }
@@ -232,6 +235,20 @@ pub async fn serving_paused_feeds(now_ms: u64) -> FakeSequencer {
     .await
 }
 
+/// Every feed registered with a `max_age_ms` window: shorter than a heartbeat
+/// plus the time a submission takes to land is a price that ages out between
+/// publications.
+pub async fn serving_feeds_with_window(now_ms: u64, max_age_ms: u64) -> FakeSequencer {
+    spawn(
+        now_ms,
+        Behaviour {
+            max_age_ms,
+            ..Behaviour::default()
+        },
+    )
+    .await
+}
+
 /// The program every suite configures.
 const PROGRAM: [u8; 32] = [
     0x91, 0x66, 0xc6, 0xf3, 0xf0, 0x31, 0x93, 0x4e, 0x58, 0x15, 0x69, 0xc5, 0x44, 0xdf, 0xf7, 0x13,
@@ -241,7 +258,7 @@ const PROGRAM: [u8; 32] = [
 /// The registration the fixture serves for a feed account, if `account` is
 /// one: every feed the gateway capture carries, at `PROGRAM`, registered with
 /// the capture's own signers.
-fn registration(account: &str, paused: bool) -> Option<Vec<u8>> {
+fn registration(account: &str, paused: bool, max_age_ms: u64) -> Option<Vec<u8>> {
     let served: serde_json::Value =
         serde_json::from_str(include_str!("../fixtures/gateway-latest.json")).ok()?;
     let program = lee_core::account::AccountId::new(PROGRAM);
@@ -266,7 +283,7 @@ fn registration(account: &str, paused: bool) -> Option<Vec<u8>> {
             base_asset: [1; 32],
             quote_asset: [2; 32],
             decimals: 8,
-            max_age_ms: 900_000,
+            max_age_ms,
             signers,
             threshold: 3,
             paused,
@@ -349,7 +366,7 @@ async fn spawn(now_ms: u64, behaviour: Behaviour) -> FakeSequencer {
                         account_json(&program, &clock_data(now_ms))
                     } else if behaviour.refuse_price_reads {
                         String::new()
-                    } else if let Some(feed) = registration(&account, behaviour.paused) {
+                    } else if let Some(feed) = registration(&account, behaviour.paused, behaviour.max_age_ms) {
                         account_json(&program, &feed)
                     } else {
                         // Everything else is a price account: empty is the

@@ -73,6 +73,29 @@ years rather than weeks, which is what makes the lag between an upstream rotatio
 admin transaction a real exposure rather than a routine event: it is rare enough that
 nothing exercises the path.
 
+## The asset ids
+
+A feed's registration names two LEZ accounts, the asset priced and the asset it
+is priced in, and the price account carries them so a consumer can check the
+pair. No LEZ token stands for BTC, ETH, SOL, XMR, ZEC or USD, so a deployment
+picks the ids, and this is the convention Kanon's deployments use: **the
+symbol in ASCII, zero-padded to 32 bytes**.
+
+| asset | account id |
+| --- | --- |
+| BTC | `4254430000000000000000000000000000000000000000000000000000000000` |
+| ETH | `4554480000000000000000000000000000000000000000000000000000000000` |
+| SOL | `534f4c0000000000000000000000000000000000000000000000000000000000` |
+| XMR | `584d520000000000000000000000000000000000000000000000000000000000` |
+| ZEC | `5a45430000000000000000000000000000000000000000000000000000000000` |
+| USD | `5553440000000000000000000000000000000000000000000000000000000000` |
+
+Each feed is its asset against USD. `scripts/deploy-aggregator.sh` registers
+them with exactly these, and its record lists them; a consumer opening an order
+names the same two ids, or the pair check refuses it. If LEZ gains token
+accounts for any of these assets, a deployment should move to those, which
+means registering again: a feed's pair cannot change once it has published.
+
 ## The publish interval
 
 Read from each round's own timestamp rather than from the observer's clock:

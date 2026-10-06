@@ -29,11 +29,14 @@ the BTC capture, five signers.
 **What relaying costs.** A five-signer submission is 3,091,165 execution gas
 plus at least 940 storage gas (its instruction: the payload and the
 registration it carries), so **24,736,840 base units** at the minimum base fee.
-F7's five feeds on a fifteen-minute heartbeat are 480 submissions a day:
-**11,873,683,200 base units a day**, before any deviation-triggered update, and
+F7's five feeds, registered with a fifteen-minute window and relayed on the
+example configuration's fourteen-minute heartbeat, are 514 submissions a day:
+**12,714,735,760 base units a day**, before any deviation-triggered update, and
 more whenever the base fee is above its floor. At 10^9 base units to the token
-that is about twelve tokens a day, if LEZ's native unit is Bedrock's; that is
-an open question with Logos. A refused submission is charged only what it ran
+that is about thirteen tokens a day, if LEZ's native unit is Bedrock's; that is
+an open question with Logos. The window sets the cadence: a three-minute one
+needs a heartbeat inside it, 2,880 submissions a day and 71,242,099,200 base
+units, 5.6 times as much. A refused submission is charged only what it ran
 (ADR M5-00:01, decision 11).
 
 **What a precompile would change.** Signature recovery and keccak256 are
