@@ -297,9 +297,11 @@ finding in the section that precedes this one, a default 3-of-N feed needs only 
 keys in this state at one time.
 
 The mitigation is operational and not architectural: a process tracks the published
-roster of RedStone and alerts on divergence from the configured set. The
-signer-roster tracking process in M5 owns that work. This analysis is the reason
-that the work is not optional.
+roster of RedStone and alerts on divergence from the configured set. That process
+is `kanon roster`, run on a schedule against every gateway (`RUNBOOK.md`, *Watch
+the roster*): it reports a roster signer absent from every round it watched as
+*silent*, which is how a removal shows, since nothing announces one on chain. This
+analysis is the reason that the watch is not optional.
 
 The addition direction costs nothing on the push path. The relayer and `kanon
 submit` send only the roster's packages and name each signer they leave out, so

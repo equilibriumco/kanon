@@ -329,6 +329,48 @@ Two things this does **not** take as arguments, on purpose:
 
 Needs no key and signs nothing.
 
+### `kanon roster <feed> --gateway <url>`
+
+Watch a gateway for a few rounds and say whether the signers it serves are the
+feed's roster: the signer-roster tracking `MANIPULATION-ANALYSIS.md` recommends,
+as a command a scheduler runs and alerts on.
+
+```
+$ kanon roster BTC --gateway https://oracle-gateway-2.a.redstone.finance
+feed       BTC
+roster     5 signers, threshold 3
+rounds     3 watched, the newest 6.1 s old when fetched
+on roster  at least 5 per round
+strangers  none
+silent     none
+```
+
+| flag | default | what it is |
+| --- | --- | --- |
+| `--gateway` (`KANON_GATEWAY`) | — | The RedStone DDL gateway to watch. |
+| `--data-service` | `redstone-primary-prod` | The service the gateway serves. |
+| `--rounds` | 3 | How many distinct rounds to watch before concluding. |
+| `--timeout-s` | 90 | How long to wait for them. |
+
+- **strangers** are signers the gateway serves that the roster does not hold: a
+  signer RedStone added, or a roster that is deliberately a subset. The relayer
+  already leaves their packages out.
+- **silent** are roster signers absent from every round watched: a signer that is
+  down, or one RedStone removed, possibly because its key leaked, in which case it
+  still holds a vote here. This is the direction that matters.
+
+Either one exits 6, after the report. A gateway that serves fewer new rounds than
+`--rounds` within `--timeout-s` exits 1: RedStone publishes every ten seconds, so
+that gateway is not keeping up. Run it against each configured gateway, since they
+do not serve the same rounds (`FEEDS.md`). What to do when it fires is
+`RUNBOOK.md`, *A roster has drifted*.
+
+The signers are the ones recovered from each package's signature, not the
+addresses the gateway labels them with. A package that does not reconstruct is
+dropped and said on stderr, and the report's `dropped` counts them: its signer
+is missing from the round, so a silent signer beside a non-zero `dropped` may be
+a scale or format problem rather than a removal. Needs no key and signs nothing.
+
 ## What the exit codes mean
 
 Borrowed from the relayer's, because an operator running both should not have to
@@ -342,6 +384,7 @@ learn two schemes.
 | 3 | the chain answered and there is nothing there |
 | 4 | a bug in `kanon`: it produced an answer it could not render |
 | 5 | `kanon dry-run` only: the payload did not verify |
+| 6 | `kanon roster` only: the gateway serves signers the roster does not hold, or a roster signer is silent |
 
 3 is separate from 2 because the two are not alike to a caller. A feed that has
 never published is a true answer to the question asked — and a feed registered an
@@ -356,6 +399,9 @@ a code of its own because the exit status is the machine-readable part: a script
 that only checks status must be able to tell "this would be accepted" from "this
 would be rejected", and 0 for both makes that impossible. Which of the twenty-odd
 reasons it was is the chain code beside it.
+
+6 is the same kind of answer for `kanon roster`: the watch ran, and what it found
+is drift. A scheduler alerts on 6 and retries on 1.
 
 ## `--json`
 
