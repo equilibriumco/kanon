@@ -87,7 +87,9 @@ Read from each round's own timestamp rather than from the observer's clock:
 | mean | 11,154 ms |
 
 The nominal cadence is ten seconds, and it is not the number a staleness window has to
-survive: three of the twenty-six intervals were double it, a round skipped each time. A
+survive: three of the twenty-six intervals were double it, a round skipped each time.
+These are what `oracle-gateway-1` served; the capture asked no other gateway. Whether
+the skips are upstream's or that gateway's is the next section's finding. A
 `maxAge` floor derived from the cadence alone would reject a feed that is behaving
 normally.
 
@@ -105,3 +107,41 @@ Within a round the five packages also carried one identical timestamp, in every 
 every sample — the round's, not each signer's own. The vector capture guards against the
 other case anyway, skipping a feed whose packages disagree about the moment, because a
 guard that has never fired is cheaper to keep than to reason about losing.
+
+## How old a round is when it is served
+
+A relayer can submit a round only once a gateway serves it, so what a `maxAge` floor
+has to clear starts before submission: the round is already some seconds old when it
+first appears. `scripts/capture-round-lag.py` measures that age: it polls a gateway
+every half second around each expected round, and takes the moment a new round first
+appears against the slot the round is stamped with. The local clock is checked against
+three servers' `Date` headers before and after; the median offsets applied were 0.13 s
+and 0.07 s, and no reading was further than 0.6 s. With the half-second poll, the ages
+below are good to about a second. Thirty minutes on 2026-10-06, both gateways at once; the captures are
+`scripts/captures/round-lag-gateway-1.json` and `-2.json`.
+
+| | `oracle-gateway-1` | `oracle-gateway-2` | the first to serve it |
+|---|---:|---:|---:|
+| rounds served | 163 of 179 | 180 of 180 | |
+| median age when first served | 12.3 s | 6.0 s | 6.0 s |
+| 95th percentile | 16.5 s | 8.1 s | 7.9 s |
+| oldest | 17.3 s | 10.1 s | 10.1 s |
+
+Three things follow.
+
+- **The relayer's figure is the right column.** It asks every configured gateway and
+  takes the first usable answer, so a round reaches it when the faster gateway serves
+  it: about six seconds after its slot, ten at the worst seen.
+- **The gateways are not equal.** The first serves a round about six seconds after the
+  second, and in this sample it never served sixteen rounds the second did. The skipped
+  rounds in the previous section were measured through it alone, so at least some of
+  what read as rounds RedStone skipped are rounds that gateway skipped. Running the
+  relayer against one gateway costs freshness, not only redundancy.
+- **Per-signer clock skew is not observable here, and does not need to be.** Every
+  package in a round carries the round's slot, so no signer's own clock shows. The age
+  when served already contains whatever the signers' clocks contribute, which is what
+  the floor needs.
+
+Thirty minutes bounds the oldest from below, as with the interval: a longer sample can
+find an older round.
+

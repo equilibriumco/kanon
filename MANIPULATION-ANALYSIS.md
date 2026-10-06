@@ -63,30 +63,40 @@ lower edge of the window, and a package then looks younger. Block lag pushes
 toward `FuturePackage` and away from `StalePackage`, so it belongs to the forward
 tolerance and not to this floor.
 
-**One term of the three has a measurement, and it is the smallest.** M2-00 sampled
+**The round gap was the first term measured, and it is small.** M2-00 sampled
 `redstone-primary-prod` and `FEEDS.md` records what it found: rounds land every
 10,000 ms nominally, and the worst gap it observed was 20,000 ms, one round skipped.
 The cadence is not the number this floor needs. The worst gap is, and a five-minute
 sample bounds that only from below -- a longer sample finds a longer gap, so the
 figure has to be read as a lower bound rather than a ceiling.
 
-The other two have no measurement. Submission latency needs a relayer, and the
-relayer arrives in M4. M2-19 exercises the push path end to end, and it is the first
-point where a submission figure becomes visible. M4-04 and M4-05 set the cadence and
-the retry policy of the relayer.
+**The age of a round when it is first served is measured too** (2026-10-06,
+`FEEDS.md`, *How old a round is when it is served*). It is where the third term
+shows: every package in a round carries the round's ten-second slot rather than its
+signer's own clock, so per-signer skew cannot be read, and the age when served
+contains whatever the signers' clocks contribute. Through the faster of the two
+gateways a round appears about 6 s after its slot, 10 s at the oldest in thirty
+minutes; through `oracle-gateway-1` alone, 12 s and 17 s. The same sample qualifies
+the round gap above: it was measured through `oracle-gateway-1`, which skipped
+sixteen rounds in thirty minutes that `oracle-gateway-2` served, so part of that
+gap is the gateway's rather than RedStone's.
 
-Clock skew has no measurement and no bound either. The three-minute forward
-tolerance is RedStone's own default for the other side of the window. It records
-what they judged adequate for skew. It is not a limit anyone enforces on a signer.
-It is a starting point for the same reason fifteen minutes is: someone who works
-with these signers picked it. Treating it as a bound repeats the mistake this
-document corrects about the fifteen minutes.
+**Submission latency is still unmeasured**: fetch, assemble, submit, and wait for
+execution, on a chain with real traffic. It needs the testnet deployment (M5-01).
+A local sequencer gives a floor, not the figure.
+
+The three-minute forward tolerance remains RedStone's own default for the other
+side of the window. It records what they judged adequate for skew. It is not a
+limit anyone enforces on a signer. It is a starting point for the same reason
+fifteen minutes is: someone who works with these signers picked it. Treating it as
+a bound repeats the mistake this document corrects about the fifteen minutes.
 
 > **Provisional recommendation: a minimum of 120,000 ms (two minutes) for push.**
-> This figure is a starting point and not a derivation. One of its three terms is
-> measured now and two are not, so the measurements can still move it in either
-> direction. What is measured is also the small one: 20,000 ms of the 120,000 leaves
-> about 100 seconds for submission latency and clock skew together. A smaller value
+> This figure is a starting point and not a derivation. The round gap and the age
+> of a round when served are measured now, and submission latency is not, so it can
+> still move in either direction. What is measured is the small part: a 20,000 ms gap
+> and a round about 10,000 ms old when first served leave about 90 seconds of the
+> 120,000 for submission latency. A smaller value
 > risks refusing honest updates. A larger value widens the window that section
 > "Replay of stale packages" describes.
 
