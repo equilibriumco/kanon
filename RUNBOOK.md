@@ -84,10 +84,33 @@ The relayer skips a paused feed. Consumers see its price age past its window.
 
 ### Fund the relayer
 
-The relayer's key pays every submission. Watch it with `[wallet]`
-(`RELAYER.md`); what a day costs is in `COSTS.md`'s summary. On the v0.3
-testnet there is no faucet: tokens come from proof-of-work mining on a Bedrock
-node.
+The relayer's key pays every submission, and the deploy's payer pays for the
+deploy. Watch the relayer's with `[wallet]` (`RELAYER.md`); what a day costs is in
+`COSTS.md`'s summary.
+
+On LEZ v0.3 there is no faucet. Native balance comes from Bedrock: mine on a
+Bedrock node (`logosctl call blockchain_module pow_start_mining`), whose rewards
+are claimed to that node's key, then deposit them into the LEZ channel. The LEZ
+sequencer mints the same amount to the account the deposit names once it is
+final on Bedrock, one Bedrock unit to one base unit.
+
+```sh
+python3 scripts/fund-from-bedrock.py \
+  --bedrock http://127.0.0.1:18080 --bedrock-key <the mining node's public key> \
+  --sequencer https://testnet.lez.logos.co \
+  --to <the account to fund> --amount <base units> --dry-run
+```
+
+Drop `--dry-run` to send. The channel comes from the sequencer itself
+(`getChannelId`; the testnet's is `0303…03`), so it cannot be mistyped. The
+script spends one note of exactly the amount, splitting one off if there is
+none, and reports success only when the LEZ balance has risen by the amount.
+Exit 1 after a deposit means the mint had not arrived in time: read the balance
+before depositing again, because the first deposit can still land.
+
+Rehearsed on a local Bedrock and sequencer on 2026-10-06: 1,000,000 and 250,000,
+each minted exactly, in 15 to 20 seconds. LEZ's own end-to-end test of this path
+is disabled at v0.3.0, so this rehearsal is the evidence it works there.
 
 ### Hand the admin authority over
 

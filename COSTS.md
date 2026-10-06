@@ -32,9 +32,11 @@ registration it carries), so **24,736,840 base units** at the minimum base fee.
 F7's five feeds, registered with a fifteen-minute window and relayed on the
 example configuration's fourteen-minute heartbeat, are 514 submissions a day:
 **12,714,735,760 base units a day**, before any deviation-triggered update, and
-more whenever the base fee is above its floor. At 10^9 base units to the token
-that is about thirteen tokens a day, if LEZ's native unit is Bedrock's; that is
-an open question with Logos. The window sets the cadence: a three-minute one
+more whenever the base fee is above its floor. A LEZ base unit is a Bedrock one:
+a deposit into the LEZ channel is minted one for one (`RUNBOOK.md`, *Fund the
+relayer*), and Bedrock amounts carry no decimals. What is still open is how much
+mining yields against this figure, not the rate between the two. The window sets
+the cadence: a three-minute one
 needs a heartbeat inside it, 2,880 submissions a day and 71,242,099,200 base
 units, 5.6 times as much. A refused submission is charged only what it ran
 (ADR M5-00:01, decision 11).
