@@ -767,7 +767,7 @@ note = "Push: a feed's signer set and threshold move together, only through `upd
 [[row]]
 id = "SEC3"
 status = "partial"
-tasks = ["M1-14", "M1-15", "M2-17", "M5-08"]
+tasks = ["M1-14", "M1-15", "M2-17", "M5-08", "M5-14"]
 implemented_in = ["kanon-clock", "verifier-core"]
 verified_by = [
   "test:any_other_account_is_refused_before_its_contents_are_read",
@@ -783,8 +783,10 @@ verified_by = [
   "doc:MANIPULATION-ANALYSIS.md",
   "test:feeds_md_quotes_the_round_lag_the_captures_hold",
   "doc:AUDIT.md",
+  "test:a_roster_signer_that_never_signs_is_silent_and_exit_six",
+  "test:signers_the_roster_does_not_hold_are_strangers_and_exit_six",
 ]
-note = "`MANIPULATION-ANALYSIS.md` gives the `maxAge` recommendation and analyses signer compromise, replay and signer-set update delays. The price is a median, so two compromised keys decide a 3-of-N feed rather than three; four tests hold the document's table. `MAX_MAX_AGE_MS` is fifteen minutes, RedStone's own fallback, and is enforced rather than published (ADR 29). On v0.3 freshness in both on-chain modes is the transaction's timestamp window, set from the packages' own moment, so no caller can substitute a clock; the off-chain `verify_price` still refuses any clock account but the every-block one. `AUDIT.md` (M5-08) is where an auditor starts: the on-chain scope, the invariants each with the tests that hold them, and these weaknesses listed as accepted; `scripts/audit-bundle.sh` packs the commit with its image ids, test log and licence check. Partial because the recommended floor is provisional. The round gap is measured (10 s nominal, 20 s the worst seen through `oracle-gateway-1`), and so is the age of a round when first served, which is where signer clock skew shows: about 6 s, 10 s at the oldest, through the faster gateway (`FEEDS.md`, `scripts/captures/`, held by `traceability/tests/feed_quotes.rs`). Submission latency is not, and needs the testnet deployment (M5-01)."
+note = "`MANIPULATION-ANALYSIS.md` gives the `maxAge` recommendation and analyses signer compromise, replay and signer-set update delays. The price is a median, so two compromised keys decide a 3-of-N feed rather than three; four tests hold the document's table. `MAX_MAX_AGE_MS` is fifteen minutes, RedStone's own fallback, and is enforced rather than published (ADR 29). On v0.3 freshness in both on-chain modes is the transaction's timestamp window, set from the packages' own moment, so no caller can substitute a clock; the off-chain `verify_price` still refuses any clock account but the every-block one. `AUDIT.md` (M5-08) is where an auditor starts: the on-chain scope, the invariants each with the tests that hold them, and these weaknesses listed as accepted; `scripts/audit-bundle.sh` packs the commit with its image ids, test log and licence check. Partial because the recommended floor is provisional. The round gap is measured (10 s nominal, 20 s the worst seen through `oracle-gateway-1`), and so is the age of a round when first served, which is where signer clock skew shows: about 6 s, 10 s at the oldest, through the faster gateway (`FEEDS.md`, `scripts/captures/`, held by `traceability/tests/feed_quotes.rs`). Submission latency is not, and needs the testnet deployment (M5-01). The signer-set update delays it analyses are watched by `kanon roster` (M5-14), which reports strangers and silent roster signers against each gateway and exits 6 on either; `RUNBOOK.md` says when to run it and what to do."
 
 # --------------------------------------------------------------------- Open source
 

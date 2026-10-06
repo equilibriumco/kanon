@@ -63,11 +63,31 @@ the price goes stale under the default configuration, and this is what notices
 it. Exit 7 names each feed that is stale, going stale, or never published; a
 paused feed is reported and not alerted on. What to do is *A feed is stale*.
 
+### Watch the roster
+
+The roster a feed is registered with is a copy of RedStone's, and nothing
+updates it but an admin. Watch every feed against every gateway the relayer
+uses, on a schedule, and alert on exit 6:
+
+```sh
+kanon roster BTC --gateway https://oracle-gateway-1.a.redstone.finance --rounds 3
+kanon roster BTC --gateway https://oracle-gateway-2.a.redstone.finance --rounds 3
+```
+
+Every quarter of an hour is plenty: the roster turns over on a scale of years
+(`FEEDS.md`), and what matters is noticing within a day, not a minute. Exit 1
+means that gateway did not serve new rounds in time: retry, and if it persists
+the relayer is relying on the other one. `--json` gives the report as an object
+for a monitor.
+
 ### Rotate a feed's signer set
 
-When RedStone's roster changes -- a package from a signer the feed does not
-know refuses the whole payload (ADR 15), so the symptom is `dry-run` refusing
-with 601 and the feed going stale.
+When RedStone's roster changes. The relayer and `kanon submit` leave a
+stranger's packages out, so an added signer costs nothing and shows only as
+`package_from_unregistered_signer` in the relayer's log and as `kanon roster`
+exiting 6 (*Watch the roster*, below). A removed one shows as a roster signer
+`kanon roster` reports silent. Either is the cue; *A roster has drifted* says
+which to do.
 
 1. Capture the roster the service now signs with: `python3
    scripts/capture-signer-sets.py --minutes 5` (`FEEDS.md` says what it does and
@@ -99,10 +119,33 @@ The relayer skips a paused feed. Consumers see its price age past its window.
 
 ### Fund the relayer
 
-The relayer's key pays every submission. Watch it with `[wallet]`
-(`RELAYER.md`); what a day costs is in `COSTS.md`'s summary. On the v0.3
-testnet there is no faucet: tokens come from proof-of-work mining on a Bedrock
-node.
+The relayer's key pays every submission, and the deploy's payer pays for the
+deploy. Watch the relayer's with `[wallet]` (`RELAYER.md`); what a day costs is in
+`COSTS.md`'s summary.
+
+On LEZ v0.3 there is no faucet. Native balance comes from Bedrock: mine on a
+Bedrock node (`logosctl call blockchain_module pow_start_mining`), whose rewards
+are claimed to that node's key, then deposit them into the LEZ channel. The LEZ
+sequencer mints the same amount to the account the deposit names once it is
+final on Bedrock, one Bedrock unit to one base unit.
+
+```sh
+python3 scripts/fund-from-bedrock.py \
+  --bedrock http://127.0.0.1:18080 --bedrock-key <the mining node's public key> \
+  --sequencer https://testnet.lez.logos.co \
+  --to <the account to fund, 64 hex> --amount <base units> --dry-run
+```
+
+Drop `--dry-run` to send. The channel comes from the sequencer itself
+(`getChannelId`; the testnet's is `0303…03`), so it cannot be mistyped. The
+script spends one note of exactly the amount, splitting one off if there is
+none, and reports success only when the LEZ balance has risen by the amount.
+Exit 1 after a deposit means the mint had not arrived in time: read the balance
+before depositing again, because the first deposit can still land.
+
+Rehearsed on a local Bedrock and sequencer on 2026-10-06: 1,000,000 and 250,000,
+each minted exactly, in 15 to 20 seconds. LEZ's own end-to-end test of this path
+is disabled at v0.3.0, so this rehearsal is the evidence it works there.
 
 ### Hand the admin authority over
 
@@ -156,7 +199,7 @@ than the feed's window, or consumers refuse its price as stale. In order:
 | is the feed paused? | the relayer logs `feed_paused` | `kanon unpause BTC`, if the pause was not meant |
 | is the wallet empty? | the relayer's `wallet balance` line | fund it |
 | does the gateway serve the feed? | the relayer logs `feed_not_served`; `kanon dry-run` exits 3 | RedStone's side; check the feed id against `FEEDS.md` |
-| does the payload still verify? | the same `dry-run` | refused with 601: the roster moved, rotate it (above) |
+| does the payload still verify? | the same `dry-run` | refused with 602: too few of the roster's signers are served; `kanon roster` says which are silent (*A roster has drifted*) |
 | are submissions being refused on chain? | the sequencer's log, `kanon:<code>` | see the codes below |
 
 ### A submission was accepted and nothing changed
@@ -177,6 +220,18 @@ sequencer's log, as `kanon:<code> <cause>`:
 | 806 | `init` by a key that is not the build's genesis key | rebuild with the right `KANON_GENESIS_ADMIN` |
 
 Every code is defined beside its refusal in `aggregator-program/src/`.
+
+### A roster has drifted
+
+`kanon roster` exited 6, or the relayer logs `package_from_unregistered_signer`
+or `roster_short_of_threshold`.
+
+| it reports | means | do |
+| --- | --- | --- |
+| strangers | the gateway serves signers the roster lacks: RedStone added one, or the roster is a subset on purpose | if it was not on purpose, confirm with `scripts/capture-signer-sets.py` and add the signer (*Rotate a feed's signer set*). Nothing is refused meanwhile; the relayer leaves its packages out |
+| silent, in one watch | a roster signer did not sign in the rounds watched | watch again; a signer misses rounds |
+| silent, watch after watch | the signer is down, or RedStone removed it | ask RedStone which. If it was removed, rotate it out at once: until then its key still holds a vote here, and a leaked key is why signers are removed (`MANIPULATION-ANALYSIS.md`, *Signer-set update delays*) |
+| fewer on the roster per round than the threshold | the feed cannot publish | rotate, or lower the threshold if the roster is shrinking for good; the relayer sends nothing meanwhile and logs `roster_short_of_threshold` |
 
 ### A key is stolen
 
