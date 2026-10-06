@@ -748,6 +748,81 @@ fn a_gas_limit_no_block_can_run_is_refused_at_load() {
     }
 }
 
+#[tokio::test]
+async fn a_heartbeat_longer_than_the_feeds_window_is_said() {
+    // The fixture's heartbeat is 400 ms; a 10-second window leaves less than
+    // the 30 seconds a submission is allowed to land in. The submission still
+    // goes: late is better than not at all.
+    let path = key_file("window", KEY, 0o600);
+    let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
+    let chain = fake_sequencer::serving_feeds_with_window(1_800_000_000_000, 10_000).await;
+    let text = config(
+        &gateway.url,
+        &chain.url,
+        &format!("\n[signer]\nkey_file = \"{}\"\n", path.display()),
+    );
+    let relayer = Relayer::new(RelayerConfig::parse(&text).expect("the fixture config is valid"));
+
+    let capture = capture::Capture::start();
+    relayer
+        .run(async { tokio::time::sleep(Duration::from_millis(300)).await })
+        .await;
+
+    let event = capture.reason("heartbeat_outlasts_window");
+    assert_eq!(event.field("max_age_ms"), Some("10000"));
+    assert!(
+        !chain.submissions().is_empty(),
+        "the late submission must still be sent"
+    );
+}
+
+/// One relayer run against feeds registered with `max_age_ms`, with or without
+/// a signer; whether it warned that the heartbeat outlasts the window.
+async fn warns_about_window(max_age_ms: u64, signer: bool) -> bool {
+    let path = key_file(&format!("window-{max_age_ms}-{signer}"), KEY, 0o600);
+    let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
+    let chain = fake_sequencer::serving_feeds_with_window(1_800_000_000_000, max_age_ms).await;
+    let extra = if signer {
+        format!("\n[signer]\nkey_file = \"{}\"\n", path.display())
+    } else {
+        String::new()
+    };
+    let text = config(&gateway.url, &chain.url, &extra);
+    let relayer = Relayer::new(RelayerConfig::parse(&text).expect("the fixture config is valid"));
+    let capture = capture::Capture::start();
+    relayer
+        .run(async { tokio::time::sleep(Duration::from_millis(300)).await })
+        .await;
+    capture
+        .events()
+        .iter()
+        .any(|event| event.field("reason") == Some("heartbeat_outlasts_window"))
+}
+
+#[tokio::test]
+async fn the_window_check_turns_on_the_heartbeat_plus_the_allowance_exactly() {
+    // The fixture's heartbeat is 400 ms. A window of exactly 400 ms plus the
+    // allowance fits; one millisecond less does not. A pair across the line
+    // pins the comparison itself, which a window far away from it cannot.
+    // @diogofriggo on #108.
+    let edge = 400 + kanon_relayer::INCLUSION_ALLOWANCE_MS;
+    assert!(
+        !warns_about_window(edge, true).await,
+        "warned at exactly the edge"
+    );
+    assert!(
+        warns_about_window(edge - 1, true).await,
+        "silent one millisecond inside it"
+    );
+}
+
+#[tokio::test]
+async fn observe_mode_says_the_heartbeat_outlasts_the_window_too() {
+    // No [signer]: nothing is sent, and the misconfiguration is said anyway,
+    // before submission is switched on and it costs something.
+    assert!(warns_about_window(10_000, false).await);
+}
+
 /// The signers of every package in a submitted payload, recovered from their
 /// signatures rather than read from anything the relayer says about them.
 fn signers_in(payload: &[u8]) -> Vec<[u8; 20]> {

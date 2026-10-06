@@ -88,6 +88,8 @@ struct Behaviour {
     price_data: Vec<u8>,
     /// Whether the feeds the fixture registers are paused.
     paused: bool,
+    /// The window the feeds the fixture registers are registered with.
+    max_age_ms: u64,
     /// How many of the capture's signers each feed registers, first first;
     /// `None` is all of them. Fewer makes the rest strangers to the roster.
     roster: Option<usize>,
@@ -103,6 +105,7 @@ impl Default for Behaviour {
             send_result: "\"0xaccepted\"",
             price_data: Vec::new(),
             paused: false,
+            max_age_ms: 900_000,
             roster: None,
             threshold: 3,
         }
@@ -239,6 +242,20 @@ pub async fn serving_paused_feeds(now_ms: u64) -> FakeSequencer {
     .await
 }
 
+/// Every feed registered with a `max_age_ms` window: shorter than a heartbeat
+/// plus the time a submission takes to land is a price that ages out between
+/// publications.
+pub async fn serving_feeds_with_window(now_ms: u64, max_age_ms: u64) -> FakeSequencer {
+    spawn(
+        now_ms,
+        Behaviour {
+            max_age_ms,
+            ..Behaviour::default()
+        },
+    )
+    .await
+}
+
 /// A sequencer whose feeds register only the capture's first `roster` signers,
 /// at `threshold`: the gateway serves packages from signers the roster lacks.
 pub async fn serving_a_narrower_roster(now_ms: u64, roster: usize, threshold: u8) -> FakeSequencer {
@@ -288,7 +305,7 @@ fn registration(account: &str, behaviour: &Behaviour) -> Option<Vec<u8>> {
             base_asset: [1; 32],
             quote_asset: [2; 32],
             decimals: 8,
-            max_age_ms: 900_000,
+            max_age_ms: behaviour.max_age_ms,
             signers,
             threshold: behaviour.threshold,
             paused: behaviour.paused,

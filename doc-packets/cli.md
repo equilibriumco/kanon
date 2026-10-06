@@ -159,14 +159,17 @@ kanon: this deployment's authority is already established (admin 5b0e4f6dddea8b9
 ```
 
 **4. Register BTC** with RedStone's five signers on `redstone-primary-prod`,
-three of five. The asset ids are LEZ account ids naming the two assets; here,
-`BTC` and `USD` padded to 32 bytes.
+three of five, with a fifteen-minute window. The asset ids are LEZ account ids
+naming the two assets; here, `BTC` and `USD` padded to 32 bytes. (The capture
+below ran with `--max-age-ms 180000`; the default has since moved to 900000,
+so the relayer's fourteen-minute heartbeat fits inside it. Nothing in the
+output depends on it.)
 
 ```sh
 kanon register BTC \
   --base 4254430000000000000000000000000000000000000000000000000000000000 \
   --quote 5553440000000000000000000000000000000000000000000000000000000000 \
-  --decimals 8 --max-age-ms 180000 --threshold 3 \
+  --decimals 8 --max-age-ms 900000 --threshold 3 \
   --signer 0x51ce04be4b3e32572c4ec9135221d0691ba7d202 \
   --signer 0x8bb8f32df04c8b654987daaed53d6b6091e3b774 \
   --signer 0x9c5ae89c4af6aa32ce58588dbaf90d18a855b6de \

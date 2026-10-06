@@ -160,7 +160,7 @@ $ kanon register BTC \
     --base  <32 bytes of hex> \
     --quote <32 bytes of hex> \
     --decimals 8 \
-    --max-age-ms 180000 \
+    --max-age-ms 900000 \
     --signer 0xDD682daEC5A90dD295d14DA4b0bec9281017b5bE \
     --signer 0x8BB8F32Df04c8b654987DAaeD53D6B6091e3B774 \
     --threshold 2

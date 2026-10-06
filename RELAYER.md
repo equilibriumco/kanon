@@ -191,6 +191,7 @@ Off unless `[signer]` is configured. See **Submitting, and how to turn it on**.
 | `submission_instruction_malformed` | The instruction would not encode. | A bug here, not a configuration error. |
 | `submission_envelope_malformed` | The transaction would not encode. | As above. |
 | `feed_paused` | A submission was due and the feed is paused on chain, so nothing was sent. | Nothing, unless the pause is a mistake: the admin runs `kanon unpause <feed>`. Not sent because the program would refuse it and LEZ charges for a refused transaction. |
+| `heartbeat_outlasts_window` | A submission is due for a feed whose registered `max_age_ms` is shorter than `heartbeat_ms` plus 30 seconds for the submission to land. Its published price goes stale between publications, and consumers refuse it for part of every heartbeat. The submission is still sent. | Lower `heartbeat_ms` below the feed's window, less the 30 seconds. |
 | `feed_not_registered` | A submission was due and the feed account holds no registration. | `kanon register` the feed, or check `program_id`. |
 | `feed_retired` | A submission was due and the feed was deregistered. | Register it again, or remove it from the configuration. |
 | `feed_account_undecodable` | The aggregator's shard of the feed account holds bytes that are not a registration. | Check `program_id`. |
