@@ -90,22 +90,29 @@ def roster(path, month):
     if not runs:
         return "No roster watches this month.\n"
     per = defaultdict(lambda: {"runs": 0, "drift": 0})
-    strangers, silent = defaultdict(set), defaultdict(set)
+    # Per address, in how many watches it was seen: silent once is a signer that
+    # missed rounds, silent in every watch is a removal upstream, and the runbook
+    # acts on the difference. @diogofriggo on #119.
+    strangers, silent = defaultdict(lambda: defaultdict(int)), defaultdict(lambda: defaultdict(int))
     for run in runs:
         key = (run["feed"], run["gateway"])
         per[key]["runs"] += 1
         per[key]["drift"] += int(run["drift"])
-        strangers[run["feed"]].update(run["strangers"])
-        silent[run["feed"]].update(run["silent"])
+        for address in run["strangers"]:
+            strangers[run["feed"]][address] += 1
+        for address in run["silent"]:
+            silent[run["feed"]][address] += 1
+    watches = defaultdict(int)
+    for (feed, _), v in per.items():
+        watches[feed] += v["runs"]
     rows = "".join(
         f"| {feed} | {gateway} | {v['runs']} | {v['runs'] - v['drift']} |\n" for (feed, gateway), v in sorted(per.items())
     )
     seen = []
     for feed in sorted(set(strangers) | set(silent)):
-        if strangers[feed]:
-            seen.append(f"- {feed}: strangers {', '.join(sorted(strangers[feed]))}\n")
-        if silent[feed]:
-            seen.append(f"- {feed}: silent {', '.join(sorted(silent[feed]))}\n")
+        for kind, found in (("stranger", strangers[feed]), ("silent", silent[feed])):
+            for address in sorted(found):
+                seen.append(f"- {feed}: {kind} {address}, in {found[address]} of {watches[feed]} watches\n")
     return (
         f"{len(runs)} watches.\n\n"
         "| feed | gateway | watches | matching the roster |\n| --- | --- | ---: | ---: |\n"

@@ -221,7 +221,10 @@ fn the_monthly_report_fills_every_measured_section_from_the_logs() {
     assert!(report.contains("3 watches."), "{report}");
     assert!(report.contains("| BTC | https://gw1 | 2 | 1 |"), "{report}");
     assert!(report.contains("| BTC | https://gw2 | 1 | 1 |"), "{report}");
-    assert!(report.contains("- BTC: strangers 0xaa"), "{report}");
+    assert!(
+        report.contains("- BTC: stranger 0xaa, in 1 of 3 watches"),
+        "{report}"
+    );
     assert!(
         !report.contains("0xbb"),
         "September's stranger counted: {report}"
@@ -233,4 +236,32 @@ fn the_monthly_report_fills_every_measured_section_from_the_logs() {
     );
     // The written sections are left for the operator.
     assert!(report.contains("## Incidents"), "{report}");
+}
+
+#[test]
+fn the_ledger_measures_between_the_months_earliest_and_latest_snapshots_whatever_the_file_order() {
+    // The same entries, the October ones reversed: a ledger appended out of
+    // order, or two merged, must give the same month. @diogofriggo on #119.
+    let mut lines: Vec<&str> = LEDGER.lines().collect();
+    lines[1..4].reverse();
+    let dir = scratch("order");
+    let ledger = dir.join("ledger.jsonl");
+    fs::write(&ledger, lines.join("\n") + "\n").expect("writable");
+
+    let (code, out, err) = script(
+        "fee-ledger.py",
+        &[
+            "--ledger",
+            ledger.to_str().expect("utf-8"),
+            "report",
+            "--month",
+            "2026-10",
+            "--json",
+        ],
+    );
+    assert_eq!(code, Some(0), "{err}");
+    let summary: serde_json::Value = serde_json::from_str(&out).expect("a summary");
+    assert_eq!(summary["spent"], 300_000_000);
+    assert_eq!(summary["transactions"], 10);
+    assert_eq!(summary["from"], "2026-10-01T00:00:00Z");
 }

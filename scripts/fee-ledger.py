@@ -121,7 +121,9 @@ def month_summary(all_entries, month):
     """What a month cost, from its own snapshots and deposits, or None without two
     snapshots to measure between."""
     inside = [e for e in all_entries if e["time"].startswith(month)]
-    shots = [e for e in inside if e["kind"] == "snapshot"]
+    # By time, not file order: a ledger appended out of order, or two merged,
+    # still measures between the month's earliest and latest. @diogofriggo on #119.
+    shots = sorted((e for e in inside if e["kind"] == "snapshot"), key=lambda e: e["time"])
     if len(shots) < 2:
         return None
     first, last = shots[0], shots[-1]
