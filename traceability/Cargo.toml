@@ -19,6 +19,9 @@ serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 
 [dev-dependencies]
+# For the committed captures `tests/feed_quotes.rs` reads. Already in the
+# lockfile through the product crates.
+serde_json = "1"
 # The encoder `kanon-chain` uses, as the reference `tests/scripts_lez.rs` holds
 # `scripts/lez.py` to. Already in the lockfile.
 bs58 = "0.5"
