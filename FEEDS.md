@@ -138,16 +138,19 @@ has to clear starts before submission: the round is already some seconds old whe
 first appears. `scripts/capture-round-lag.py` measures that age: it polls a gateway
 every half second around each expected round, and takes the moment a new round first
 appears against the slot the round is stamped with. The local clock is checked against
-three servers' `Date` headers before and after; the median offsets applied were 0.13 s
-and 0.07 s, and no reading was further than 0.6 s. With the half-second poll, the ages
-below are good to about a second. Thirty minutes on 2026-10-06, both gateways at once; the captures are
+three servers' `Date` headers before and after. Every reading with an error bar under
+0.2 s was 31 to 139 ms; every other reading carried an error bar wider than itself,
+which is noise in reading a `Date` tick rather than drift, and the median offsets
+applied were 0.13 s and 0.07 s. A round is seen on the first poll at or after it
+appears, so each age is overstated by up to the half-second poll and never
+understated: for a floor, the safe direction to be wrong in. Thirty minutes on 2026-10-06, both gateways at once; the captures are
 `scripts/captures/round-lag-gateway-1.json` and `-2.json`.
 
 | | `oracle-gateway-1` | `oracle-gateway-2` | the first to serve it |
 |---|---:|---:|---:|
-| rounds served | 163 of 179 | 180 of 180 | |
+| rounds served | 163 of 179 | 180 of 180 | 180 of 180 |
 | median age when first served | 12.3 s | 6.0 s | 6.0 s |
-| 95th percentile | 16.5 s | 8.1 s | 7.9 s |
+| 95th percentile | 16.5 s | 8.1 s | 8.0 s |
 | oldest | 17.3 s | 10.1 s | 10.1 s |
 
 Three things follow.

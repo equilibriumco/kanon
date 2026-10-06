@@ -21,6 +21,11 @@ fn read(path: &str) -> String {
 struct Capture {
     lags: BTreeMap<u64, u64>,
     skipped: u64,
+    /// Each clock check, before and after, as (offset, error) in ms.
+    clock: Vec<(i64, u64)>,
+    /// The offset the capture applied, in ms.
+    applied_ms: i64,
+    poll_ms: u64,
 }
 
 fn capture(gateway: u8) -> Capture {
@@ -39,9 +44,19 @@ fn capture(gateway: u8) -> Capture {
             )
         })
         .collect();
+    let clock = ["clock_offsets_before", "clock_offsets_after"]
+        .iter()
+        .flat_map(|key| json[*key].as_array().expect("clock checks").iter())
+        .filter_map(|check| Some((check["offset_ms"].as_i64()?, check["error_ms"].as_u64()?)))
+        .collect();
     Capture {
         lags,
         skipped: json["rounds_skipped"].as_u64().expect("a skip count"),
+        clock,
+        applied_ms: json["clock_offset_applied_ms"]
+            .as_i64()
+            .expect("an applied offset"),
+        poll_ms: json["poll_ms"].as_u64().expect("a poll interval"),
     }
 }
 
@@ -80,15 +95,22 @@ fn says(doc: &str, text: &str, phrase: &str) {
 #[test]
 fn feeds_md_quotes_the_round_lag_the_captures_hold() {
     let (one, two) = (capture(1), capture(2));
-    let first: Vec<u64> = one
-        .lags
-        .iter()
-        .filter_map(|(slot, lag)| two.lags.get(slot).map(|other| *lag.min(other)))
-        .collect();
+    // The union, not the rounds both served: a relayer racing both gateways
+    // has every round either one served, and the rounds only the second
+    // served are the finding. @diogofriggo on #112.
+    let mut first = one.lags.clone();
+    for (slot, lag) in &two.lags {
+        first
+            .entry(*slot)
+            .and_modify(|seen| *seen = (*seen).min(*lag))
+            .or_insert(*lag);
+    }
+    let first_span =
+        (first.keys().last().expect("rounds") - first.keys().next().expect("rounds")) / 10_000 + 1;
 
     let (m1, p1, x1) = spread(one.lags.values().copied().collect());
     let (m2, p2, x2) = spread(two.lags.values().copied().collect());
-    let (mf, pf, xf) = spread(first);
+    let (mf, pf, xf) = spread(first.values().copied().collect());
 
     let feeds = read("FEEDS.md");
     let served = |c: &Capture| {
@@ -98,7 +120,12 @@ fn feeds_md_quotes_the_round_lag_the_captures_hold() {
     says(
         "FEEDS.md",
         &feeds,
-        &format!("| rounds served | {} | {} | |", served(&one), served(&two)),
+        &format!(
+            "| rounds served | {} | {} | {} of {first_span} |",
+            served(&one),
+            served(&two),
+            first.len()
+        ),
     );
     says(
         "FEEDS.md",
@@ -169,7 +196,15 @@ fn feeds_md_quotes_the_round_lag_the_captures_hold() {
     .get(skipped.len())
     .copied()
     .unwrap_or("many");
-    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Whitespace collapsed, and blockquote markers dropped, so a phrase reads
+    // the same across a line break inside a quote.
+    let flat = |text: &str| {
+        text.lines()
+            .map(|line| line.trim_start().trim_start_matches('>'))
+            .flat_map(str::split_whitespace)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
     says(
         "FEEDS.md",
         &flat(&feeds),
@@ -199,5 +234,85 @@ fn feeds_md_quotes_the_round_lag_the_captures_hold() {
         "MANIPULATION-ANALYSIS.md",
         &analysis,
         &format!("which skipped {word} rounds in thirty minutes"),
+    );
+
+    // The recommendation's own arithmetic: the worst round gap FEEDS.md
+    // records, plus the oldest a round was when first served, rounded to
+    // whole seconds, taken from the provisional minimum.
+    let gap_ms = feeds
+        .split_once("| worst observed | ")
+        .and_then(|(_, rest)| rest.split_once(" ms"))
+        .map(|(figure, _)| figure.replace(',', "").parse::<u64>().expect("a gap"))
+        .expect("FEEDS.md records the worst gap");
+    let minimum_ms = analysis
+        .split_once("a minimum of ")
+        .and_then(|(_, rest)| rest.split_once(" ms"))
+        .map(|(figure, _)| figure.replace(',', "").parse::<u64>().expect("a minimum"))
+        .expect("the analysis states a minimum");
+    let served_ms = whole(xf) * 1000;
+    let grouped = |n: u64| {
+        let digits = n.to_string();
+        digits
+            .chars()
+            .enumerate()
+            .fold(String::new(), |mut out, (i, digit)| {
+                if i > 0 && (digits.len() - i).is_multiple_of(3) {
+                    out.push(',');
+                }
+                out.push(digit);
+                out
+            })
+    };
+    says(
+        "MANIPULATION-ANALYSIS.md",
+        &analysis,
+        &format!(
+            "a {} ms gap and a round about {} ms old when first served leave about {} seconds of the {}",
+            grouped(gap_ms),
+            grouped(served_ms),
+            (minimum_ms - gap_ms - served_ms) / 1000,
+            grouped(minimum_ms)
+        ),
+    );
+
+    // The clock: the tightly bounded readings span what FEEDS.md says, every
+    // other reading's error bar is wider than the reading, and the offsets
+    // applied are the captures' own.
+    let readings: Vec<(i64, u64)> = one.clock.iter().chain(&two.clock).copied().collect();
+    let tight: Vec<i64> = readings
+        .iter()
+        .filter(|(_, error)| *error < 200)
+        .map(|(offset, _)| offset.abs())
+        .collect();
+    assert!(readings
+        .iter()
+        .filter(|(_, error)| *error >= 200)
+        .all(|(offset, error)| offset.unsigned_abs() < *error));
+    let flat_feeds = flat(&feeds);
+    says(
+        "FEEDS.md",
+        &flat_feeds,
+        &format!(
+            "Every reading with an error bar under 0.2 s was {} to {} ms; every other reading carried an error bar wider than itself",
+            tight.iter().min().expect("a tight reading"),
+            tight.iter().max().expect("a tight reading")
+        ),
+    );
+    let hundredths = |ms: i64| format!("{}.{:02} s", ms / 1000, (ms % 1000 + 5) / 10);
+    says(
+        "FEEDS.md",
+        &flat_feeds,
+        &format!(
+            "the median offsets applied were {} and {}",
+            hundredths(one.applied_ms),
+            hundredths(two.applied_ms)
+        ),
+    );
+    assert_eq!(one.poll_ms, 500);
+    assert_eq!(two.poll_ms, 500);
+    says(
+        "FEEDS.md",
+        &flat_feeds,
+        "overstated by up to the half-second poll",
     );
 }
