@@ -663,10 +663,22 @@ fn the_submission_gas_covers_every_roster_a_feed_may_register() {
 /// floor, not an estimate.
 const BASE_FEE: u64 = 8;
 
-/// F7's five feeds on a fifteen-minute heartbeat (`MAX_MAX_AGE_MS`, the most a
-/// feed may go between publications): submissions a day, before any
+/// The heartbeat the example relayer configuration ships, fourteen minutes:
+/// inside the fifteen-minute window the deploy script registers each feed
+/// with, less time for a submission to land (`relayer.example.toml`).
+const HEARTBEAT_MS: u64 = 840_000;
+
+/// A three-minute window's heartbeat, the shortest anyone has registered
+/// here, for comparison.
+const SHORT_HEARTBEAT_MS: u64 = 150_000;
+
+/// F7's five feeds' submissions a day at `heartbeat_ms`, before any
 /// deviation-triggered one.
-const SUBMISSIONS_PER_DAY: u64 = 5 * 24 * 4;
+const fn submissions_per_day(heartbeat_ms: u64) -> u64 {
+    5 * 86_400_000 / heartbeat_ms
+}
+
+const SUBMISSIONS_PER_DAY: u64 = submissions_per_day(HEARTBEAT_MS);
 
 /// A precompile's cost per call, at zero and at both ends of M0's band
 /// (`[M3-09:01]`). Ten calls a five-package verification: a hash and a
@@ -715,6 +727,14 @@ fn the_cost_summary_is_reproducible() {
     );
     println!("| **total** | | **{per_submission}** |");
     println!("\n{SUBMISSIONS_PER_DAY} submissions a day: {per_day} base units");
+    let short_per_day = per_submission * submissions_per_day(SHORT_HEARTBEAT_MS);
+    let times_tenths = short_per_day * 10 / per_day;
+    println!(
+        "at a three-minute window, {} submissions a day: {short_per_day} base units, {}.{}x",
+        submissions_per_day(SHORT_HEARTBEAT_MS),
+        times_tenths / 10,
+        times_tenths % 10
+    );
 
     println!("\n| operation | today | precompile, c = 0 | c = 1,000 | c = 10,000 |");
     println!("| --- | ---: | ---: | ---: | ---: |");
@@ -748,6 +768,9 @@ fn the_cost_summary_is_reproducible() {
     assert_eq!(share_bps, 9_738);
     assert_eq!(calldata, 940);
     assert_eq!(per_submission, 24_736_840);
-    assert_eq!(per_day, 11_873_683_200);
+    assert_eq!(SUBMISSIONS_PER_DAY, 514);
+    assert_eq!(per_day, 12_714_735_760);
+    assert_eq!(short_per_day, 71_242_099_200);
+    assert_eq!(times_tenths, 56);
     assert_eq!(ratios, [381, 339, 170, 332, 300, 160]);
 }

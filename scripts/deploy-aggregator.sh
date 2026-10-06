@@ -11,6 +11,8 @@
 #   scripts/deploy-aggregator.sh account <key-file>    # the account id a key signs as
 #                                                       (asks a sequencer; sends nothing)
 #   scripts/deploy-aggregator.sh deploy                 # everything below, in order
+#   scripts/deploy-aggregator.sh register               # finish a deploy that stopped
+#                                                       after the program was up
 #
 # `deploy` reads, all required:
 #
@@ -31,7 +33,9 @@
 #                        and the record the run writes. Must not exist yet.
 #
 # and optionally ADMIN_FUNDING (default 10000000000 base units), MAX_AGE_MS
-# (default 180000) and THRESHOLD (default 3).
+# (default 900000: fifteen minutes, the longest a feed may, and what the example
+# relayer configuration's fourteen-minute heartbeat fits inside) and THRESHOLD
+# (default 3).
 #
 # Key files are 64 hex characters, `chmod 600`, as `kanon` requires. Their
 # contents are never printed. LEZ's wallet takes a private key only as a
@@ -56,9 +60,15 @@ readonly SIGNERS=(
 )
 readonly FEEDS=(BTC ETH SOL XMR ZEC)
 
-# An asset's LEZ account id: its symbol, ASCII, zero-padded to 32 bytes. A
-# deployment convention rather than anything on chain -- no LEZ token stands for
-# these assets -- and the one consumers need to know to check a pair.
+# The window each feed is registered with unless MAX_AGE_MS says otherwise:
+# fifteen minutes, the longest a feed may. One value for `deploy` and
+# `register` alike; kanon-relayer's example-config test reads it here to hold
+# the example heartbeat inside it.
+readonly DEFAULT_MAX_AGE_MS=900000
+
+# An asset's LEZ account id: its symbol, ASCII, zero-padded to 32 bytes -- the
+# convention FEEDS.md records, since no LEZ token stands for these assets and
+# consumers need the ids to check a pair.
 asset_id() { python3 -c 'import sys; print(sys.argv[1].encode().ljust(32, b"\0").hex())' "$1"; }
 
 # Base58, as the wallet prints an account, to the hex `kanon` takes.
@@ -108,8 +118,15 @@ rpc() {
     -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":$2}"
 }
 
+# An account's next nonce. Anything but an integer -- an error envelope, a
+# proxy's page -- fails here, naming what came back, rather than becoming a
+# 300-second wait that blames inclusion. @diogofriggo on #104.
 nonce() {
-  rpc getAccountsNonces "[[\"$1\"]]" | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"][0])'
+  local answer value
+  answer=$(rpc getAccountsNonces "[[\"$1\"]]") || die "getAccountsNonces failed for $1"
+  value=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["result"][0])' "$answer" 2>/dev/null || true)
+  [[ "$value" =~ ^[0-9]+$ ]] || die "getAccountsNonces did not answer a nonce for $1: $answer"
+  printf '%s' "$value"
 }
 
 # Waits until `account`'s nonce is past `before`: the transaction it signed is in
@@ -157,7 +174,7 @@ cmd_deploy() {
   esac
   [ -f "$KANON_ELF" ] || die "no guest at $KANON_ELF"
   [ ! -e "$KANON_WORK" ] || die "$KANON_WORK exists; each run gets a directory of its own"
-  local funding="${ADMIN_FUNDING:-10000000000}" max_age="${MAX_AGE_MS:-180000}"
+  local funding="${ADMIN_FUNDING:-10000000000}" max_age="${MAX_AGE_MS:-$DEFAULT_MAX_AGE_MS}"
   local threshold="${THRESHOLD:-3}"
 
   mkdir -p "$KANON_WORK"
@@ -201,6 +218,12 @@ cmd_deploy() {
     || { grep -v '^Transaction data is' <<<"$probe" | tail -5 >&2; die "the deploy did not complete"; }
   PROGRAM_HEX=$(b58_to_hex "$header")
   log "program $PROGRAM_HEX"
+  # The header can be deployed once. Anything that fails from here is finished
+  # by `register`, which skips whatever is already on chain.
+  # The window and threshold go in the hint too: `register` takes them from the
+  # environment, and without them a resume registers the rest at the defaults,
+  # leaving one deployment with two windows. @diogofriggo on #108.
+  log "if a step below fails, finish it with: KANON_PROGRAM_ID=$PROGRAM_HEX MAX_AGE_MS=$max_age THRESHOLD=$threshold KANON_WORK=<a new directory> $0 register"
 
   local before
   before=$(nonce "$payer")
@@ -208,36 +231,100 @@ cmd_deploy() {
     --amount "$funding" >/dev/null 2>&1 || die "funding the admin failed"
   wait_past "$payer" "$before" "funding the admin"
 
-  before=$(nonce "$admin")
-  kanon init >/dev/null || die "kanon init was refused"
-  wait_past "$admin" "$before" "kanon init"
-  # Read back without sending: `init` over an established authority refuses
-  # here and names the admin it found.
-  local readback
-  readback=$(kanon init 2>&1 || true)
-  grep -q "already established (admin $admin_hex)" <<<"$readback" \
-    || die "the chain does not hold $admin_hex as the admin after init: $readback"
-  log "admin established"
-
-  local feed signer_args=() s
-  for s in "${SIGNERS[@]}"; do signer_args+=(--signer "$s"); done
   local usd
   usd=$(asset_id USD)
+  establish_and_register "$admin" "$admin_hex" "$max_age" "$threshold"
+
+  write_record "$admin_hex" "$(b58_to_hex "$payer")" "$usd" "$max_age" "$threshold"
+  log "done; the record is $KANON_WORK/deployment.md"
+}
+
+# What this run did to each feed, for the record: `registered`, or `skipped`
+# when the feed was registered before the run began.
+declare -A RAN=()
+
+# Establishes the admin unless it already is, then registers each feed that is
+# not registered yet. What is already on chain is skipped rather than sent
+# again: a second `init` or `register` would be refused there, and charged.
+establish_and_register() {
+  local admin="$1" admin_hex="$2" max_age="$3" threshold="$4" before readback
+
+  # `init` over an established authority refuses here, sending nothing, and
+  # names the admin it found -- which makes it the read as well as the write.
+  before=$(nonce "$admin")
+  readback=$(kanon init 2>&1 || true)
+  if grep -q "already established (admin $admin_hex)" <<<"$readback"; then
+    log "admin already established"
+  elif grep -q "already established" <<<"$readback"; then
+    die "the program's authority is not this admin key's: $readback"
+  else
+    grep -q "^established" <<<"$readback" || die "kanon init was refused: $readback"
+    wait_past "$admin" "$before" "kanon init"
+    readback=$(kanon init 2>&1 || true)
+    grep -q "already established (admin $admin_hex)" <<<"$readback" \
+      || die "the chain does not hold $admin_hex as the admin after init: $readback"
+    log "admin established"
+  fi
+
+  local feed signer_args=() s empty code usd
+  for s in "${SIGNERS[@]}"; do signer_args+=(--signer "$s"); done
+  usd=$(asset_id USD)
+  # `dry-run` reads the registration before the payload, and exits 3 when there
+  # is none, or it is retired: a read that spends nothing.
+  empty="$KANON_WORK/empty.payload"
+  : >"$empty"
   for feed in "${FEEDS[@]}"; do
+    code=0
+    kanon dry-run "$feed" --payload "$empty" >/dev/null 2>&1 || code=$?
+    # 3 is no registration, or a retired one; 5 is a registration read and an
+    # empty payload refused against it. Everything else -- the sequencer, the
+    # arguments, a bug -- is not an answer about this feed, and is fatal
+    # rather than read as "registered". @diogofriggo on #108.
+    case "$code" in
+      3) ;;
+      5) log "$feed already registered"; RAN[$feed]=skipped; continue ;;
+      *) die "could not read $feed's registration (kanon dry-run exit $code)" ;;
+    esac
     before=$(nonce "$admin")
     kanon register "$feed" --base "$(asset_id "$feed")" --quote "$usd" --decimals 8 \
       --max-age-ms "$max_age" --threshold "$threshold" "${signer_args[@]}" >/dev/null \
       || die "kanon register $feed was refused"
     wait_past "$admin" "$before" "registering $feed"
     log "registered $feed"
+    RAN[$feed]=registered
   done
+}
 
-  write_record "$admin_hex" "$(b58_to_hex "$payer")" "$usd" "$max_age" "$threshold"
+# Finishes a deploy that stopped after its program was up: the admin and the
+# feeds, from the program id the deploy printed.
+cmd_register() {
+  local v
+  for v in KANON_SEQUENCER_URL KANON_PROGRAM_ID KANON_ADMIN_KEY KANON_WALLET KANON_BIN KANON_WORK; do
+    [ -n "${!v:-}" ] || die "set $v"
+  done
+  case "$KANON_SEQUENCER_URL" in
+    https://*|http://127.0.0.1*|http://localhost*) ;;
+    *) die "KANON_SEQUENCER_URL must be https, or http on loopback" ;;
+  esac
+  [[ "$KANON_PROGRAM_ID" =~ ^[0-9a-fA-F]{64}$ ]] || die "KANON_PROGRAM_ID is not 32 bytes of hex"
+  [ ! -e "$KANON_WORK" ] || die "$KANON_WORK exists; each run gets a directory of its own"
+  local max_age="${MAX_AGE_MS:-$DEFAULT_MAX_AGE_MS}" threshold="${THRESHOLD:-3}" admin
+  mkdir -p "$KANON_WORK"
+  wallet_home "$KANON_WORK/wallet" "$KANON_SEQUENCER_URL"
+  admin=$(import_key "$KANON_ADMIN_KEY")
+  [ -n "$admin" ] || die "the admin key would not import"
+  PROGRAM_HEX="${KANON_PROGRAM_ID,,}"
+  # A well-formed id that names no program reads as five unregistered feeds,
+  # and `register` would send `init` and five registrations to nothing.
+  kanon program >/dev/null 2>&1 \
+    || die "no program is deployed at $PROGRAM_HEX on $KANON_SEQUENCER_URL; check KANON_PROGRAM_ID"
+  establish_and_register "$admin" "$(b58_to_hex "$admin")" "$max_age" "$threshold"
+  write_record "$(b58_to_hex "$admin")" "" "$(asset_id USD)" "$max_age" "$threshold"
   log "done; the record is $KANON_WORK/deployment.md"
 }
 
 write_record() {
-  local admin_hex="$1" payer_hex="$2" usd="$3" max_age="$4" threshold="$5" feed
+  local admin_hex="$1" payer_hex="$2" usd="$3" max_age="$4" threshold="$5" feed ran
   {
     printf '# Kanon on %s\n\n' "$KANON_SEQUENCER_URL"
     printf 'Deployed %s by `scripts/deploy-aggregator.sh` from `%s`.\n\n' \
@@ -245,14 +332,28 @@ write_record() {
     printf '| | |\n| --- | --- |\n'
     printf '| program (header account) | `%s` |\n' "$PROGRAM_HEX"
     printf '| admin | `%s` |\n' "$admin_hex"
-    printf '| payer | `%s` |\n' "$payer_hex"
-    printf '| guest sha256 | `%s` |\n' "$(sha256sum "$KANON_ELF" | cut -d' ' -f1)"
-    printf '| roster | the five signers in FEEDS.md, threshold %s |\n' "$threshold"
-    printf '| max age | %s ms |\n' "$max_age"
+    if [ -n "$payer_hex" ]; then
+      printf '| payer | `%s` |\n' "$payer_hex"
+    else
+      printf '| payer | not recorded: completed by `register` |\n'
+    fi
+    if [ -n "${KANON_ELF:-}" ]; then
+      printf '| guest sha256 | `%s` |\n' "$(sha256sum "$KANON_ELF" | cut -d' ' -f1)"
+    else
+      printf '| guest sha256 | not recorded: completed by `register`; `kanon program` gives the image id |\n'
+    fi
     printf '| quote asset | `%s` (USD) |\n\n' "$usd"
-    printf '| feed | base asset |\n| --- | --- |\n'
+    # Per feed, because a run states only what it did. A feed registered before
+    # it began keeps whatever window and roster it was registered with, which
+    # this run did not read. @diogofriggo on #108.
+    printf '| feed | base asset | this run |\n| --- | --- | --- |\n'
     for feed in "${FEEDS[@]}"; do
-      printf '| %s | `%s` |\n' "$feed" "$(asset_id "$feed")"
+      case "${RAN[$feed]:-}" in
+        registered) ran="registered: the five signers in FEEDS.md, threshold $threshold, max age $max_age ms" ;;
+        skipped) ran="already registered; its window and roster were not read" ;;
+        *) ran="not reached" ;;
+      esac
+      printf '| %s | `%s` | %s |\n' "$feed" "$(asset_id "$feed")" "$ran"
     done
     printf '\nCheck any of it without trusting this file:\n\n'
     printf '```sh\nexport KANON_SEQUENCER_URL=%s KANON_PROGRAM_ID=%s\n' "$KANON_SEQUENCER_URL" "$PROGRAM_HEX"
@@ -264,5 +365,6 @@ write_record() {
 case "${1:-}" in
   account) shift; cmd_account "$@" ;;
   deploy) cmd_deploy ;;
+  register) cmd_register ;;
   *) sed -n '2,40p' "$0" >&2; exit 2 ;;
 esac

@@ -98,18 +98,20 @@ program_id = "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7"
 [triggers]
 # Submit at least this often, whatever the price does.
 #
-# Fifteen minutes, which is `MAX_MAX_AGE_MS` -- the longest window a feed may
-# legally register. A heartbeat longer than the feed's own `max_age_ms` would let
-# the published price age out of validity between submissions, so this is a
-# ceiling rather than a preference. Lower it to match a feed registered with a
-# shorter window.
-heartbeat_ms = 900000
+# Fourteen minutes: inside the fifteen-minute window `scripts/deploy-aggregator.sh`
+# registers each feed with (`max_age_ms`, the longest a feed may), with a minute
+# for the submission to be fetched, sent and land. The heartbeat has to sit that
+# far inside the feed's window: longer, and the published price ages out of
+# validity between submissions, which the daemon warns about
+# (`heartbeat_outlasts_window`). A feed registered with a shorter window needs a
+# shorter heartbeat -- both can be changed later.
+heartbeat_ms = 840000
 
 # How often to look, as opposed to how often to publish. Optional.
 #
 # This is what paces the loop, and it is the longest a price move can go
 # unnoticed. Omit it and the daemon derives a quarter of the heartbeat -- which at
-# the fifteen minutes below is every 3m45s, four times the bandwidth of polling on
+# the fourteen minutes above is every 3m30s, four times the bandwidth of polling on
 # the heartbeat alone.
 #
 # That cost is what `deviation_bps` buys. The two values were one until the
@@ -121,7 +123,7 @@ heartbeat_ms = 900000
 # Every other timing is derived from this rather than from the heartbeat, because
 # a round has to finish before the next one is due.
 #
-# poll_ms = 225000
+# poll_ms = 210000
 
 # Submit early when the price moves this far from what is published, in basis
 # points out of 10000. 50 bps is 0.5%.
@@ -134,7 +136,7 @@ deviation_bps = 50
 #
 # Anything omitted is derived from the *poll interval*, not the heartbeat: a
 # quarter of it for the ceiling and a fortieth for the first wait, capped at a
-# minute and a second. At the fifteen-minute heartbeat here that is a 56250 ms
+# minute and a second. At the fourteen-minute heartbeat here that is a 52500 ms
 # ceiling and a 1000 ms first wait.
 #
 # Fixed defaults could not do that -- a constant minute is refused outright for

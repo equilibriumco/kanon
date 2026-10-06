@@ -35,16 +35,39 @@ fn the_example_carries_f7s_five_feeds() {
 }
 
 #[test]
-fn the_example_heartbeat_does_not_exceed_the_longest_window_a_feed_may_register() {
-    // MAX_MAX_AGE_MS is fifteen minutes. A heartbeat longer than a feed's own
-    // `max_age_ms` lets the published price age out of validity between
-    // submissions, so the example must not ship a value that does it.
-    const MAX_MAX_AGE_MS: u64 = 15 * 60 * 1_000;
+fn the_example_heartbeat_fits_inside_the_window_this_repository_registers() {
+    // A heartbeat longer than a feed's own `max_age_ms` lets the published price
+    // age out of validity between submissions. Held against the window the
+    // deploy script actually registers -- not the fifteen-minute ceiling any
+    // feed may, which is what this used to check, and passed at 900,000 against
+    // feeds registered with 180,000. @diogofriggo on #105.
+    use kanon_relayer::INCLUSION_ALLOWANCE_MS;
+
+    // The script's one default, by name, so a second default cannot drift
+    // past this unread. @diogofriggo on #108.
+    let script = include_str!("../../scripts/deploy-aggregator.sh");
+    let mut defaults = script
+        .lines()
+        .filter_map(|line| line.strip_prefix("readonly DEFAULT_MAX_AGE_MS="));
+    let registered: u64 = defaults
+        .next()
+        .and_then(|digits| digits.trim().parse().ok())
+        .expect("the deploy script states `readonly DEFAULT_MAX_AGE_MS=`");
+    assert!(
+        defaults.next().is_none(),
+        "the deploy script states its default window twice"
+    );
+    assert_eq!(
+        script.matches("MAX_AGE_MS:-").count(),
+        script.matches("MAX_AGE_MS:-$DEFAULT_MAX_AGE_MS}").count(),
+        "a MAX_AGE_MS fallback in the deploy script is not the shared default"
+    );
     let heartbeat = example().triggers.heartbeat_ms;
     assert!(
-        heartbeat <= MAX_MAX_AGE_MS,
-        "the example heartbeat is {heartbeat} ms, past the {MAX_MAX_AGE_MS} ms ceiling a feed \
-         may legally register, so a price published on it could expire before the next round"
+        heartbeat + INCLUSION_ALLOWANCE_MS <= registered,
+        "the example heartbeat is {heartbeat} ms; with {INCLUSION_ALLOWANCE_MS} ms for a \
+         submission to land, that outlasts the {registered} ms window the deploy script \
+         registers, so the published price would go stale between rounds"
     );
 }
 
