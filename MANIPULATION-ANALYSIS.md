@@ -270,13 +270,15 @@ does not touch ETH/USD.
 ## Signer-set update delays
 
 RedStone rotates its signer roster. The configured set in Kanon is a copy of that
-roster. As a result, a window always exists between the change upstream and the
-change here. The window has two failure directions, and they are not symmetric.
+roster, or a chosen subset of it: a roster holds at most twelve, so a larger
+service is served by twelve of its signers (`AUDIT.md`). Either way, a window
+always exists between a change upstream and the change here. The window has two
+failure directions, and they are not symmetric.
 
 | direction | during the lag | character |
 | --- | --- | --- |
 | A signer is **removed** upstream | its key still counts here | **security**: a revoked key keeps its vote |
-| A signer is **added** upstream | its packages are `UnauthorisedSigner` here | **liveness**: refusals, and the threshold can become unreachable |
+| A signer is **added** upstream | the relayer and `kanon submit` leave its packages out and log `package_from_unregistered_signer`; a payload that still carries one is `UnauthorisedSigner` | **visibility**: nothing is refused or charged on the push path, and the log line is the signal |
 
 The removal direction is the one that matters. RedStone can revoke a signer because
 its key leaked. Kanon continues to count that signer until an admin updates the set.
@@ -289,10 +291,20 @@ roster of RedStone and alerts on divergence from the configured set. The
 signer-roster tracking process in M5 owns that work. This analysis is the reason
 that the work is not optional.
 
-The addition direction fails closed, which is the correct direction. A set that
-shrinks to less than the threshold produces `ThresholdNotMet`. This is a refusal,
-and not a stale or wrong price. Registration also rejects a threshold larger than
-the signer count, so nobody can create the unreachable configuration on purpose.
+The addition direction costs nothing on the push path. The relayer and `kanon
+submit` send only the roster's packages and name each signer they leave out, so
+an added signer appears as `package_from_unregistered_signer` in the log, not as a
+refused submission that LEZ charges for. The program is unchanged: it still
+refuses any payload carrying a package from outside the set, whoever submits it
+(*What the membership check does do*), so a submitter that forwards everything is
+refused as before.
+
+What fails closed is a roster served too thinly. If fewer of its signers are
+served than the threshold, the relayer sends nothing and logs
+`roster_short_of_threshold`, where it used to send a payload the program refused
+with `ThresholdNotMet` and charged for. Either way it is a missing update, not a
+stale or wrong price. Registration also rejects a threshold larger than the
+signer count, so nobody can create the unreachable configuration on purpose.
 
 ### Push and pull are not equal here, and pull is weaker
 
@@ -307,6 +319,8 @@ pull mode. It is also the weakness of pull mode, and it is easy to miss.
 A pull consumer that runs a stale signer set carries the full exposure of the
 removal direction. **Nobody can fix this centrally.** No admin transaction reaches
 the configuration of a consumer. Every pull consumer must track the roster itself.
+A consumer that fetches its own payloads has the addition direction too, and
+`kanon_sdk::payload::on_roster` is the same filter the relayer uses.
 
 This obligation belongs in the documentation of the pull library and in the SDK doc
 packet, and not only here.
