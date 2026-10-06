@@ -57,9 +57,11 @@ aggregator's operator saves on every update.
 **Against a chain with the primitives** -- cited, not measured here. Ethereum
 prices `ecrecover` at 3,000 gas a call (precompile `0x01`) and keccak256 at 30
 gas plus 6 a word. RFP-020 puts RedStone's EVM verification at 50,000 to
-100,000 gas end to end, so five recoveries, 15,000 gas, are 15% to 30% of it.
-On LEZ the same work is 97.38% of a submission: the missing primitive does not
-make verification dearer, it makes it nearly the whole cost. Gas on the two
+100,000 gas end to end, so five recoveries alone, 15,000 gas, are 30% of a
+50,000-gas verification and 15% of a 100,000-gas one, keccak256 left out on that
+side. On LEZ, recovery and keccak256 together are 97.38% of a submission: the
+missing primitive does not make verification dearer, it makes it nearly the whole
+cost. Gas on the two
 chains is not the same unit, so only the shares compare.
 
 What is not here: what a precompile would do to proof size or proving time,

@@ -32,7 +32,7 @@
 
 [[row]]
 id = "F1"
-status = "partial"
+status = "verified"
 tasks = ["M1-10", "M1-11", "M2-01", "M2-02", "M5-00"]
 implemented_in = ["verifier-core", "aggregator-program", "methods/guest"]
 verified_by = [
@@ -50,7 +50,7 @@ note = "The push aggregator is `aggregator-program`, run by the guest in `method
 
 [[row]]
 id = "F2"
-status = "partial"
+status = "verified"
 tasks = ["M1-01", "M1-10", "M1-19", "M1-22", "M3-01"]
 implemented_in = ["verifier-core", "pull-lib"]
 verified_by = [
@@ -61,6 +61,9 @@ verified_by = [
   "test:a_package_at_the_far_edge_of_the_window_is_still_current",
   "test:an_accepted_price_carries_both_scales_so_a_caller_need_not_convert",
   "test:no_two_failure_modes_answer_with_the_same_variant",
+  "test:one_payload_handling_path_serves_both_modes",
+  "test:every_shared_cause_is_the_same_value_in_both_modes",
+  "ci:pull-independence",
 ]
 note = "Structural: `verifier-core` depends on neither mode, and both modes depend on it. M3-02 asserts the pull side carries no aggregator dependency. M1-22 supplies the behavioural half: `verifier-core/src/accept_and_reject.rs` reads the accept and reject contract off the crate's public API, which is the surface both modes call. It is tested once rather than once per mode because `verify_feed` takes no argument naming its caller, so there is no per-mode behaviour to reach -- ADR 23 records that, and what the two callers add on top is M2-02 and M3-01, with M3-04 asserting they agree."
 
@@ -91,7 +94,7 @@ note = "`verify_feed` enforces M-of-N over distinct authorised signers: one slot
 
 [[row]]
 id = "F4"
-status = "partial"
+status = "verified"
 tasks = ["M1-08", "M1-12", "M1-14", "M1-15", "M1-16", "M1-17", "M1-21"]
 implemented_in = ["verifier-core", "kanon-clock"]
 verified_by = [
@@ -113,12 +116,15 @@ verified_by = [
   "test:an_envelope_redstone_published_decodes_and_every_package_in_it_recovers",
   "test:a_published_payload_verifies_end_to_end",
   "test:a_wrong_signed_span_recovers_to_nobody",
+  "test:a_zero_value_is_rejected_before_threshold_is_evaluated",
+  "test:the_window_is_two_sided_both_edges_inclusive_and_the_chain_enforces_it",
+  "test:freshness_is_the_registered_window_and_the_chain_enforces_it",
 ]
 note = "All four rejection classes are `verifier-core`'s. Wire format: the decoder is zero-copy and bounds-checks every length, so truncation at any offset is a rejection rather than a panic, which in a guest would abort the transaction. It conforms against payloads captured from RedStone's gateway, with RedStone's published signatures as the oracle (M1-21, ADR 19); the EVM connector is BUSL and is not read. Asset identity compares the registration's pair with the caller's expectation, because a package names a feed and nothing else (ADR 16). Value: zero, negative and unrepresentable values reject the payload even when quorum is met (M1-17). Staleness: on LEZ v0.3 a program cannot read the clock while planning, so verification runs at the packages' own moment and the `maxAge` rule becomes the transaction's timestamp window, which the chain enforces (ADR M5-00:01, decision 2). `kanon-clock` reads the every-block clock off chain, for `kanon dry-run` and the dashboard."
 
 [[row]]
 id = "F5"
-status = "partial"
+status = "verified"
 tasks = ["M1-09", "M1-16", "M1-17", "M1-20", "M1-26", "M2-02"]
 implemented_in = [
   "aggregator-program/src/publish.rs",
@@ -618,7 +624,7 @@ verified_by = [
   "test:a_precompile_addresses_almost_all_of_verification",
   "doc:m0/M0-report.pdf",
 ]
-note = "`COSTS.md` publishes the delta per mode as a function of `c`, the unmeasured cost of one call into a precompile, at zero and at both ends of M0's 1,000 to 10,000 band, because a single figure would rest on a parameter nobody has measured (`[M3-09:01]`). A precompile removes signature recovery and keccak256, 3,010,240 cycles per five-package verification in either mode; what differs is frequency. A pull consumer verifies on every read and collects the saving per read; a push consumer never verifies, so the saving lands on the aggregator's update instead. For payloads shaped like the captured ones, recovery is 97.10% of what is removed, so ECDSA is the primitive worth building first. `a_precompile_addresses_almost_all_of_verification` asserts the shares against the current component table; the band is M0's. M5-07 redoes the transaction-level delta against the v0.3 phase table -- a push update 3,091,165 falls to 90,925 at c = 1,000 (33.9x), a pull settlement 3,103,500 to 103,260 (30.0x), a push read is untouched -- computed and pinned by `the_cost_summary_is_reproducible`, and sets them against Ethereum's cited `ecrecover` (3,000 gas) and RedStone's EVM path (50,000 to 100,000): five recoveries are 15% to 30% of that path, against 97.38% of a submission here."
+note = "`COSTS.md` publishes the delta per mode as a function of `c`, the unmeasured cost of one call into a precompile, at zero and at both ends of M0's 1,000 to 10,000 band, because a single figure would rest on a parameter nobody has measured (`[M3-09:01]`). A precompile removes signature recovery and keccak256, 3,010,240 cycles per five-package verification in either mode; what differs is frequency. A pull consumer verifies on every read and collects the saving per read; a push consumer never verifies, so the saving lands on the aggregator's update instead. For payloads shaped like the captured ones, recovery is 97.10% of what is removed, so ECDSA is the primitive worth building first. `a_precompile_addresses_almost_all_of_verification` asserts the shares against the current component table; the band is M0's. M5-07 redoes the transaction-level delta against the v0.3 phase table -- a push update 3,091,165 falls to 90,925 at c = 1,000 (33.9x), a pull settlement 3,103,500 to 103,260 (30.0x), a push read is untouched -- computed and pinned by `the_cost_summary_is_reproducible`, and sets them against Ethereum's cited `ecrecover` (3,000 gas) and RedStone's EVM path (50,000 to 100,000): five recoveries alone are 30% of the shorter path and 15% of the longer, against 97.38% of a submission here for recovery and keccak256 together."
 
 # ------------------------------------------------------------------ Supportability
 
@@ -689,8 +695,8 @@ id = "S5"
 status = "partial"
 tasks = ["M5-04"]
 implemented_in = ["doc-packets/sdk.md", "examples/read-a-price"]
-verified_by = ["doc:doc-packets/sdk.md", "ci:build-test", "test:one_payload_handling_path_serves_both_modes", "test:each_operation_costs_what_costs_md_publishes"]
-note = "`doc-packets/sdk.md` is on logos-docs' template, with the two sections S5 adds. *Recommended consumer pattern* gives four rules, each quoted from the reference consumer that applies it. *Push or pull* compares the measured v0.3 costs -- a push settlement 71,112 gas, a pull settlement 3,103,500, a push update 3,091,165 -- and works out where pull stops paying: under about one read per update. Its happy path is `examples/read-a-price`, which reads one feed through `kanon_sdk::push::read_price` and verifies the gateway's current payload through `kanon_sdk::pull::verify`, on one `Feed`, captured against a v0.3 sequencer; CI builds it. Partial until it is filed with logos-docs, and until M5-07's per-chain reference points join the cost guide."
+verified_by = ["doc:doc-packets/sdk.md", "ci:build-test", "test:one_payload_handling_path_serves_both_modes", "test:each_operation_costs_what_costs_md_publishes", "test:the_sdk_packet_quotes_the_figures_costs_md_publishes", "test:the_sdk_packets_derived_figures_follow_from_costs_md"]
+note = "`doc-packets/sdk.md` is on logos-docs' template, with the two sections S5 adds. *Recommended consumer pattern* gives four rules, each quoted from the reference consumer that applies it. *Push or pull* compares the measured v0.3 costs -- a push settlement 71,112 gas, a pull settlement 3,103,500, a push update 3,091,165 -- and works out where pull stops paying: under about one read per update. Its happy path is `examples/read-a-price`, which reads one feed through `kanon_sdk::push::read_price` and verifies the gateway's current payload through `kanon_sdk::pull::verify`, on one `Feed`, captured against a v0.3 sequencer; CI builds it. The guide closes with M5-07's comparison against a chain with the primitives: recovery and keccak256 together are 97.38% of a push update here, against recovery alone at 30% to 15% of RedStone's 50,000-to-100,000-gas EVM path, and what a precompile does to the break-even. Every figure the guide quotes or derives is read from `COSTS.md` by `traceability/tests/cost_quotes.rs`, so none is typed. Partial until it is filed with logos-docs."
 
 [[row]]
 id = "S6"
