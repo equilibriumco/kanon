@@ -331,6 +331,57 @@ fn signable_span(points: &[(String, [u8; VALUE_BYTES])], timestamp_ms: u64) -> V
     span
 }
 
+/// The packages a feed's roster signed, and the signers it did not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OnRoster {
+    /// Every package whose signer is on the roster, in the order served.
+    pub kept: Vec<SignedPackage>,
+    /// Each signer that was dropped, once, in the order first seen.
+    pub strangers: Vec<[u8; ADDRESS_BYTES]>,
+}
+
+impl OnRoster {
+    /// How many distinct roster signers the kept packages come from: what the
+    /// feed's threshold counts.
+    #[must_use]
+    pub fn signers(&self) -> usize {
+        let mut seen: Vec<[u8; ADDRESS_BYTES]> = Vec::with_capacity(self.kept.len());
+        for package in &self.kept {
+            if !seen.contains(&package.signer) {
+                seen.push(package.signer);
+            }
+        }
+        seen.len()
+    }
+}
+
+/// Keeps the packages `roster` signed, for a payload the feed will verify.
+///
+/// The program refuses a whole payload over one package from a signer outside
+/// the roster, even when the rest reach the threshold (SEC1), and on LEZ v0.3 a
+/// refusal is charged. A gateway serves every signer the data service has, so
+/// the day RedStone adds one, a submitter that forwards everything pays for a
+/// refusal every round -- and a service with more signers than a roster may hold
+/// could never be served at all (ADR M5-00:01, decision 10). So a submitter
+/// sends only the roster's packages.
+///
+/// The strangers come back rather than vanishing. A signer the gateway serves
+/// and the roster lacks is the divergence `MANIPULATION-ANALYSIS.md` says to
+/// alert on, and dropping it silently would hide exactly that.
+#[must_use]
+pub fn on_roster(packages: &[SignedPackage], roster: &[[u8; ADDRESS_BYTES]]) -> OnRoster {
+    let mut kept = Vec::with_capacity(packages.len());
+    let mut strangers = Vec::new();
+    for package in packages {
+        if roster.contains(&package.signer) {
+            kept.push(package.clone());
+        } else if !strangers.contains(&package.signer) {
+            strangers.push(package.signer);
+        }
+    }
+    OnRoster { kept, strangers }
+}
+
 /// Assembles packages into a complete payload: packages, count, empty unsigned
 /// metadata, its size, and the marker.
 ///
@@ -423,6 +474,49 @@ mod tests {
     use super::{
         is_data_service_id, parse_address, scale_decimal, scale_points, value_bytes, RawPoint,
     };
+
+    fn signed_by(signer: u8, timestamp_ms: u64) -> super::SignedPackage {
+        super::SignedPackage {
+            feed_id: "BTC".to_owned(),
+            timestamp_ms,
+            points: vec![("BTC".to_owned(), [0; super::VALUE_BYTES])],
+            signature: [signer; super::SIGNATURE_BYTES],
+            signer: [signer; super::ADDRESS_BYTES],
+        }
+    }
+
+    #[test]
+    fn only_the_rosters_packages_are_kept_and_each_stranger_is_named_once() {
+        let served = [
+            signed_by(1, 10),
+            signed_by(9, 10),
+            signed_by(2, 10),
+            signed_by(9, 20),
+            signed_by(8, 10),
+        ];
+        let roster = [[1; 20], [2; 20], [3; 20]];
+
+        let on = super::on_roster(&served, &roster);
+
+        assert_eq!(on.kept, vec![signed_by(1, 10), signed_by(2, 10)]);
+        assert_eq!(on.strangers, vec![[9; 20], [8; 20]]);
+    }
+
+    #[test]
+    fn a_signer_counts_once_however_many_of_its_packages_are_kept() {
+        let served = [signed_by(1, 10), signed_by(1, 20), signed_by(2, 10)];
+        let on = super::on_roster(&served, &[[1; 20], [2; 20]]);
+        assert_eq!(on.kept.len(), 3);
+        assert_eq!(on.signers(), 2);
+    }
+
+    #[test]
+    fn a_roster_that_signed_everything_keeps_everything() {
+        let served = [signed_by(1, 10), signed_by(2, 10)];
+        let on = super::on_roster(&served, &[[2; 20], [1; 20]]);
+        assert_eq!(on.kept, served.to_vec());
+        assert!(on.strangers.is_empty());
+    }
 
     #[test]
     fn a_data_service_id_is_letters_digits_and_dashes() {

@@ -90,6 +90,11 @@ struct Behaviour {
     paused: bool,
     /// The window the feeds the fixture registers are registered with.
     max_age_ms: u64,
+    /// How many of the capture's signers each feed registers, first first;
+    /// `None` is all of them. Fewer makes the rest strangers to the roster.
+    roster: Option<usize>,
+    /// The threshold each feed registers.
+    threshold: u8,
 }
 
 impl Default for Behaviour {
@@ -101,6 +106,8 @@ impl Default for Behaviour {
             price_data: Vec::new(),
             paused: false,
             max_age_ms: 900_000,
+            roster: None,
+            threshold: 3,
         }
     }
 }
@@ -249,6 +256,20 @@ pub async fn serving_feeds_with_window(now_ms: u64, max_age_ms: u64) -> FakeSequ
     .await
 }
 
+/// A sequencer whose feeds register only the capture's first `roster` signers,
+/// at `threshold`: the gateway serves packages from signers the roster lacks.
+pub async fn serving_a_narrower_roster(now_ms: u64, roster: usize, threshold: u8) -> FakeSequencer {
+    spawn(
+        now_ms,
+        Behaviour {
+            roster: Some(roster),
+            threshold,
+            ..Behaviour::default()
+        },
+    )
+    .await
+}
+
 /// The program every suite configures.
 const PROGRAM: [u8; 32] = [
     0x91, 0x66, 0xc6, 0xf3, 0xf0, 0x31, 0x93, 0x4e, 0x58, 0x15, 0x69, 0xc5, 0x44, 0xdf, 0xf7, 0x13,
@@ -258,7 +279,7 @@ const PROGRAM: [u8; 32] = [
 /// The registration the fixture serves for a feed account, if `account` is
 /// one: every feed the gateway capture carries, at `PROGRAM`, registered with
 /// the capture's own signers.
-fn registration(account: &str, paused: bool, max_age_ms: u64) -> Option<Vec<u8>> {
+fn registration(account: &str, behaviour: &Behaviour) -> Option<Vec<u8>> {
     let served: serde_json::Value =
         serde_json::from_str(include_str!("../fixtures/gateway-latest.json")).ok()?;
     let program = lee_core::account::AccountId::new(PROGRAM);
@@ -277,16 +298,17 @@ fn registration(account: &str, paused: bool, max_age_ms: u64) -> Option<Vec<u8>>
                     .collect::<Option<_>>()?;
                 <[u8; 20]>::try_from(bytes).ok()
             })
+            .take(behaviour.roster.unwrap_or(usize::MAX))
             .collect();
         borsh::to_vec(&aggregator_program::FeedAccount {
             feed_id,
             base_asset: [1; 32],
             quote_asset: [2; 32],
             decimals: 8,
-            max_age_ms,
+            max_age_ms: behaviour.max_age_ms,
             signers,
-            threshold: 3,
-            paused,
+            threshold: behaviour.threshold,
+            paused: behaviour.paused,
         })
         .ok()
     })
@@ -366,7 +388,7 @@ async fn spawn(now_ms: u64, behaviour: Behaviour) -> FakeSequencer {
                         account_json(&program, &clock_data(now_ms))
                     } else if behaviour.refuse_price_reads {
                         String::new()
-                    } else if let Some(feed) = registration(&account, behaviour.paused, behaviour.max_age_ms) {
+                    } else if let Some(feed) = registration(&account, &behaviour) {
                         account_json(&program, &feed)
                     } else {
                         // Everything else is a price account: empty is the

@@ -90,7 +90,9 @@ SPEL has no v0.3 support. The code is authoritative where the LIP specification 
     - `redstone-primary-prod` signs every feed with five. A service with more
       than twelve cannot be registered whole, and a narrower roster refuses its
       payloads until a submitter keeps only the roster's packages, which nothing
-      does yet. That is the revisit trigger.
+      does yet. That is the revisit trigger. *2026-10-05:* the relayer, `kanon
+      submit` and `kanon dry-run` now do (`kanon_sdk::payload::on_roster`), so a
+      larger service is served by a roster of twelve of its signers.
     - The stack buffers sized by `MAX_SIGNERS` shrank, which moved the component
       table by tens of cycles a row and a submission's plan by about 2,500.
 

@@ -114,7 +114,7 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
     let registered =
         chain::registered_feed(&client, sequencer, program, &feed_id, &args.feed).await?;
 
-    let payload = payload(args, registered.decimals).await?;
+    let payload = payload(args, &registered).await?;
 
     // The clock program's shard of the every-block clock account, through the
     // SDK rather than by taking a dependency on `kanon-clock`.
@@ -189,7 +189,15 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
 }
 
 /// The payload to check: fetched, or read from a file.
-async fn payload(args: &Args, decimals: u8) -> Result<Vec<u8>, Failure> {
+///
+/// A fetched payload is the one `submit` would send: the roster's packages,
+/// each stranger named. A file is checked as it is, because whoever wrote it
+/// chose what is in it.
+async fn payload(
+    args: &Args,
+    registered: &aggregator_program::FeedAccount,
+) -> Result<Vec<u8>, Failure> {
+    let decimals = registered.decimals;
     if let Some(path) = &args.payload {
         // Bounded like the fetch beside it. A local file the operator named is
         // not a security question, but the asymmetry was: one path streams to a
@@ -234,18 +242,39 @@ async fn payload(args: &Args, decimals: u8) -> Result<Vec<u8>, Failure> {
         eprintln!("kanon: {feed}: a package was dropped: {error}");
     }
 
-    reconstructed
+    let packages = reconstructed
         .kept
         .get(&args.feed)
         .filter(|packages| !packages.is_empty())
-        .map(|packages| kanon_sdk::payload::payload(packages))
         .ok_or_else(|| {
             Failure::Absent(format!(
                 "the gateway served no usable package for {}: check the feed id against \
                  FEEDS.md, and --decimals if the service publishes it at another scale",
                 args.feed
             ))
-        })
+        })?;
+
+    let on_roster = kanon_sdk::payload::on_roster(packages, &registered.signers);
+    for stranger in &on_roster.strangers {
+        eprintln!(
+            "kanon: {}: left out a package from 0x{}, which the feed's roster does not hold",
+            args.feed,
+            crate::admin::hex(stranger)
+        );
+    }
+    // Checked again after the filter. A roster with nothing in common with the
+    // service would otherwise pass the check above, build an empty payload and
+    // exit 5, blaming the payload for what is a roster question.
+    // @diogofriggo on #110.
+    if on_roster.kept.is_empty() {
+        return Err(Failure::Absent(format!(
+            "none of the {} packages the gateway served for {} is from a signer the feed's \
+             roster holds; each is named above",
+            packages.len(),
+            args.feed
+        )));
+    }
+    Ok(kanon_sdk::payload::payload(&on_roster.kept))
 }
 
 /// The chain's clock: the clock program's shard of the every-block clock

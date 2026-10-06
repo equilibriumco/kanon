@@ -195,6 +195,8 @@ Off unless `[signer]` is configured. See **Submitting, and how to turn it on**.
 | `feed_not_registered` | A submission was due and the feed account holds no registration. | `kanon register` the feed, or check `program_id`. |
 | `feed_retired` | A submission was due and the feed was deregistered. | Register it again, or remove it from the configuration. |
 | `feed_account_undecodable` | The aggregator's shard of the feed account holds bytes that are not a registration. | Check `program_id`. |
+| `package_from_unregistered_signer` | The gateway served a package for the feed from a signer its roster does not hold, named in `signer`. The package is left out; the rest are sent. | Compare `signer` with `FEEDS.md` and RedStone's roster. A signer RedStone added is a rotation to make (`RUNBOOK.md`, *Rotate a feed's signer set*); one nobody knows is worth asking RedStone about. Left out because the program refuses a whole payload over one package from outside the roster, and LEZ charges for the refusal. |
+| `roster_short_of_threshold` | A submission was due and, once strangers were left out, fewer of the roster's signers were served than the threshold needs, so nothing was sent. | Usually transient: the gateway served a thin round. If it persists, the roster has drifted from RedStone's; see `package_from_unregistered_signer` beside it. |
 
 ### Why a round failed
 

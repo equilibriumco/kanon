@@ -190,6 +190,74 @@ fn a_payload_that_meets_the_registered_threshold_verifies() {
 }
 
 #[test]
+fn a_fetched_payload_is_the_rosters_packages_and_names_the_rest() {
+    // What `submit` would send. The capture carries five signers and the feed
+    // registers two: forwarded whole, the program refuses the payload over the
+    // other three (SEC1), which here would be exit 5 rather than 0.
+    let gateway = fake_gateway::serving(200, SERVED);
+    let chain = chain_with(&ROSTER[..2], 2, CAPTURED_AT_MS);
+
+    let output = kanon(&[
+        "dry-run",
+        "BTC",
+        "--gateway",
+        &gateway.url,
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ]);
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    assert!(
+        stdout(&output).contains("2 of 2 authorised, threshold 2"),
+        "{}",
+        stdout(&output)
+    );
+
+    let said = stderr(&output);
+    for stranger in &ROSTER[2..] {
+        assert!(
+            said.contains(&format!(
+                "left out a package from {}",
+                stranger.to_lowercase()
+            )),
+            "{stranger} was not named: {said}"
+        );
+    }
+}
+
+#[test]
+fn a_roster_that_shares_no_signer_with_the_service_exits_three_rather_than_five() {
+    // Every package the gateway serves is a stranger to this roster. 5 would
+    // say the payload failed verification; there is no payload, because the
+    // roster has nothing in common with the service. @diogofriggo on #110.
+    let gateway = fake_gateway::serving(200, SERVED);
+    let chain = chain_with(
+        &["0x1111111111111111111111111111111111111111"],
+        1,
+        CAPTURED_AT_MS,
+    );
+
+    let output = kanon(&[
+        "dry-run",
+        "BTC",
+        "--gateway",
+        &gateway.url,
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ]);
+
+    assert_eq!(code(&output), 3, "stderr: {}", stderr(&output));
+    assert!(
+        stderr(&output).contains("none of the 5 packages the gateway served for BTC"),
+        "stderr: {}",
+        stderr(&output)
+    );
+}
+
+#[test]
 fn a_payload_short_of_the_threshold_exits_five_with_the_chains_own_code() {
     // The promise M3-04 makes: the number here is the number a rejected
     // submission carries. 602 is `VerifyError::ThresholdNotMet` in

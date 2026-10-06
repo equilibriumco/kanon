@@ -53,6 +53,11 @@ const SIGNER_B: &str = "0x8BB8F32Df04c8b654987DAaeD53D6B6091e3B774";
 /// `submit` reads its scale from here rather than from a flag, so a test that
 /// serves an empty account is testing an unregistered feed, not a submission.
 fn registered_feed(decimals: u8) -> Vec<u8> {
+    registered_feed_at(decimals, 2)
+}
+
+/// As [`registered_feed`], at `threshold`.
+fn registered_feed_at(decimals: u8, threshold: u8) -> Vec<u8> {
     use borsh::BorshSerialize as _;
 
     let account = aggregator_program::FeedAccount {
@@ -62,7 +67,7 @@ fn registered_feed(decimals: u8) -> Vec<u8> {
         decimals,
         max_age_ms: 180_000,
         signers: vec![signer(SIGNER_A), signer(SIGNER_B)],
-        threshold: 2,
+        threshold,
         paused: false,
     };
     let mut out = Vec::new();
@@ -232,19 +237,71 @@ fn submit_pushes_the_payload_the_gateway_served() {
     // submission carrying the gateway's *rendered* values rather than the
     // recovered integers is accepted here and rejected on chain with nothing
     // said, so this is the assertion that matters.
+    //
+    // The roster's packages only: the fixture registers two of the capture's
+    // five signers, and a payload carrying the other three is refused on chain
+    // (SEC1), and charged.
     let reconstructed = kanon_sdk::payload::parse_latest(SERVED, |id| id == "BTC", |_| 8)
         .expect("the committed capture parses");
     let packages = reconstructed.kept.get("BTC").expect("the capture has BTC");
     let registration =
         kanon_sdk::push::registration(&registered_feed(8)).expect("the fixture is a feed");
+    let on_roster = kanon_sdk::payload::on_roster(packages, &registration.signers);
+    assert_eq!(
+        on_roster.kept.len(),
+        2,
+        "the capture has one package per signer"
+    );
     let call = kanon_sdk::call::submit_price(
         &program(),
         &registration,
-        kanon_sdk::payload::payload(packages),
+        kanon_sdk::payload::payload(&on_roster.kept),
     );
     assert_eq!(sent(&chain), vec![expected(&call, SUBMIT_GAS)]);
 
+    // The three left out are named, each once.
+    let said = stderr(&output);
+    let named = said
+        .lines()
+        .filter(|line| line.contains("left out a package from 0x"))
+        .count();
+    assert_eq!(named, 3, "stderr: {said}");
+
     assert!(stdout(&output).contains(HASH), "{}", stdout(&output));
+}
+
+#[test]
+fn submit_short_of_the_threshold_once_strangers_are_left_out_exits_one_and_sends_nothing() {
+    // Two roster signers served against a threshold of three: the program would
+    // refuse it, and the refusal is charged. 1, because the next round may serve
+    // enough.
+    let path = key_file("submit-short", KEY, 0o600);
+    let gateway = fake_gateway::serving(200, SERVED);
+    let chain = fake_sequencer::serving(Answer::Data(registered_feed_at(8, 3)));
+
+    let output = kanon(&[
+        "submit",
+        "BTC",
+        "--gateway",
+        &gateway.url,
+        "--key-file",
+        path.to_str().expect("a utf-8 path"),
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ]);
+
+    assert_eq!(code(&output), 1, "stderr: {}", stderr(&output));
+    assert!(
+        chain.submissions().is_empty(),
+        "a submission short of its threshold was sent"
+    );
+    assert!(
+        stderr(&output).contains("2 of BTC's roster signers and the threshold is 3"),
+        "stderr: {}",
+        stderr(&output)
+    );
 }
 
 #[test]

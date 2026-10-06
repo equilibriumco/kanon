@@ -822,3 +822,111 @@ async fn observe_mode_says_the_heartbeat_outlasts_the_window_too() {
     // before submission is switched on and it costs something.
     assert!(warns_about_window(10_000, false).await);
 }
+
+/// The signers of every package in a submitted payload, recovered from their
+/// signatures rather than read from anything the relayer says about them.
+fn signers_in(payload: &[u8]) -> Vec<[u8; 20]> {
+    use verifier_core::{backend::InProgramBackend, VerifierBackend as _};
+
+    let decoded = verifier_core::decode::Payload::decode(payload).expect("the payload decodes");
+    let backend = InProgramBackend;
+    let mut signers = Vec::new();
+    decoded
+        .for_each_package(|package| {
+            let digest = backend.keccak256(package.signable());
+            let signer = backend
+                .recover_signer(&digest, &package.signature)
+                .expect("a captured signature recovers");
+            signers.push(signer.0);
+            Ok::<(), ()>(())
+        })
+        .expect("every package decodes")
+        .expect("the visitor never refuses");
+    signers
+}
+
+/// The one submission a round sent, and the payload and roster it carried.
+fn the_submission(chain: &fake_sequencer::FakeSequencer) -> (Vec<u8>, Vec<[u8; 20]>) {
+    let submissions = chain.submissions();
+    assert_eq!(submissions.len(), 1, "{submissions:?}");
+    let transaction = transaction_in(&submissions[0]);
+    let instruction: aggregator_program::Instruction =
+        borsh::from_slice(&transaction.message().instruction_data).expect("an instruction");
+    let aggregator_program::Instruction::SubmitPrice {
+        registration,
+        payload,
+    } = instruction
+    else {
+        panic!("not a submission: {instruction:?}");
+    };
+    (payload, registration.signers)
+}
+
+/// The capture's fifth BTC signer, which a four-signer roster leaves out.
+const STRANGER: [u8; 20] = [
+    0xde, 0xb2, 0x2f, 0x54, 0x73, 0x8d, 0x54, 0x97, 0x6c, 0x4c, 0x0f, 0xe5, 0xce, 0x6d, 0x40, 0x8e,
+    0x40, 0xd8, 0x84, 0x99,
+];
+
+#[tokio::test]
+async fn a_package_from_outside_the_roster_is_left_out_and_named() {
+    // The program refuses a whole payload over one stranger (SEC1) and v0.3
+    // charges for it, so forwarding everything the gateway serves would pay
+    // for a refusal every round the day RedStone adds a signer.
+    let capture = capture::Capture::start();
+    let path = key_file("stranger", KEY, 0o600);
+    let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
+    let chain = fake_sequencer::serving_a_narrower_roster(1_800_000_000_000, 4, 3).await;
+    let text = config(
+        &gateway.url,
+        &chain.url,
+        &format!("\n[signer]\nkey_file = \"{}\"\n", path.display()),
+    );
+    let relayer = Relayer::new(RelayerConfig::parse(&text).expect("the fixture config is valid"));
+    relayer
+        .run(async { tokio::time::sleep(Duration::from_millis(300)).await })
+        .await;
+
+    let (payload, roster) = the_submission(&chain);
+    let mut sent = signers_in(&payload);
+    sent.sort_unstable();
+    let mut expected = roster.clone();
+    expected.sort_unstable();
+    assert_eq!(roster.len(), 4, "the fixture registers four");
+    assert_eq!(sent, expected, "exactly the roster's packages were sent");
+    assert!(!sent.contains(&STRANGER));
+
+    let named = capture.reason("package_from_unregistered_signer");
+    assert_eq!(
+        named.field("signer"),
+        Some("0xdeb22f54738d54976c4c0fe5ce6d408e40d88499"),
+        "{named:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_roster_short_of_its_threshold_once_strangers_are_left_out_sends_nothing() {
+    // Two of the roster's signers against a threshold of three: the program
+    // would refuse it, and the refusal is charged.
+    let capture = capture::Capture::start();
+    let path = key_file("short", KEY, 0o600);
+    let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
+    let chain = fake_sequencer::serving_a_narrower_roster(1_800_000_000_000, 2, 3).await;
+    let text = config(
+        &gateway.url,
+        &chain.url,
+        &format!("\n[signer]\nkey_file = \"{}\"\n", path.display()),
+    );
+    let relayer = Relayer::new(RelayerConfig::parse(&text).expect("the fixture config is valid"));
+    relayer
+        .run(async { tokio::time::sleep(Duration::from_millis(300)).await })
+        .await;
+
+    assert!(
+        chain.submissions().is_empty(),
+        "a submission short of its threshold was sent"
+    );
+    let short = capture.reason("roster_short_of_threshold");
+    assert_eq!(short.field("signers"), Some("2"), "{short:?}");
+    assert_eq!(short.field("threshold"), Some("3"), "{short:?}");
+}

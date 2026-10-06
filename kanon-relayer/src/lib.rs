@@ -232,6 +232,16 @@ fn candidate_price(
         .map(triggers::Q64::from_q64_64)
 }
 
+/// A signer address as an operator compares it against `FEEDS.md`: `0x` and
+/// forty lower-case hex digits.
+fn address_hex(address: &[u8; 20]) -> String {
+    use std::fmt::Write as _;
+    address.iter().fold(String::from("0x"), |mut out, byte| {
+        let _ = write!(out, "{byte:02x}");
+        out
+    })
+}
+
 /// What is left of the round's budget, or `None` when it is spent.
 ///
 /// The gateway loop has been bounded by one deadline since the fallback was
@@ -797,10 +807,49 @@ impl Relayer {
 
             self.check_window(&feed.id, &registration);
 
+            // Only the roster's packages are sent. The program refuses a whole
+            // payload over one stranger, and v0.3 charges for the refusal, so a
+            // signer RedStone adds would otherwise cost a refusal every round.
+            // Each stranger is named, because a signer the gateway serves and
+            // the roster lacks is a divergence an operator acts on.
+            //
+            // The candidate price above was taken over every package served,
+            // because the registration is read only once a feed is due, and
+            // reading it every poll is the cost this skip exists to avoid. What
+            // is published is the roster's median. The two can differ in a
+            // direction that matters: a move confined to the roster's signers
+            // can leave the all-signers median inside `deviation_bps`, so the
+            // deviation trigger stays quiet and the move waits for the
+            // heartbeat. A muted trigger, never a wrong price, and only while
+            // the gateway serves strangers -- which the warning below says.
+            // @diogofriggo on #110.
+            let on_roster = gateway::on_roster(packages, &registration.signers);
+            for stranger in &on_roster.strangers {
+                tracing::warn!(
+                    feed = %feed.id,
+                    signer = %address_hex(stranger),
+                    reason = "package_from_unregistered_signer",
+                    "the gateway served a package from a signer the feed's roster does not \
+                     hold; it is left out of the submission"
+                );
+            }
+            if on_roster.signers() < usize::from(registration.threshold) {
+                tracing::warn!(
+                    feed = %feed.id,
+                    decision = decision.code(),
+                    signers = on_roster.signers(),
+                    threshold = registration.threshold,
+                    reason = "roster_short_of_threshold",
+                    "a submission is due and too few of the roster's signers were served \
+                     to reach the threshold, so nothing was sent"
+                );
+                continue;
+            }
+
             let due = Due {
                 feed: &feed.id,
                 registration,
-                packages,
+                packages: &on_roster.kept,
                 decision,
                 key,
                 nonce: next,

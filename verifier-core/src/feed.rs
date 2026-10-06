@@ -68,9 +68,9 @@ impl AssetPair {
 /// would declare 10,070,000, past the cap). ADR M5-00:01, decision 10.
 ///
 /// `redstone-primary-prod` publishes every feed from five (`FEEDS.md`). A
-/// service with more than twelve cannot be registered whole, and a roster that
-/// is a subset of one refuses its payloads, until a submitter keeps only the
-/// roster's packages -- which nothing here does yet.
+/// service with more than twelve cannot be registered whole; it is served by a
+/// roster that is a subset of it, because a submitter sends only the roster's
+/// packages (`kanon_sdk::payload::on_roster`).
 ///
 /// It also sizes the two fixed stack buffers `verify_feed` walks with,
 /// `reported` (`[Option<Value>; 12]`) and `collected` (`[Value; 12]`), which is
