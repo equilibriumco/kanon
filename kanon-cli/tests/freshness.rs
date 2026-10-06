@@ -208,3 +208,26 @@ fn going_stale_turns_on_the_warning_margin_exactly() {
     let past_margin = freshness(&chain, &["ETH", "--warn-ms", "20001"]);
     assert_eq!(states(&past_margin), ["going_stale"]);
 }
+
+#[test]
+fn the_warning_default_is_the_relayers_inclusion_allowance() {
+    // The module says the default is "the time a submission is allowed to
+    // land", which is `kanon_relayer::INCLUSION_ALLOWANCE_MS`, the figure the
+    // relayer holds its heartbeat against. `kanon-cli` cannot import it, so both
+    // are read out of their sources and held equal. @diogofriggo on #118.
+    let relayer = include_str!("../../kanon-relayer/src/lib.rs");
+    let allowance = relayer
+        .split_once("pub const INCLUSION_ALLOWANCE_MS: u64 = ")
+        .and_then(|(_, rest)| rest.split_once(';'))
+        .map(|(figure, _)| figure.replace('_', ""))
+        .expect("the relayer defines its inclusion allowance");
+    let freshness = include_str!("../src/freshness.rs");
+    let default = freshness
+        .split_once("pub warn_ms: u64")
+        .map(|(before, _)| before)
+        .and_then(|before| before.rsplit_once("default_value_t = "))
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .map(|(figure, _)| figure.replace('_', ""))
+        .expect("--warn-ms has a default");
+    assert_eq!(default, allowance);
+}
