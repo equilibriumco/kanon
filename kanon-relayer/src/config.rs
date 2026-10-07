@@ -492,6 +492,28 @@ impl RelayerConfig {
             .saturating_mul(poll)
     }
 
+    /// The oldest a published price gets before its replacement is sent, when no
+    /// price moves, given that a round is already `round_age_ms` old when it is
+    /// published.
+    ///
+    /// The heartbeat runs from the price's own timestamp, the round's slot, not
+    /// from when it landed: a price published at poll `Q` is stamped about
+    /// `Q - round_age`, falls due `heartbeat` after that, and is replaced at the
+    /// first poll at or after, and never before the next one. So the age it
+    /// reaches is `ceil((heartbeat - round_age) / poll) * poll + round_age`, at
+    /// least one poll plus the round age. @diogofriggo on #120.
+    #[must_use]
+    pub fn worst_price_age_ms(&self, round_age_ms: u64) -> u64 {
+        let poll = self.poll_ms().max(1);
+        let polls = self
+            .triggers
+            .heartbeat_ms
+            .saturating_sub(round_age_ms)
+            .div_ceil(poll)
+            .max(1);
+        polls.saturating_mul(poll).saturating_add(round_age_ms)
+    }
+
     /// The back-off settings, with anything omitted derived from the heartbeat.
     ///
     /// A quarter of the heartbeat for the ceiling and a fortieth for the first

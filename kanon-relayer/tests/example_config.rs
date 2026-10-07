@@ -41,7 +41,7 @@ fn the_example_heartbeat_fits_inside_the_window_this_repository_registers() {
     // deploy script actually registers -- not the fifteen-minute ceiling any
     // feed may, which is what this used to check, and passed at 900,000 against
     // feeds registered with 180,000. @diogofriggo on #105.
-    use kanon_relayer::INCLUSION_ALLOWANCE_MS;
+    use kanon_relayer::{INCLUSION_ALLOWANCE_MS, ROUND_AGE_MS};
 
     // The script's one default, by name, so a second default cannot drift
     // past this unread. @diogofriggo on #108.
@@ -62,11 +62,12 @@ fn the_example_heartbeat_fits_inside_the_window_this_repository_registers() {
         script.matches("MAX_AGE_MS:-$DEFAULT_MAX_AGE_MS}").count(),
         "a MAX_AGE_MS fallback in the deploy script is not the shared default"
     );
-    // The heartbeat as the relayer keeps it, rounded up to whole polls.
-    let heartbeat = example().effective_heartbeat_ms();
+    // The oldest the price gets before its replacement is sent: the heartbeat
+    // kept at whole polls, from a round already ROUND_AGE_MS old.
+    let heartbeat = example().worst_price_age_ms(ROUND_AGE_MS);
     assert!(
         heartbeat + INCLUSION_ALLOWANCE_MS <= registered,
-        "the example's heartbeat, rounded up to whole polls, is {heartbeat} ms; with \
+        "the example's price can reach {heartbeat} ms before its replacement is sent; with \
          {INCLUSION_ALLOWANCE_MS} ms for a submission to land, that outlasts the \
          {registered} ms window the deploy script registers, so the published price would \
          go stale between rounds"
