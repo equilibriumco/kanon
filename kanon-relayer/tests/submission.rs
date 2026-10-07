@@ -779,7 +779,15 @@ async fn a_heartbeat_longer_than_the_feeds_window_is_said() {
 /// One relayer run against feeds registered with `max_age_ms`, with or without
 /// a signer; whether it warned that the heartbeat outlasts the window.
 async fn warns_about_window(max_age_ms: u64, signer: bool) -> bool {
-    let path = key_file(&format!("window-{max_age_ms}-{signer}"), KEY, 0o600);
+    warns_about_window_polling(max_age_ms, signer, 400).await
+}
+
+async fn warns_about_window_polling(max_age_ms: u64, signer: bool, poll_ms: u64) -> bool {
+    let path = key_file(
+        &format!("window-{max_age_ms}-{signer}-{poll_ms}"),
+        KEY,
+        0o600,
+    );
     let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
     let chain = fake_sequencer::serving_feeds_with_window(1_800_000_000_000, max_age_ms).await;
     let extra = if signer {
@@ -787,7 +795,8 @@ async fn warns_about_window(max_age_ms: u64, signer: bool) -> bool {
     } else {
         String::new()
     };
-    let text = config(&gateway.url, &chain.url, &extra);
+    let text = config(&gateway.url, &chain.url, &extra)
+        .replace("poll_ms = 400", &format!("poll_ms = {poll_ms}"));
     let relayer = Relayer::new(RelayerConfig::parse(&text).expect("the fixture config is valid"));
     let capture = capture::Capture::start();
     relayer
@@ -813,6 +822,28 @@ async fn the_window_check_turns_on_the_heartbeat_plus_the_allowance_exactly() {
     assert!(
         warns_about_window(edge - 1, true).await,
         "silent one millisecond inside it"
+    );
+}
+
+#[tokio::test]
+async fn the_window_check_rounds_the_heartbeat_up_to_whole_polls() {
+    // A 400 ms heartbeat polled every 300 ms is kept at 600 ms: the poll at
+    // 300 ms finds it not yet due, and the one at 600 ms publishes. The check
+    // compared the bare heartbeat and was silent at 430 ms, a window the feed
+    // overran every cycle.
+    let allowance = kanon_relayer::INCLUSION_ALLOWANCE_MS;
+    let edge = 600 + allowance;
+    assert!(
+        !warns_about_window_polling(edge, true, 300).await,
+        "warned at exactly the edge"
+    );
+    assert!(
+        warns_about_window_polling(edge - 1, true, 300).await,
+        "silent one millisecond inside it"
+    );
+    assert!(
+        warns_about_window_polling(400 + allowance, true, 300).await,
+        "silent at the bare heartbeat's edge, which the feed overruns"
     );
 }
 
