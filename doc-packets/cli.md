@@ -12,6 +12,10 @@ account ids are that run's; prices are RedStone's live ones at the time.
 The repository commit under *Scope* is the code the commands were checked
 against (`kanon-cli/tests/operator_doc.rs` holds them to the binary); the
 outputs were captured on its ancestors the same day.
+
+Step 10 and the operating notes after it were added on 2026-10-07, for
+commands written after that capture. Their results are described in prose, not
+captured, until the next capture against a deployed feed.
 -->
 
 ## Minimum required information
@@ -37,6 +41,14 @@ outputs were captured on its ancestors the same day.
     no deploy command of its own.
   - **RedStone's gateways** serve the signed packages; their signers are what a
     feed registers.
+  - **Two watches** that a scheduler runs and alerts on: `kanon freshness`,
+    whether each feed's price is inside its window, read from the chain alone,
+    and `kanon roster`, whether the signers a gateway serves are the feed's
+    roster.
+  - **The operator scripts**: `fund-from-bedrock.py` funds an account, since
+    LEZ v0.3 has no faucet; `fee-ledger.py` records what relaying costs; and
+    `monthly-report.py` fills the monthly operating report from both watches
+    and the ledger.
 
 ### 2. Scope
 
@@ -301,12 +313,35 @@ Queued, not executed. `kanon query` after the next block to see the effect.
 Each refuses a lever already where it was asked to go -- `kanon pause` on a
 paused feed exits 2 before signing anything.
 
+**10. Watch it.** Two read-only checks a scheduler runs and alerts on. Neither
+needs a key.
+
+```sh
+kanon freshness BTC
+kanon roster BTC --gateway https://oracle-gateway-1.a.redstone.finance
+```
+
+`kanon freshness` judges the published price against the feed's registered
+window on the chain's own clock, so it reports a dead relayer as well as a live
+one. It prints each feed's age and the time it has left, and exits 0 when every
+feed is fresh, or 7 when one is going stale, stale, or never published. Run it
+every minute.
+
+`kanon roster` watches a few rounds on one gateway and compares the signers it
+recovers with the feed's roster. It exits 6 if the gateway serves a signer the
+roster lacks (*strangers*: RedStone added one), or a roster signer is absent
+from every round (*silent*: a signer down, or removed upstream, whose key still
+votes here). Run it against each gateway the relayer uses, every quarter of an
+hour. `RUNBOOK.md` says what to do when either fires.
+
 ### 4. Verification
 
 - **Success command:** `kanon query BTC`
 - **Expected result:** exit 0, a `price` line at the feed's decimals, and an
   `observed` timestamp within the feed's `max-age-ms` of now. Exit 3 means the
   feed is registered and nothing has published yet.
+- **Or, as a monitor would:** `kanon freshness BTC` exits 0 with the feed
+  `fresh`.
 
 ---
 
@@ -323,11 +358,15 @@ paused feed exits 2 before signing anything.
 | `KANON_GENESIS_ADMIN` | the guest build | the account id that may run `kanon init` | `5b0e…b392` |
 | `LEE_WALLET_HOME_DIR` | LEZ `wallet` | the wallet's config and keys | `./wallet-home` |
 | `[chain]`, `[triggers]`, `[[feed]]`, `[signer]` | `relayer.toml` | as in step 8; `RELAYER.md` documents every key | |
+| `KANON_GATEWAY` | `kanon roster`, `submit`, `dry-run` | the RedStone gateway to fetch | `https://oracle-gateway-1.a.redstone.finance` |
+| `KANON_LEDGER` | `fee-ledger.py` | the fee ledger file | `~/.local/share/kanon/ledger.jsonl` |
 
 Ports: the sequencer's RPC on 3055, Bedrock on 18080. Exit codes, the same for
 every `kanon` command: 0 done, 1 the chain or network (retry), 2 the arguments
 or key (do not retry), 3 nothing there, 4 a bug in `kanon`, 5 a dry run that
-verified to "no" (`CLI.md`).
+verified to "no", 6 a roster watch that found drift, 7 a freshness check that
+found a feed not fresh (`CLI.md`). A scheduler alerts on 6 and 7, and retries
+on 1.
 
 ### 6. Known issues and troubleshooting
 
@@ -343,6 +382,18 @@ verified to "no" (`CLI.md`).
 3. **`wallet program-loader deploy` refuses the segment count.** It needs one
    segment account per 96 KiB of the program, and says how many when it is
    wrong.
+4. **On the testnet, an account has nothing to pay with.** LEZ v0.3 has no
+   faucet. Mine on a Bedrock node, then deposit into the LEZ channel with
+   `scripts/fund-from-bedrock.py`; one Bedrock unit becomes one LEZ base unit
+   (`RUNBOOK.md`, *Fund the relayer*).
+5. **`kanon freshness` exits 7.** In order: is the relayer running, is its
+   wallet funded, is the feed paused, does the gateway still serve it
+   (`RUNBOOK.md`, *A feed is stale*).
+6. **`kanon roster` exits 6.** Strangers are harmless meanwhile: the relayer
+   leaves their packages out. A signer silent watch after watch is the one to
+   act on: confirm with RedStone and rotate it out (*A roster has drifted*). A
+   non-zero `dropped` beside a silent signer may be a scale or format problem
+   rather than a removal.
 
 Out of scope for this release: a testnet deployment (pending), and the
 IDL-generated `spel` CLI, which waits for SPEL to support LEZ v0.3. A service
@@ -352,7 +403,9 @@ that signs with more than twelve is served by registering twelve of them:
 ### 7. Additional context
 
 - **Existing docs or specs:** `README.md` (*Using Kanon*), `CLI.md`,
-  `RELAYER.md`, `FEEDS.md`, `COSTS.md`, `CENTRALISATION.md`.
+  `RELAYER.md`, `RUNBOOK.md` (routine operations, monitoring and incidents),
+  `FEEDS.md`, `COSTS.md`, `CENTRALISATION.md`, and
+  `ops/monthly-operating-report.md`.
 - **Hardware requirements:** the relayer is light -- one 1.8 MB gateway fetch
   per poll. Building LEZ and the guests is what needs the disk above.
 - **Estimated time to complete:** about 15 minutes once the builds are done, of

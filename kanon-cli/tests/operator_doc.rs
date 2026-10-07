@@ -339,3 +339,31 @@ fn every_kanon_invocation_a_doc_packet_quotes_is_one_the_binary_accepts() {
     );
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+#[test]
+fn the_cli_packet_names_every_exit_code_the_document_publishes() {
+    // The packet restates the exit codes in one sentence for the docs team,
+    // and it had fallen two codes behind CLI.md's table. Each code the table
+    // lists has to appear in that sentence.
+    let packet = include_str!("../../doc-packets/cli.md");
+    let sentence = packet
+        .split_once("Exit codes, the same for")
+        .and_then(|(_, rest)| rest.split_once("(`CLI.md`)"))
+        .map(|(sentence, _)| sentence.split_whitespace().collect::<Vec<_>>().join(" "))
+        .expect("the packet states the exit codes");
+    for line in DOC.lines() {
+        let Some(rest) = line.strip_prefix("| ") else {
+            continue;
+        };
+        let Some((code, _)) = rest.split_once(" |") else {
+            continue;
+        };
+        if code.len() == 1 && code.chars().all(|c| c.is_ascii_digit()) {
+            assert!(
+                sentence.contains(&format!(": {code} "))
+                    || sentence.contains(&format!(", {code} ")),
+                "the packet's exit-code sentence does not name {code}: {sentence}"
+            );
+        }
+    }
+}
