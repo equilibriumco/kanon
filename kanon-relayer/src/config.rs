@@ -475,21 +475,26 @@ impl RelayerConfig {
             .unwrap_or_else(|| (self.triggers.heartbeat_ms / 4).max(1))
     }
 
-    /// The longest the relayer can go between publications when no price moves:
-    /// the heartbeat, rounded up to a whole number of polls.
+    /// The oldest a published price gets before its replacement is sent, when no
+    /// price moves, given that a round is already `round_age_ms` old when it is
+    /// published.
     ///
-    /// The relayer looks every [`Self::poll_ms`], not continuously, so a heartbeat
-    /// that falls due between two looks is acted on at the second. With the
-    /// defaults the heartbeat is exactly four polls and this is the heartbeat;
-    /// with a poll that does not divide it, it is up to one poll more, which is
-    /// what a feed's window has to hold.
+    /// The heartbeat runs from the price's own timestamp, the round's slot, not
+    /// from when it landed: a price published at poll `Q` is stamped about
+    /// `Q - round_age`, falls due `heartbeat` after that, and is replaced at the
+    /// first poll at or after, and never before the next one. So the age it
+    /// reaches is `ceil((heartbeat - round_age) / poll) * poll + round_age`, at
+    /// least one poll plus the round age. @diogofriggo on #120.
     #[must_use]
-    pub fn effective_heartbeat_ms(&self) -> u64 {
+    pub fn worst_price_age_ms(&self, round_age_ms: u64) -> u64 {
         let poll = self.poll_ms().max(1);
-        self.triggers
+        let polls = self
+            .triggers
             .heartbeat_ms
+            .saturating_sub(round_age_ms)
             .div_ceil(poll)
-            .saturating_mul(poll)
+            .max(1);
+        polls.saturating_mul(poll).saturating_add(round_age_ms)
     }
 
     /// The back-off settings, with anything omitted derived from the heartbeat.

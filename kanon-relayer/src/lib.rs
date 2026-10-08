@@ -354,8 +354,26 @@ const REFUSALS_BEFORE_STOPPING: u32 = 3;
 
 /// What a submission is allowed for getting from due to in a block, against a
 /// feed's window: two blocks of a v0.3 sequencer, which lands one every ten to
-/// fifteen seconds.
+/// fifteen seconds. Inclusion only: how old the round already is when it is
+/// published is [`ROUND_AGE_MS`], counted separately.
 pub const INCLUSION_ALLOWANCE_MS: u64 = 30_000;
+
+/// How old a round can already be when the relayer publishes it, against its
+/// own slot: a gateway first serves a round up to about ten seconds after its
+/// slot (10.1 s the oldest measured, `FEEDS.md`, *How old a round is when it is
+/// served*), and it stays the newest for the ten seconds until the next one.
+/// The price account carries the slot, so the window starts that much before
+/// the submission is even sent. @diogofriggo on #120.
+///
+/// Ten seconds is the nominal interval, deliberately, not the worst `FEEDS.md`
+/// records: a skipped round stays the newest for twenty or thirty. The skips
+/// were measured on gateway 1 alone, gateway 2 served every round in the same
+/// capture, and the relayer races both, so most of them are one gateway's rather
+/// than RedStone's; how many are upstream's is unmeasured. One upstream skip
+/// adds ten seconds, which the defaults' ten seconds of margin absorb exactly;
+/// two put a heartbeat ten seconds past the window, and `kanon freshness`, which
+/// warns at thirty seconds left, is what catches it. @diogofriggo on #122.
+pub const ROUND_AGE_MS: u64 = 20_000;
 
 /// The daemon, holding what an operator configured.
 #[derive(Debug, Clone)]
@@ -1117,24 +1135,27 @@ impl Relayer {
     /// of every heartbeat while nothing else looks wrong. Said, not refused:
     /// submitting late is still better than not at all. @diogofriggo on #105.
     fn check_window(&self, feed: &str, registration: &aggregator_program::FeedAccount) {
-        // The heartbeat as the relayer can keep it: rounded up to whole polls,
-        // since a heartbeat falling due between two looks is acted on at the
-        // second. Checked against the bare heartbeat, a poll that does not
-        // divide it published stale every cycle with nothing said.
+        // The oldest the price gets before its replacement lands: the heartbeat
+        // as the relayer can keep it, polling rather than watching, from a price
+        // already a round's age old when it was published, plus the time the
+        // replacement takes to land. Checked against the bare heartbeat, a poll
+        // that does not divide it published stale every cycle with nothing
+        // said; without the round's age, the check was optimistic by it.
         let heartbeat_ms = self.config.triggers.heartbeat_ms;
-        let effective_ms = self.config.effective_heartbeat_ms();
-        if effective_ms.saturating_add(INCLUSION_ALLOWANCE_MS) > registration.max_age_ms {
+        let worst_age_ms = self.config.worst_price_age_ms(ROUND_AGE_MS);
+        if worst_age_ms.saturating_add(INCLUSION_ALLOWANCE_MS) > registration.max_age_ms {
             tracing::warn!(
                 feed = %feed,
                 heartbeat_ms,
                 poll_ms = self.config.poll_ms(),
-                effective_heartbeat_ms = effective_ms,
+                round_age_ms = ROUND_AGE_MS,
+                worst_price_age_ms = worst_age_ms,
                 max_age_ms = registration.max_age_ms,
                 reason = "heartbeat_outlasts_window",
-                "the heartbeat, rounded up to whole polls, plus the time a submission \
-                 takes to land, is longer than the window the feed is registered with, so \
-                 its price goes stale between publications; lower heartbeat_ms, or pick a \
-                 poll_ms that divides it"
+                "the price can reach the end of the window the feed is registered with \
+                 before its replacement lands: the heartbeat kept at whole polls, from a \
+                 round already some seconds old, plus the time a submission takes to \
+                 land; lower heartbeat_ms, or pick a poll_ms that divides it"
             );
         }
     }

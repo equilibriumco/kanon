@@ -351,19 +351,30 @@ fn the_cli_packet_names_every_exit_code_the_document_publishes() {
         .and_then(|(_, rest)| rest.split_once("(`CLI.md`)"))
         .map(|(sentence, _)| sentence.split_whitespace().collect::<Vec<_>>().join(" "))
         .expect("the packet states the exit codes");
-    for line in DOC.lines() {
-        let Some(rest) = line.strip_prefix("| ") else {
-            continue;
-        };
-        let Some((code, _)) = rest.split_once(" |") else {
-            continue;
-        };
-        if code.len() == 1 && code.chars().all(|c| c.is_ascii_digit()) {
-            assert!(
-                sentence.contains(&format!(": {code} "))
-                    || sentence.contains(&format!(", {code} ")),
-                "the packet's exit-code sentence does not name {code}: {sentence}"
-            );
-        }
+    // The rows of CLI.md's exit table itself, from its header to the first line
+    // that is not a row, rather than any single-digit first cell anywhere: a
+    // tenth code stays checked, and another table cannot become a falsely
+    // required code. @diogofriggo on #121.
+    let codes: Vec<&str> = DOC
+        .lines()
+        .skip_while(|line| line.trim() != "| code | meaning |")
+        .skip(2)
+        .take_while(|line| line.starts_with("| "))
+        .filter_map(|line| {
+            line.strip_prefix("| ")?
+                .split_once(" |")
+                .map(|(code, _)| code)
+        })
+        .collect();
+    assert!(
+        codes.len() >= 8,
+        "found {} exit codes in CLI.md; the parse is wrong",
+        codes.len()
+    );
+    for code in codes {
+        assert!(
+            sentence.contains(&format!(": {code} ")) || sentence.contains(&format!(", {code} ")),
+            "the packet's exit-code sentence does not name {code}: {sentence}"
+        );
     }
 }

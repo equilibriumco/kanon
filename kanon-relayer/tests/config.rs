@@ -435,19 +435,18 @@ fn a_back_off_that_could_swallow_a_round_is_refused() {
 }
 
 #[test]
-fn the_effective_heartbeat_is_the_heartbeat_rounded_up_to_whole_polls() {
+fn the_worst_price_age_counts_the_rounds_age_and_whole_polls() {
     let with = |heartbeat: u64, poll: Option<u64>| {
         let mut config = RelayerConfig::parse(&valid()).expect("valid");
         config.triggers.heartbeat_ms = heartbeat;
         config.triggers.poll_ms = poll;
-        config.effective_heartbeat_ms()
+        config.worst_price_age_ms(20_000)
     };
-    // The defaults: 840 s polled every quarter of it is four polls exactly.
-    assert_eq!(with(840_000, None), 840_000);
-    // A poll that does not divide it: published at the fourth poll, 900 s.
-    assert_eq!(with(840_000, Some(300_000)), 900_000);
-    // A poll that divides it, and the two extremes validation allows.
-    assert_eq!(with(840_000, Some(420_000)), 840_000);
-    assert_eq!(with(840_000, Some(840_000)), 840_000);
-    assert_eq!(with(840_000, Some(1)), 840_000);
+    // The defaults: due 820 s after publication, at the fourth 210 s poll, 840 s,
+    // plus the round's 20 s. With 30 s to land, 890 s of a 900 s window.
+    assert_eq!(with(840_000, None), 860_000);
+    // A 300 s poll: due at 820 s, caught at the third poll, 900 s, plus 20.
+    assert_eq!(with(840_000, Some(300_000)), 920_000);
+    // A heartbeat shorter than the round's age is still one poll away at best.
+    assert_eq!(with(10_000, Some(5_000)), 25_000);
 }
