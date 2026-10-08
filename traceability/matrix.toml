@@ -718,8 +718,12 @@ id = "S7"
 status = "partial"
 tasks = ["M4-18"]
 implemented_in = ["kanon-app/design"]
-verified_by = ["doc:kanon-app/design/README.md"]
-note = "A deliverable in its own right, and a prerequisite for U2 rather than a by-product of it. Five boards, signed off on 2026-09-25 before any QML was written: the overview, a feed's detail, the dry run verified and refused, and the connection with an unreachable chain. They are committed as PNGs, with their sources so they can be regenerated, and the README says which figures are real and which field of the module's contract each element shows. Partial because a document cannot verify itself, and Logos has not yet reviewed the designs."
+verified_by = [
+  "doc:kanon-app/design/README.md",
+  "test:every_field_the_designs_show_is_in_the_module_contract",
+  "test:the_refusal_the_designs_show_is_the_aggregators_own_code",
+]
+note = "A deliverable in its own right, and a prerequisite for U2 rather than a by-product of it. Five boards, signed off on 2026-09-25 before any QML was written: the overview, a feed's detail, the dry run verified and refused, and the connection with an unreachable chain. They are committed as PNGs, with their sources so they can be regenerated, and the README says which figures are real and which field of the module's contract each element shows. `traceability/tests/design_contract.rs` holds that mapping to `kanon_relayer.lidl`, so a field renamed or dropped from the contract fails the build rather than leaving a design that describes a module that no longer exists, and holds the refused board's 605 to the aggregator's own table. Partial because Logos has not yet reviewed the designs."
 
 # ---------------------------------------------------------------- Adaptor Security
 

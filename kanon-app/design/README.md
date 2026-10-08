@@ -17,9 +17,11 @@ comparison to make. `nix build ./kanon-app#integration-test` runs it.
 ## What is real and what is illustrative
 
 - **Real.** The five F7 feeds, the five RedStone signers and the 3-of-5
-  threshold (`FEEDS.md`). The testnet program id and BTC feed account
-  (`TESTNET.md`). The gateway and data service. The prices, from the committed
-  RedStone capture of 2026-08-14 12:29:50 UTC. BTC's exact Q64.64 integer. The
+  threshold (`FEEDS.md`). The gateway and data service. The prices, from the
+  committed RedStone capture of 2026-08-14 12:29:50 UTC. BTC's exact Q64.64
+  integer. The program id and BTC feed account, from the LEZ v0.2 testnet
+  deployment (`TESTNET.md`); the testnet has since been reset to v0.3, so they
+  were real when drawn and name nothing now, until M5-01 redeploys. The
   refusal code 605, `StalePackage`, from the aggregator's own table.
 - **Illustrative.** Which feed is in which state. The five rows show the five
   verdicts an operator has to tell apart, one each.
