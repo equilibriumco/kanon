@@ -364,6 +364,15 @@ pub const INCLUSION_ALLOWANCE_MS: u64 = 30_000;
 /// served*), and it stays the newest for the ten seconds until the next one.
 /// The price account carries the slot, so the window starts that much before
 /// the submission is even sent. @diogofriggo on #120.
+///
+/// Ten seconds is the nominal interval, deliberately, not the worst `FEEDS.md`
+/// records: a skipped round stays the newest for twenty or thirty. The skips
+/// were measured on gateway 1 alone, gateway 2 served every round in the same
+/// capture, and the relayer races both, so most of them are one gateway's rather
+/// than RedStone's; how many are upstream's is unmeasured. One upstream skip
+/// adds ten seconds, which the defaults' ten seconds of margin absorb exactly;
+/// two put a heartbeat ten seconds past the window, and `kanon freshness`, which
+/// warns at thirty seconds left, is what catches it. @diogofriggo on #122.
 pub const ROUND_AGE_MS: u64 = 20_000;
 
 /// The daemon, holding what an operator configured.
