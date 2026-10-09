@@ -92,7 +92,12 @@ fn boards(readme: &str) -> Vec<Board> {
                 .last()
                 .unwrap_or_else(|| panic!("{README}: a board names no record: {line}"));
             boards.push(Board {
-                heading: top.split("**").nth(1).unwrap_or(top).to_owned(),
+                heading: top
+                    .split("**")
+                    .nth(1)
+                    .unwrap_or(top)
+                    .trim_end_matches(':')
+                    .to_owned(),
                 method: method.to_owned(),
                 record: (*record).to_owned(),
                 spans: Vec::new(),
@@ -131,7 +136,12 @@ fn every_field_the_designs_show_is_in_the_module_contract() {
             board.method,
             board.record
         );
-        let fields = &records[&board.record];
+        let fields = records.get(&board.record).unwrap_or_else(|| {
+            panic!(
+                "{}: `{}` is not a record {LIDL} declares",
+                board.heading, board.record
+            )
+        });
         for span in &board.spans {
             assert!(
                 fields.contains(span),
@@ -150,9 +160,12 @@ fn every_field_the_designs_show_is_in_the_module_contract() {
 fn the_refusal_the_designs_show_is_the_aggregators_own_code() {
     // The README lists code 605, `StalePackage`, under *Real*, and the refused
     // dry-run board shows it.
-    let readme = read(README);
+    // Whitespace-insensitive, as the README is re-wrapped whenever a sentence
+    // in it changes. @diogofriggo on #124.
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let readme = flat(&read(README));
     assert!(
-        readme.contains("The\n  refusal code 605, `StalePackage`"),
+        readme.contains("The refusal code 605, `StalePackage`"),
         "{README} no longer claims 605 as StalePackage; update this test with it"
     );
     let board = read("kanon-app/design/source/DryRunRefused.dc.html");
