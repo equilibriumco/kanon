@@ -172,7 +172,7 @@ Every published figure is asserted by exact equality in CI. Two tables. The comp
 | **S4** | partial | `M5‑03` | `README.md` | `README.md`, `the_push_path_verifies_and_publishes_across_a_real_sequencer`, `the_pull_path_verifies_and_settles_across_a_real_sequencer` |
 | **S5** | partial | `M5‑04` | `doc‑packets/sdk.md`, `examples/read‑a‑price` | `doc‑packets/sdk.md`, CI job `build‑test`, `one_payload_handling_path_serves_both_modes`, `each_operation_costs_what_costs_md_publishes`, `the_sdk_packet_quotes_the_figures_costs_md_publishes`, `the_sdk_packets_derived_figures_follow_from_costs_md` |
 | **S6** | partial | `M5‑05` | `doc‑packets/cli.md` | `doc‑packets/cli.md`, `the_cli_registers_submits_reads_and_retires`, `every_command_is_documented_and_nothing_else_is` |
-| **S7** | partial | `M4‑18` | `kanon‑app/design` | `kanon‑app/design/README.md` |
+| **S7** | partial | `M4‑18` | `kanon‑app/design` | `kanon‑app/design/README.md`, `every_field_the_designs_show_is_in_the_module_contract`, `the_refusal_the_designs_show_is_the_aggregators_own_code` |
 
 **S1** — The adaptor program is deployed and tested on LEZ devnet/testnet
 
@@ -200,7 +200,7 @@ This matrix is S3's instrument: `ci:traceability` fails if a row cites evidence 
 
 **S7** — Figma designs, or equivalent, for the mini-app dashboard
 
-A deliverable in its own right, and a prerequisite for U2 rather than a by-product of it. Five boards, signed off on 2026-09-25 before any QML was written: the overview, a feed's detail, the dry run verified and refused, and the connection with an unreachable chain. They are committed as PNGs, with their sources so they can be regenerated, and the README says which figures are real and which field of the module's contract each element shows. Partial because a document cannot verify itself, and Logos has not yet reviewed the designs.
+A deliverable in its own right, and a prerequisite for U2 rather than a by-product of it. Five boards, signed off on 2026-09-25 before any QML was written: the overview, a feed's detail, the dry run verified and refused, and the connection with an unreachable chain. They are committed as PNGs, with their sources so they can be regenerated, and the README says which figures are real and which field of the module's contract each element shows. `traceability/tests/design_contract.rs` holds that mapping to `kanon_relayer.lidl`, so a field renamed or dropped from the contract fails the build rather than leaving a design that describes a module that no longer exists, and holds the refused board's 605 to the aggregator's own table. Partial because Logos has not yet reviewed the designs.
 
 ## Adaptor Security
 
