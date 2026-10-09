@@ -1,4 +1,4 @@
-# The SDK over both modes. Not implemented yet.
+# The SDK over both modes.
 #
 # One requirement shapes the API: a developer must be able to switch between
 # push and pull "without changing the payload-handling code", so the SDK sits
@@ -17,7 +17,9 @@ pull-lib.workspace = true
 # The push half: the instruction set, the account layouts, and the address
 # derivations `address.rs` publishes. A host crate taking the program's own crate
 # is deliberate -- the alternative is restating its contract here, which is the
-# duplication that module exists to end.
+# duplication that module exists to end. It is also why `tests/mode_switch.rs`
+# can build what the aggregator would have written by calling the aggregator's
+# own writer, rather than shaping a fixture to pass.
 aggregator-program.workspace = true
 kanon-clock.workspace = true
 lee_core.workspace = true
@@ -75,8 +77,6 @@ serde_json = "1"
 # own conformance suite reads it with, so the two cannot disagree about the
 # file's shape. Included by path, so each consumer declares its dependencies.
 hex = "0.4"
-# `tests/mode_switch.rs` builds what the aggregator would have written by calling
-# the aggregator's own writer, rather than shaping a fixture to pass.
 # Consumer A, so `agrees_with_the_reference_consumer.rs` can drive both reads
 # over one account. A dev-dependency: the library is not built on a reference
 # consumer, it is checked against one.
