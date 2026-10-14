@@ -38,8 +38,8 @@ members = [
   "traceability",
 ]
 exclude = [
-  # M5-00: SPEL has no LEZ v0.3 support yet. The extensions (U5) stay as
-  # delivered on milestone4 until it does.
+  # M5-00: SPEL has no LEZ v0.3 support, and Logos will not add it. The
+  # extensions (U5) stay as built on milestone4 for v0.2 until the v0.4 port.
   "kanon-spel",
 
   # The measurement workspace, with its own `Cargo.lock` and its own pins.
@@ -115,9 +115,10 @@ reference-consumer-aggregator-read = { path = "reference-consumers/aggregator-re
 # v0.2.4 the canonical price account came from `twap_oracle_core`, which pinned
 # `lee_core` itself, so this pin had to follow it; on v0.3 the account is defined
 # in `kanon-idl` and held to the vendored IDL instead, and nothing else in the
-# graph pins LEZ. The two crates are spelled by the same tag because cargo does
-# not unify a `tag` source with a `rev` source even when both name the same
-# commit, and two sources would link two incompatible `AccountId` types.
+# graph pins LEZ. The two crates are spelled by the same tag because one LEZ
+# must appear once: two sources would link two incompatible `AccountId` types.
+# Same-commit is not enough -- while `twap_oracle_core` pinned by `rev`, cargo
+# did not unify that with a `tag` naming the same commit.
 #
 # `m0/` keeps its own pin: it tracks the LEZ its published figures were measured
 # against. The workspace split is what lets those be different answers.

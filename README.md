@@ -204,7 +204,7 @@ exists there.
 | `kanon-cli/` | `kanon`: the operator and user command line |
 | `kanon-app/` | the Basecamp mini-app dashboard. Not a cargo crate |
 | `reference-consumers/` | the two reference consumers, one per mode |
-| `kanon-spel/` | the SPEL extensions for both modes, as delivered for LEZ v0.2; frozen until SPEL supports v0.3 |
+| `kanon-spel/` | the SPEL extensions for both modes, as built for LEZ v0.2; frozen until the v0.4 port, since SPEL will not support v0.3 |
 | `examples/` | runnable examples for the documented developer journeys |
 | `traceability/` | the RFP-020 requirement matrix and the check that keeps it true |
 | `e2e/` | the end-to-end tests against a standalone sequencer. A workspace of its own, see below |
@@ -216,7 +216,7 @@ exists there.
 | `FEEDS.md` | the five feeds F7 names, who signs them, and how often a round lands |
 | `TESTNET.md` | the public testnet deployment, and how to confirm it is ours; today the v0.2 rehearsal |
 | `RELAYER.md` | running the daemon: configuration, every code it logs, and what to do about each |
-| `IDL.md` | the aggregator's IDL as delivered for LEZ v0.2, which is wrong for v0.3 until SPEL can regenerate it |
+| `IDL.md` | the aggregator's IDL as delivered for LEZ v0.2, which is wrong for v0.3; SPEL will not support v0.3, so it is regenerated in the v0.4 port |
 | `CLI.md` | every `kanon` command, the exit codes they use, and what `--json` promises |
 | `CENTRALISATION.md` | what one operator, one key or one data provider controls, and where to check each claim |
 | `MANIPULATION-ANALYSIS.md` | the `maxAge` recommendation for both modes, and what signer compromise, replay and roster lag can and cannot do |
@@ -361,7 +361,7 @@ wallet and SPEL from source, none of which it then uses. `adr/0028` has the reas
 | `sequencer` | a standalone LEZ sequencer comes up from a prebuilt image, and both modes, the relayer and the CLI run across it (`e2e/`) |
 | `module` | the relayer loads, runs and unloads as a Logos Core module in a headless host |
 | `mini-app` | the dashboard's tests, and the app in the builder's host and in Basecamp |
-| `idl-cli`, `spel-hook` | disabled until SPEL supports LEZ v0.3 |
+| `idl-cli`, `spel-hook` | disabled: SPEL will not support LEZ v0.3, so they return with the v0.4 port |
 
 `build-test` is the one job whose inputs are not fixed. `verifier-core/src/properties.rs`
 generates them: the threshold, the payload framing and the scale conversion are claims

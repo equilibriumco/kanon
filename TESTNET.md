@@ -4,7 +4,7 @@ What is deployed, where, and how to check it without trusting this file.
 
 ## M5: LEZ v0.3.0, on a local sequencer
 
-M5 is delivered on LEZ v0.3.0, the version every product lockfile pins, against
+M5 runs on LEZ v0.3.0, the version every product lockfile pins, against
 a local sequencer built from that revision (`scripts/lez-sequencer.sh`). The
 public testnet now runs v0.3.1, which Logos calls experimental, with v0.4 as the
 target for the end of November 2026; v0.4 replaces the programming model, so the
@@ -19,8 +19,9 @@ through `program_loader` in five segments, the admin funded and established,
 and F7's five feeds registered against `FEEDS.md`'s roster -- five signers,
 threshold three, a 900,000 ms window. Every step paid fees. The header key is
 held apart from the admin key (ADR M5-00:01, decision 9), and both are the keys
-made for M5-01; the payer is LEZ's debug-genesis account, which only a local
-chain funds.
+made for M5-01, held privately and not in this repository, unlike the M2
+run's published key below; the payer is LEZ's debug-genesis account, whose key
+LEZ publishes and which only a local chain funds.
 
 | | |
 | --- | --- |
@@ -68,7 +69,7 @@ The chain is local, so it cannot be checked from here; it can be rebuilt.
 `doc-packets/cli.md` walks the same steps by hand. With a sequencer up
 (`scripts/lez-sequencer.sh start`), a guest built for your admin key, and LEZ's
 `wallet` built at the pinned revision, `scripts/deploy-aggregator.sh deploy`
-does the deployment and writes the record above, and the relayer runs from
+does the deployment and writes the record this section was assembled from, and the relayer runs from
 `kanon-relayer/relayer.example.toml` with `[chain]` pointed at the result.
 
 ## M2: LEZ v0.2, on the public testnet
