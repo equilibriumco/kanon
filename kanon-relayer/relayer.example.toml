@@ -84,7 +84,8 @@ sequencer_url = "https://testnet.lez.logos.co"
 # checkout would compile.
 #
 # **Replace this value.** It is the v0.2 testnet rehearsal's id, which names
-# nothing on a v0.3 chain; there is no v0.3 deployment to point at until M5-01.
+# nothing on a v0.3 chain. M5's v0.3 deployment is on a local sequencer
+# (`TESTNET.md`), so there is no public one to point at until the v0.4 port.
 # Use the header account `wallet program-loader deploy` printed, in hex.
 program_id = "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7"
 

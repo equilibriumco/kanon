@@ -1,24 +1,88 @@
-# The adaptor on the LEZ public testnet
+# Where the adaptor is deployed
 
 What is deployed, where, and how to check it without trusting this file.
+
+## M5: LEZ v0.3.0, on a local sequencer
+
+M5 is delivered on LEZ v0.3.0, the version every product lockfile pins, against
+a local sequencer built from that revision (`scripts/lez-sequencer.sh`). The
+public testnet now runs v0.3.1, which Logos calls experimental, with v0.4 as the
+target for the end of November 2026; v0.4 replaces the programming model, so the
+public deployment moves to the milestone that ports Kanon to it. What is
+recorded here is the M5-01 deployment and the M5-02 relayer, run against the
+local chain on 2026-10-14 from `4ff97e6`.
+
+### The deployment
+
+`scripts/deploy-aggregator.sh deploy`, in 4 minutes 53 seconds: the guest up
+through `program_loader` in five segments, the admin funded and established,
+and F7's five feeds registered against `FEEDS.md`'s roster -- five signers,
+threshold three, a 900,000 ms window. Every step paid fees. The header key is
+held apart from the admin key (ADR M5-00:01, decision 9), and both are the keys
+made for M5-01; the payer is LEZ's debug-genesis account, which only a local
+chain funds.
+
+| | |
+| --- | --- |
+| sequencer | local, LEZ v0.3.0 (`db66590`) |
+| program (header account) | `8c755e2d1068c125dbdbca77b178185ea098076590a46217f5172fd786704f92` |
+| image id | `20c17d50a86128de667f259857028c822bc485e5eb78007a585fca844befed19` |
+| guest sha256 | `8780eeb4c6fab8c4503cbc19fc9778d4f2f8992cda5c63cfeae422b3bb6ecd88` |
+| admin | `28c88a8d070b4031fe142cc00b6d14b1b44dc6916cd80374275c0bfe9a89ca9f` |
+| payer and relayer signer (debug genesis) | `54d662b664519cb8aef608ae84a63e041cc16019e4a07c34828311996f0c817a` |
+
+| feed | price account |
+| --- | --- |
+| BTC | `f5213cd2c2b6e709d95a6a73e97ae8166112b4a06353d031b2cb09f6c3f59f1d` |
+| ETH | `e5ce058aced5b345cae9ac10c475a96309fc2cc7c9fbb90e73f7cb098604e250` |
+| SOL | `d1923300e159d6f4a28c30aca4168ddf02116e67a57a47a84610e94aec28d96c` |
+| XMR | `0df53217efdda9fb001c82594650feb2c18c4af351b3196b3a2787c9ef07f0bc` |
+| ZEC | `87066df686309e9c5873346b7ec4182a547b9490ad7f975b99949b550feb0ecf` |
+
+The image id is a hash of the guest built with `KANON_GENESIS_ADMIN` set to
+the admin above, in the pinned container, so it is reproducible from this
+commit; `kanon program` reads it back from the chain.
+
+### Operating it
+
+`kanon-relayer` ran against the deployment for eleven minutes, polling both
+RedStone gateways every 30 s with a two-minute heartbeat and a 50 bps
+deviation threshold. It made six heartbeat rounds, each submitting all five
+feeds with consecutive nonces, 30 submissions in all, and held every feed on
+the 16 polls in between; nothing was dropped, warned about or refused, and the signing
+account's nonce moved from 7 to 37. Its balance watch read the account every
+poll, and each round cost between 129,275,948 and 129,616,739 base units: about
+25.9 million a submission, against `COSTS.md`'s 24,736,840 for BTC at the
+minimum base fee. Afterwards `kanon freshness BTC ETH SOL XMR ZEC` reported all
+five fresh; `kanon dry-run BTC` had verified the live payload against the
+registered roster with 5 of 5 signers before it started.
+
+Before the relayer ran, one `kanon submit` per feed, each sent once the last
+had landed, took 14.5 to 15.5 s from submission to a price `kanon query` reads
+back, and 2.4 s for one that landed just before a block: the local chain's block cadence,
+not a figure for the testnet (SEC3).
+
+### Repeating it
+
+The chain is local, so it cannot be checked from here; it can be rebuilt.
+`doc-packets/cli.md` walks the same steps by hand. With a sequencer up
+(`scripts/lez-sequencer.sh start`), a guest built for your admin key, and LEZ's
+`wallet` built at the pinned revision, `scripts/deploy-aggregator.sh deploy`
+does the deployment and writes the record above, and the relayer runs from
+`kanon-relayer/relayer.example.toml` with `[chain]` pointed at the result.
+
+## M2: LEZ v0.2, on the public testnet
 
 > **Nothing below exists on the testnet any more.** It records the 2026-09-11
 > deployment to the LEZ v0.2 testnet. On 2026-09-30 the testnet restarted as a
 > fresh LEZ v0.3 chain, so the program, the config and the five feed accounts
-> are gone, and the v0.3 deployment (M5-01) replaces this page.
->
-> That deployment is `scripts/deploy-aggregator.sh deploy`, rehearsed end to
-> end against a local v0.3 sequencer on 2026-10-02: five program segments, the
-> admin established, and BTC, ETH, SOL, XMR and ZEC registered against
-> RedStone's roster, each then verified with `kanon dry-run` from the live
-> gateway, 5 of 5 signers. What is waiting is funding: v0.3 has no faucet, and
-> testnet tokens come from proof-of-work mining on a Bedrock node.
+> are gone.
 
 Recorded 2026-09-11 against `https://testnet.lez.logos.co`. This is what satisfies
 **F7** ("BTC/USD, ETH/USD, SOL/USD, XMR/USD and ZEC/USD registered on LEZ
 devnet/testnet") and the M2 half of **S1**.
 
-## Addresses
+### Addresses
 
 | | |
 | --- | --- |
@@ -41,7 +105,7 @@ five signers at a threshold of three, unpaused. All five are distinct accounts.
 The config account decodes as `AdminAccount { admin: Some(<the admin above>),
 pending: None }`.
 
-## Confirming it
+### Confirming it
 
 The program id is the guest's image id — a hash of the compiled ELF — and the
 guest builds in a pinned container, so it is reproducible from source. Every
@@ -81,7 +145,7 @@ Documented because `kanon-relayer/src/chain.rs` hand-rolls exactly this call and
 points here for the shape -- @diogofriggo on #81 noted the module claimed that
 before it was true.
 
-## Re-running it
+### Re-running it
 
 `the_five_feeds_register_on_the_public_testnet` in `e2e/tests/sequencer_e2e.rs`:
 
@@ -96,7 +160,7 @@ It is `#[ignore]`d and asserts `KANON_SEQUENCER_URL` rather than defaulting,
 because it writes to a chain other people share and cannot be reset. **CI does not
 run it.** Every step is idempotent, so a re-run continues rather than repeats.
 
-## What this is not
+### What this is not
 
 **The authority is a published key.** The admin account is derived from
 `TEST_ADMIN_KEY`, `[0x11; 32]`, which is in this repository. `NominateAdmin` and

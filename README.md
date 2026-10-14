@@ -180,10 +180,12 @@ carry.
 
 ### Where it is deployed
 
-Not yet on v0.3. The public testnet moved to a fresh v0.3 chain on 2026-09-30,
-and the M5-01 deployment will be recorded in `TESTNET.md`. What that file holds
-today is the 2026-09-11 rehearsal on the v0.2 testnet, which no longer exists
-there.
+On a local LEZ v0.3.0 sequencer, for M5: `TESTNET.md` records the deployment,
+its addresses, and the relayer operating it. The public testnet runs v0.3.1,
+which Logos calls experimental, and v0.4 replaces the programming model, so the
+public deployment moves to the milestone that ports Kanon to v0.4. `TESTNET.md`
+also keeps the 2026-09-11 deployment on the v0.2 testnet, which no longer
+exists there.
 
 ## Layout
 

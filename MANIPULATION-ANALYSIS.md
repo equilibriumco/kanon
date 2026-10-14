@@ -81,9 +81,11 @@ the round gap above: it was measured through `oracle-gateway-1`, which skipped
 sixteen rounds in thirty minutes that `oracle-gateway-2` served, so part of that
 gap is the gateway's rather than RedStone's.
 
-**Submission latency is still unmeasured**: fetch, assemble, submit, and wait for
-execution, on a chain with real traffic. It needs the testnet deployment (M5-01).
-A local sequencer gives a floor, not the figure.
+**Submission latency is still unmeasured on a public chain**: fetch, assemble,
+submit, and wait for execution, on a chain with real traffic. On the local M5-01
+deployment it was 14.5 to 15.5 s from submission to a readable price, which is
+the local chain's block cadence (`TESTNET.md`): a floor, not the figure. The
+figure comes with the public deployment, after the port to LEZ v0.4.
 
 The three-minute forward tolerance remains RedStone's own default for the other
 side of the window. It records what they judged adequate for skew. It is not a
