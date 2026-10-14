@@ -388,7 +388,7 @@ jobs:
           # stays outside a pull consumer's closure while the account types a
           # program cannot do without come in. SPEL left with LEZ v0.3 (M5-00),
           # and with it the pull extension's walk: `kanon-spel/` is outside the
-          # v0.3 workspace until SPEL supports it.
+          # v0.3 workspace; SPEL will not support v0.3 (back with the v0.4 port).
           diff <(printf '%s\n' \
                    kanon-clock \
                    lee_core \
@@ -569,7 +569,7 @@ jobs:
     name: IDL-driven CLI
     # Frozen with SPEL (M5-00). SPEL has no LEZ v0.3 support, so on this line
     # nothing builds against it: the committed IDL and `kanon-spel/` describe the
-    # v0.2 program as delivered on milestone4. Re-enable when SPEL catches up.
+    # v0.2 program as built on milestone4. SPEL will not support v0.3; re-enable with the v0.4 port.
     if: ${{ false }}
     runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     steps:
@@ -620,7 +620,7 @@ jobs:
     name: SPEL hook
     # Frozen with SPEL (M5-00). SPEL has no LEZ v0.3 support, so on this line
     # nothing builds against it: the committed IDL and `kanon-spel/` describe the
-    # v0.2 program as delivered on milestone4. Re-enable when SPEL catches up.
+    # v0.2 program as built on milestone4. SPEL will not support v0.3; re-enable with the v0.4 port.
     if: ${{ false }}
     runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 45

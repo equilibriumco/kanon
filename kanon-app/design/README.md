@@ -21,7 +21,8 @@ comparison to make. `nix build ./kanon-app#integration-test` runs it.
   committed RedStone capture of 2026-08-14 12:29:50 UTC. BTC's exact Q64.64
   integer. The program id and BTC feed account, from the LEZ v0.2 testnet
   deployment (`TESTNET.md`); the testnet has since been reset to v0.3, so they
-  were real when drawn and name nothing now, until M5-01 redeploys. The
+  were real when drawn and name nothing now; M5's deployment is on a local
+  chain (`TESTNET.md`), so there are no public ids to replace them with. The
   refusal code 605, `StalePackage`, from the aggregator's own table.
 - **Illustrative.** Which feed is in which state. The five rows show the five
   verdicts an operator has to tell apart, one each.

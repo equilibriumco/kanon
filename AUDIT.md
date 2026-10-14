@@ -41,7 +41,7 @@ Out of scope: everything off chain. The relayer, `kanon-cli`, `kanon-sdk`,
 `kanon-chain`, `kanon-clock`, `kanon-app` and `kanon-module` hold keys but no
 authority the chain does not check again: short of mishandling a key, the worst
 they can do is submit nothing, or submit something the program refuses. Also out: `m0/` (measurement), `e2e/`
-(the harness), `kanon-spel/` (frozen until SPEL supports LEZ v0.3), and LEZ
+(the harness), `kanon-spel/` (frozen until the v0.4 port; SPEL will not support LEZ v0.3), and LEZ
 itself.
 
 ## How it works, in four lines

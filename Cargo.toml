@@ -38,8 +38,8 @@ members = [
   "traceability",
 ]
 exclude = [
-  # M5-00: SPEL has no LEZ v0.3 support yet. The extensions (U5) stay as
-  # delivered on milestone4 until it does.
+  # M5-00: SPEL has no LEZ v0.3 support, and Logos will not add it. The
+  # extensions (U5) stay as built on milestone4 for v0.2 until the v0.4 port.
   "kanon-spel",
 
   # The measurement workspace, with its own `Cargo.lock` and its own pins.
@@ -111,16 +111,17 @@ kanon-sdk = { path = "kanon-sdk", version = "0.1.0" }
 reference-consumer-pull = { path = "reference-consumers/pull", version = "0.1.0" }
 reference-consumer-aggregator-read = { path = "reference-consumers/aggregator-read", version = "0.1.0" }
 
-# LEZ, and the canonical price account the aggregator is required to populate. Both come from Logos, and the two pins are one decision
-# rather than two: `twap_oracle_core` pins `lee_core` by tag v0.2.4, and cargo does
-# not unify a `tag` source with a `rev` source even when both name the same commit,
-# so the pin here has to be spelled identically or the guest links two incompatible
-# `AccountId` types.
+# LEZ, at the tag the product is built, tested and deployed against (M5-00). Up to
+# v0.2.4 the canonical price account came from `twap_oracle_core`, which pinned
+# `lee_core` itself, so this pin had to follow it; on v0.3 the account is defined
+# in `kanon-idl` and held to the vendored IDL instead, and nothing else in the
+# graph pins LEZ. The two crates are spelled by the same tag because one LEZ
+# must appear once: two sources would link two incompatible `AccountId` types.
+# Same-commit is not enough -- while `twap_oracle_core` pinned by `rev`, cargo
+# did not unify that with a `tag` naming the same commit.
 #
-# That is why the product is on LEZ v0.2.4 while `m0/` stays at v0.2.1: the product
-# tracks the LEZ that the programs it interoperates with are built against, and m0
-# tracks the LEZ its published figures were measured against. The workspace split is
-# what lets those be different answers.
+# `m0/` keeps its own pin: it tracks the LEZ its published figures were measured
+# against. The workspace split is what lets those be different answers.
 lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.3.0" }
 clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.3.0" }
 
@@ -129,14 +130,6 @@ clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.g
 # the LEZ graph already resolves, so it adds no new version to the tree.
 borsh = "1.8.0"
 
-# SPEL, for the aggregator. Only the macro crate here: `#[account_type]` is a
-# no-op the IDL generator reads, and the instruction enum needs nothing else, so
-# the core crate carries no framework runtime. The guest takes the full
-# framework, where the program actually runs.
-#
-# Spelled by the same tag the graph already resolves through `twap_oracle_core`,
-# which is what keeps one SPEL in the tree: a second revision would give the
-# guest two `AccountId` types, the hazard the `lee_core` note above describes.
 serde = { version = "1", features = ["derive"] }
 sha2 = { version = "0.10", default-features = false }
 
