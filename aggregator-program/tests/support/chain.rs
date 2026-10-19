@@ -41,6 +41,12 @@ pub const EXECUTOR: u32 = u32::MAX - 1;
 /// The genesis admin key of the build every administered chain runs.
 pub const GENESIS: [u8; 32] = [0xAD; 32];
 
+/// Another program on the chain: it sends, as a sync message, whatever its
+/// root message says to whichever actor it names. It stands for any program
+/// a key-holder might sign a transaction for -- what that program may then do
+/// with the key's authority is what the tests that use it check.
+pub const FORWARDER: AccountId = AccountId::new([0xF0; 32]);
+
 /// The aggregator's state on each account, and the chain's clock.
 #[derive(Default, Clone)]
 pub struct Chain {
@@ -80,6 +86,18 @@ impl ExecutionEnvironment for Runtime<'_> {
         input: &ReceiveInput,
         _view: &TransitionView<'_>,
     ) -> Result<Transition, Failed> {
+        if input.receiver.program_account_id == FORWARDER {
+            let (to, message): (Actor, Vec<u8>) =
+                borsh::from_slice(&input.message).expect("an actor and the bytes to send it");
+            let forward = lee_core::program::SyncMessage {
+                to,
+                message,
+                pda_seeds: BTreeSet::new(),
+            };
+            return Ok(lee_core::program::Response::keep_state()
+                .send(forward)
+                .into_transition(input.clone()));
+        }
         assert_eq!(
             input.receiver.program_account_id, PROGRAM,
             "the aggregator sends messages only to its own actors"
@@ -168,10 +186,31 @@ impl Chain {
         signers: &[AccountId],
         actors: &[Actor],
     ) -> Result<(), u32> {
+        self.deliver_bytes(
+            to,
+            &borsh::to_vec(message).expect("a message encodes"),
+            signers,
+            actors,
+        )
+    }
+
+    /// [`Chain::deliver`] with the root message already encoded, for a
+    /// program other than the aggregator.
+    ///
+    /// # Errors
+    ///
+    /// As [`Chain::send`].
+    pub fn deliver_bytes(
+        &mut self,
+        to: Actor,
+        message: &[u8],
+        signers: &[AccountId],
+        actors: &[Actor],
+    ) -> Result<(), u32> {
         let context = PublicExecutionContext::new(actors.iter().copied(), signers.iter().copied());
         let root = RootCall {
             to,
-            message: borsh::to_vec(message).expect("a message encodes"),
+            message: message.to_vec(),
         };
         let mut runtime = Runtime {
             chain: self,

@@ -196,6 +196,7 @@ fn every_cause() -> Vec<Refusal> {
         RouteError::NotFromAdminConfig.into(),
         RouteError::NotFromItsFeed.into(),
         RouteError::NotAnAuthorityCall.into(),
+        RouteError::NotFromTheTransaction.into(),
         SubmitError::FeedNotOurs.into(),
         SubmitError::FeedUndecodable.into(),
         SubmitError::FeedPaused.into(),
@@ -582,4 +583,71 @@ fn an_assertion_the_price_account_cannot_meet_is_refused_with_its_cause() {
     assert_eq!(code(assert_price(&held, 501, 60_000)), 1104, "one above");
     assert_eq!(code(assert_price(&held, 1, 0)), 1105);
     assert_eq!(code(assert_price(&[0xFF; 7], 1, 60_000)), 105);
+}
+
+#[test]
+fn an_admin_call_another_program_sends_in_a_transaction_the_admin_signed_is_refused() {
+    // The admin's signature authorises the admin's account for every delivery
+    // in the transaction, including a message some other program running in
+    // it sends to the admin's actor here. Only the transaction's own message
+    // is the admin asking.
+    let admin = AccountId::new(ADMIN);
+    let elsewhere = Actor::new(AccountId::new([0x44; 32]), AccountId::new([0x99; 32]));
+    let input = |from| ReceiveInput {
+        receiver: ours(admin),
+        from,
+        is_authorized: true,
+        pre_state: Vec::new().into(),
+        message: borsh::to_vec(&Message::Admin(AdminCall::RevokeAdmin)).expect("encodes"),
+    };
+    assert_eq!(code(handle(&input(Some(elsewhere)), &ADMIN)), 112);
+    assert_eq!(
+        code(handle(
+            &input(Some(ours(AccountId::new([0x44; 32])))),
+            &ADMIN
+        )),
+        112,
+        "not even from this program's own actor elsewhere"
+    );
+    let forwarded = handle(&input(None), &ADMIN)
+        .expect("the transaction's own message is the admin asking")
+        .sync_messages;
+    assert_eq!(forwarded.len(), 1);
+    assert_eq!(forwarded[0].to, config(), "forwarded to the admin config");
+}
+
+#[test]
+fn no_other_state_this_program_keeps_decodes_as_a_price_account() {
+    // `AssertPrice` is accepted at any of this program's actors and reads the
+    // receiver's state as a price account. That is safe because no other state
+    // the program writes has a price account's length, and borsh refuses
+    // trailing or missing bytes; this holds the lengths apart, so the argument
+    // is checked rather than incidental.
+    let price = stored(&publish_value()).len();
+    assert_eq!(price, 136, "RFP-019's six fixed-size fields");
+    let max = u8::try_from(MAX_SIGNERS).expect("fits a u8");
+    for n in 0..=max {
+        let feed = FeedAccount {
+            signers: (0..n).map(|i| [i; 20]).collect(),
+            ..feed()
+        };
+        assert_ne!(stored(&feed).len(), price, "a feed with {n} signers");
+    }
+    for admin in [
+        admin::AdminAccount {
+            admin: None,
+            pending: None,
+        },
+        admin::AdminAccount {
+            admin: Some(ADMIN),
+            pending: None,
+        },
+        admin::AdminAccount {
+            admin: Some(ADMIN),
+            pending: Some(ADMIN),
+        },
+    ] {
+        assert_ne!(stored(&admin).len(), price, "{admin:?}");
+    }
+    assert_ne!(RETIRED.len(), price, "the retired marker");
 }

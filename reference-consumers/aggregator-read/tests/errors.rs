@@ -20,6 +20,7 @@ fn every_cause() -> Vec<(String, u32)> {
         RouteError::NotAGovernedCall,
         RouteError::NotFromItsOwner,
         RouteError::NotThisOrdersId,
+        RouteError::NotFromTheTransaction,
     ];
     let authority = [
         AuthorityError::NotEstablished,

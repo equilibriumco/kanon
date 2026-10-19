@@ -98,7 +98,11 @@ both reference consumers; [ADR M5-00:01][m500] is what it replaced.
    `test:the_genesis_key_establishes_the_authority_once`,
    `test:a_build_without_a_genesis_key_cannot_initialise`,
    `test:a_handover_lands_in_two_transactions_and_moves_the_authority_once`,
-   `test:a_revocation_leaves_nobody_able_to_administer_for_good`.
+   `test:a_revocation_leaves_nobody_able_to_administer_for_good`. On LEZ 0.4 a
+   signature authorises the admin's account for every delivery in the
+   transaction, so an admin call is accepted only as the transaction's own
+   message, never from another program running in it (112).
+   `test:an_admin_call_another_program_sends_in_a_transaction_the_admin_signed_is_refused`.
 9. **A paused, retired or unregistered feed publishes nothing,** and a retired
    id cannot change its pair once it has published.
    `test:a_paused_retired_or_unregistered_feed_publishes_nothing`,

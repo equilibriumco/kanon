@@ -157,6 +157,7 @@ fn every_cause() -> Vec<Refusal> {
         RouteError::NotAGovernedCall.into(),
         RouteError::NotFromItsOwner.into(),
         RouteError::NotThisOrdersId.into(),
+        RouteError::NotFromTheTransaction.into(),
         OpenError::OwnerDidNotSign.into(),
         OpenError::AlreadyOpen.into(),
         OpenError::PairMismatch.into(),
@@ -428,4 +429,40 @@ fn the_largest_trust_registers() {
             .map(lee_core::account::ActorState::into_inner),
         Some(borsh::to_vec(&largest).expect("encodes"))
     );
+}
+
+#[test]
+fn a_call_another_program_sends_in_a_transaction_the_key_signed_is_refused() {
+    // A signature authorises the account for every delivery in the
+    // transaction, so the signer's actor takes an authority call or an order
+    // only as the transaction's own message.
+    let key = AccountId::new(GENESIS);
+    let elsewhere = Actor::new(AccountId::new([0x44; 32]), AccountId::new([0x99; 32]));
+    let open = Message::OpenOrder {
+        order_id: [0x0D; 32],
+        feed_id: trust().feed_id,
+        base_asset: [1; 32],
+        quote_asset: [2; 32],
+        decimals: 8,
+        max_age_ms: 60_000,
+        limit_price_q64: 1,
+    };
+    for message in [Message::Authority(AuthorityCall::AcceptAuthority), open] {
+        let input = |from| ReceiveInput {
+            receiver: ours(key),
+            from,
+            is_authorized: true,
+            pre_state: Vec::new().into(),
+            message: borsh::to_vec(&message).expect("encodes"),
+        };
+        assert_eq!(
+            code(handle(&input(Some(elsewhere)), &GENESIS)),
+            1108,
+            "{message:?}"
+        );
+        let forwarded = handle(&input(None), &GENESIS)
+            .expect("the transaction's own message")
+            .sync_messages;
+        assert_eq!(forwarded.len(), 1, "{message:?} is passed on");
+    }
 }

@@ -29,9 +29,11 @@ pub enum Message {
     SubmitPrice { payload: Vec<u8> },
     /// An operation the admin authority gates, or one that moves it.
     ///
-    /// To this program's actor on the signer's own account, which the signer
-    /// authorises by signing. A program can hold the authority the same way,
-    /// by sending this from a PDA it controls.
+    /// To this program's actor on the signer's own account, as the
+    /// transaction's own message, which the signer authorises by signing. Not
+    /// from another program: a signature authorises the account for every
+    /// delivery in the transaction, so only the root message is the key's
+    /// request (112).
     Admin(AdminCall),
 
     /// Internal: the signer's actor asks the admin config to check the

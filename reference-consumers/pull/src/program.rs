@@ -54,6 +54,11 @@ pub enum RouteError {
     /// A settlement naming an order id that does not derive to the order it
     /// was sent to.
     NotThisOrdersId,
+    /// An authority call or an order sent by a program rather than by the
+    /// transaction. A key that signed a transaction authorises its account
+    /// for every delivery in it, including messages other programs in that
+    /// transaction send, so only the root message is the key's request.
+    NotFromTheTransaction,
 }
 
 impl RouteError {
@@ -69,6 +74,7 @@ impl RouteError {
             Self::NotAGovernedCall => 1105,
             Self::NotFromItsOwner => 1106,
             Self::NotThisOrdersId => 1107,
+            Self::NotFromTheTransaction => 1108,
         }
     }
 }
@@ -85,6 +91,9 @@ impl fmt::Display for RouteError {
             }
             Self::NotFromItsOwner => "only its owner offers an order",
             Self::NotThisOrdersId => "the order id does not derive to this order's address",
+            Self::NotFromTheTransaction => {
+                "an authority call or an order is accepted only as the signed transaction's own message"
+            }
         })
     }
 }
@@ -173,6 +182,9 @@ pub fn handle(input: &ReceiveInput, genesis: &[u8; 32]) -> Result<Response, Refu
     let ours = |account| Actor::new(account, program);
     match message {
         Message::Authority(call) => {
+            if input.from.is_some() {
+                return Err(RouteError::NotFromTheTransaction.into());
+            }
             if !input.is_authorized {
                 return Err(AuthorityError::NotSigned.into());
             }
@@ -190,6 +202,9 @@ pub fn handle(input: &ReceiveInput, genesis: &[u8; 32]) -> Result<Response, Refu
             max_age_ms,
             limit_price_q64,
         } => {
+            if input.from.is_some() {
+                return Err(RouteError::NotFromTheTransaction.into());
+            }
             if !input.is_authorized {
                 return Err(OpenError::OwnerDidNotSign.into());
             }

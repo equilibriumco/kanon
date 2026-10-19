@@ -66,10 +66,18 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
    gone; 107 is reserved.
 
 5. **An admin call is addressed to the program's actor on the signer's own
-   account.** That delivery is authorised because the signer signed (803
-   otherwise), and it forwards the call to the admin config. A program can
-   hold the authority the same way, by sending from a PDA it controls; nothing
-   here assumes the admin is a key.
+   account, as the transaction's own message.** That delivery is authorised
+   because the signer signed (803 otherwise), and it forwards the call to the
+   admin config. It is refused when another actor sent it (112), even with
+   `is_authorized` set: on 0.4 a signature authorises the account for *every*
+   delivery in the transaction, so any program running in a transaction the
+   admin signed could otherwise send `Admin(RevokeAdmin)` to the admin's actor
+   and have it honoured. LEZ's actor-model manual names this as the model's
+   main footgun (`foundations/authorization.md`, *What `is_authorized` does
+   not mean*), and its rule is this one: an operation only the owner may start
+   checks `is_authorized` and `input.from.is_none()`. The cost is that a
+   program cannot hold the authority through a PDA; admitting one would mean
+   naming which program may, and nothing needs it yet.
 
 6. **PDAs are admitted by their seeds.** Each message to a PDA the program
    may be creating (the config on initialisation, a feed on registration, a
@@ -81,8 +89,9 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
    which would be charged the whole gas limit. Refusals still exit non-zero
    (M5-00:01, decision 11).
 
-8. **Codes.** 108–111 are redefined for routing, and 1101–1105 are new: the
-   aggregator's answers to a consumer's assertion (decision 9). 107, 902 and
+8. **Codes.** 108–111 are redefined for routing, 112 is new (decision 5),
+   and 1101–1105 are new: the aggregator's answers to a consumer's assertion
+   (decision 9). 107, 902 and
    1002 are reserved: the stale claim, and a feed too large for an account,
    which 0.4 has no cap for. The rest keep their numbers.
 
@@ -105,13 +114,16 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
 10. **Both consumers follow decisions 2, 3, 5 and 7.** Each keeps a config, a
     per-feed record (B's trust, A's source) and orders on PDAs; operations are
     chains between its own actors, each accepted from one sender (1102–1107);
-    an authority call goes through the signer's own actor; an order is opened
-    through its owner's. A settlement carries only the order id, which the
+    an authority call goes through the signer's own actor and an order is
+    opened through its owner's, each only as the transaction's own message
+    (1108, for decision 5's reason). A settlement carries only the order id, which the
     order checks derives to itself (1107), so the claim-and-check refusals of
     v0.3 are reserved: B's 1409 and 2009, A's 1409 and 2012. Codes for
     account-size limits 0.4 does not have are reserved too (B's 1305, 1405,
     2006; A's 1305, 1405, 2011), and A's 1406: a price below the limit is the
-    aggregator's 1104 now.
+    aggregator's 1104 now. The aggregator's numbers and a consumer's are
+    separate spaces, told apart by the log prefix (`kanon:` against `read:`
+    or `pull:`), so the aggregator's 1104 is not A's own 1104.
 
 11. **The host tests run LEZ's own executor.** `tests/support/chain.rs` drives
    `lee_core`'s `WholeExecution` with the aggregator's handler in place of a

@@ -61,6 +61,14 @@ pub enum RouteError {
     /// An authority call delivered anywhere but this program's admin config,
     /// or sent by anything but this program.
     NotAnAuthorityCall,
+    /// An admin call sent by a program rather than by the transaction.
+    ///
+    /// A key that signed a transaction authorises its account for every
+    /// delivery in it, including messages other programs in that transaction
+    /// send. So the signer's actor accepts an admin call only as the
+    /// transaction's own root message, where the signature means the key
+    /// asked for it.
+    NotFromTheTransaction,
 }
 
 impl RouteError {
@@ -73,6 +81,7 @@ impl RouteError {
             Self::NotFromAdminConfig => 109,
             Self::NotFromItsFeed => 110,
             Self::NotAnAuthorityCall => 111,
+            Self::NotFromTheTransaction => 112,
         }
     }
 }
@@ -85,6 +94,9 @@ impl fmt::Display for RouteError {
             Self::NotFromItsFeed => "only its own feed writes a price account",
             Self::NotAnAuthorityCall => {
                 "an authority call is carried out only by this program's admin config, at this program's request"
+            }
+            Self::NotFromTheTransaction => {
+                "an admin call is accepted only as the signed transaction's own message, not from another program"
             }
         })
     }
@@ -180,6 +192,9 @@ pub fn handle(input: &ReceiveInput, genesis: &[u8; 32]) -> Result<Response, Refu
     match message {
         Message::SubmitPrice { payload } => submit(input, &payload),
         Message::Admin(call) => {
+            if input.from.is_some() {
+                return Err(RouteError::NotFromTheTransaction.into());
+            }
             if !input.is_authorized {
                 return Err(AdminError::NotSigned.into());
             }

@@ -186,3 +186,37 @@ fn a_feed_change_sent_by_a_transaction_is_refused() {
         Err(109)
     );
 }
+
+#[test]
+fn a_program_the_admin_signs_a_transaction_for_cannot_speak_for_the_admin() {
+    // On LEZ 0.4 a signature authorises the signer's account for every
+    // delivery in the transaction, whoever sends it. So when the admin signs a
+    // transaction that runs some other program, that program can deliver an
+    // admin call to the admin's own actor with `is_authorized` set. Run
+    // through LEZ's executor: the admin signs a transaction to another
+    // program, which forwards `RevokeAdmin` to the admin's actor here.
+    use lee_core::account::Actor;
+    use support::chain::FORWARDER;
+
+    let mut chain = Chain::administered(0);
+    let admin = AccountId::new(GENESIS);
+    let admins_actor = Chain::actor(admin);
+    let config = Chain::actor(admin_config_id(&PROGRAM));
+    let forwarder = Actor::new(admin, FORWARDER);
+    let revoke = borsh::to_vec(&Message::Admin(AdminCall::RevokeAdmin)).expect("encodes");
+    assert_eq!(
+        chain.deliver_bytes(
+            forwarder,
+            &borsh::to_vec(&(admins_actor, revoke)).expect("encodes"),
+            &[admin],
+            &[forwarder, admins_actor, config],
+        ),
+        Err(112),
+        "a program the admin signed for is not the admin"
+    );
+    assert_eq!(
+        administers(&chain, GENESIS),
+        Ok(()),
+        "and the authority is untouched"
+    );
+}
