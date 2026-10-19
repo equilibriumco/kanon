@@ -4,11 +4,10 @@
 //! once, by the genesis key compiled into the build, and moves by nomination
 //! and acceptance so a typo cannot hand it to nobody.
 //!
-//! On LEZ v0.3 the checks split by what each phase can see. `plan` checks the
-//! signer signed and, for initialisation, is the genesis key. The admin config
-//! account's `apply` checks the stored authority, and writes the new state.
-//! The transitions here are the second half, as functions of the stored state
-//! and the signer's id.
+//! On LEZ 0.4 the signer's own actor checks the signature, and the admin
+//! config's actor checks the stored authority and writes the new state (see
+//! [`crate::program`]). The transitions here are the second half, as functions
+//! of the stored state and the signer's id.
 
 use borsh::{BorshDeserialize, BorshSerialize};
 use core::fmt;
@@ -27,7 +26,7 @@ pub struct AdminAccount {
 ///
 /// The numbers are v0.2's. 801 (a config account another program owns) and
 /// 812 (an authority key no program owns, which v0.2 would strand) cannot
-/// happen on v0.3 and stay reserved.
+/// happen since v0.3 and stay reserved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AdminError {
     /// The admin config account's shard is not an authority.

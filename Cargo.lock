@@ -11,7 +11,6 @@ dependencies = [
  "kanon-idl",
  "lee_core",
  "pull-lib",
- "risc0-zkvm",
  "serde",
  "serde_json",
  "sha2",
@@ -451,15 +450,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bytesize"
-version = "2.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7354288c522e7e980fafd2075d63d1285794c3a6a16cdd492f189ea406e5f18b"
-dependencies = [
- "serde_core",
-]
-
-[[package]]
 name = "camino"
 version = "1.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -550,7 +540,7 @@ dependencies = [
 [[package]]
 name = "clock_core"
 version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?tag=v0.3.0#db66590ab821a4e142c211017a3866d007f6fa77"
+source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=f6afdd285d274b3406b93877b16d85fd849c2df3#f6afdd285d274b3406b93877b16d85fd849c2df3"
 dependencies = [
  "borsh",
  "lee_core",
@@ -1541,11 +1531,10 @@ dependencies = [
 [[package]]
 name = "lee_core"
 version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?tag=v0.3.0#db66590ab821a4e142c211017a3866d007f6fa77"
+source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=f6afdd285d274b3406b93877b16d85fd849c2df3#f6afdd285d274b3406b93877b16d85fd849c2df3"
 dependencies = [
  "base58",
  "borsh",
- "bytesize",
  "chacha20",
  "derive_more",
  "ml-kem",

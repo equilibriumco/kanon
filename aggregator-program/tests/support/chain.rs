@@ -1,123 +1,238 @@
-//! A chain in miniature, for driving the aggregator the way LEZ v0.3 does.
+//! A chain in miniature, for driving the aggregator the way LEZ 0.4 does.
 //!
-//! It holds the aggregator's shard of each account, and runs an instruction as
-//! the sequencer would: [`try_plan`], checked with LEZ's own `validate_plan`,
-//! then the plan's timestamp window against the chain's clock, then each
-//! effect's [`try_apply`] against that account's shard. The writes land only if
-//! every step passes, since a failed transaction changes nothing.
+//! Each transaction runs through LEZ's own executor (`lee_core`'s
+//! `WholeExecution`), which is what the sequencer runs: it delivers the root
+//! message, computes each delivery's sender and authorisation, admits public
+//! accounts, and delivers the sync messages a handler sends, depth first.
+//! Where the sequencer would load a guest, this calls [`handle`] natively. The
+//! writes land only if every delivery succeeds and the chain's clock is inside
+//! the transaction's timestamp window, since a failed transaction changes
+//! nothing.
 //!
-//! What it does not model is the zkVM, fees, and every other program's shard:
+//! What it does not model is the zkVM, fees, and every other program's state:
 //! the aggregator only ever reads and writes its own.
 
 #![allow(dead_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use aggregator_program::address::{admin_config_id, feed_account_id, price_account_id};
-use aggregator_program::{try_apply, try_plan, Effect, FeedAccount, Instruction};
-use lee_core::account::AccountId;
-use lee_core::program::{validate_plan, AccountMeta, PlanInput};
+use aggregator_program::{handle, AdminCall, FeedAccount, Message};
+use lee_core::account::{AccountId, Actor, ActorState};
+use lee_core::execution_state::{
+    ExecutionEnvironment, ExecutionError, PublicExecutionContext, TransactionEntry, TransitionView,
+    WholeExecution,
+};
+use lee_core::program::{ReceiveInput, Transition};
+use lee_core::RootCall;
 
 /// This program's account, in every test.
 pub const PROGRAM: AccountId = AccountId::new([7; 32]);
 
-/// The code a run answers when the chain's clock is outside the plan's
+/// The code a run answers when the chain's clock is outside the transaction's
 /// timestamp window. Not one of the aggregator's: the chain refuses the
-/// transaction before any account's `apply` runs.
+/// transaction after every handler has run.
 pub const OUTSIDE_WINDOW: u32 = u32::MAX;
+
+/// The code a run answers when LEZ's executor refuses the transaction for a
+/// reason of its own, such as an account nobody admitted.
+pub const EXECUTOR: u32 = u32::MAX - 1;
 
 /// The genesis admin key of the build every administered chain runs.
 pub const GENESIS: [u8; 32] = [0xAD; 32];
 
-/// The aggregator's shards, and the chain's clock.
+/// The aggregator's state on each account, and the chain's clock.
 #[derive(Default, Clone)]
 pub struct Chain {
-    shards: BTreeMap<AccountId, Vec<u8>>,
+    states: BTreeMap<AccountId, Vec<u8>>,
+    /// Accounts that exist on chain without this program's state: every
+    /// account that has signed a transaction, since signing bumps its nonce.
+    existing: BTreeSet<AccountId>,
     pub now_ms: u64,
+    /// The genesis key of the build this chain runs.
+    pub genesis: [u8; 32],
+}
+
+/// Why a transaction failed, as the executor reports it.
+#[derive(Debug)]
+enum Failed {
+    Refused(u32),
+    Executor(ExecutionError),
+}
+
+impl From<ExecutionError> for Failed {
+    fn from(err: ExecutionError) -> Self {
+        Self::Executor(err)
+    }
+}
+
+/// The aggregator, as the executor's program runtime.
+struct Runtime<'chain> {
+    chain: &'chain Chain,
+    signers: BTreeSet<AccountId>,
+}
+
+impl ExecutionEnvironment for Runtime<'_> {
+    type Error = Failed;
+
+    fn handle_message(
+        &mut self,
+        input: &ReceiveInput,
+        _view: &TransitionView<'_>,
+    ) -> Result<Transition, Failed> {
+        assert_eq!(
+            input.receiver.program_account_id, PROGRAM,
+            "the aggregator sends messages only to its own actors"
+        );
+        handle(input, &self.chain.genesis)
+            .map(|response| response.into_transition(input.clone()))
+            .map_err(|refusal| Failed::Refused(refusal.code()))
+    }
+
+    fn public_actor_state(&mut self, actor: Actor) -> Result<ActorState, Failed> {
+        Ok(self.chain.state(&actor.account_id).into())
+    }
+
+    fn admits(&mut self, account_id: AccountId) -> Result<bool, Failed> {
+        // What the sequencer admits: an account that exists, or one the
+        // transaction gives evidence for, which its signers are.
+        Ok(self.chain.states.contains_key(&account_id)
+            || self.chain.existing.contains(&account_id)
+            || self.signers.contains(&account_id))
+    }
 }
 
 impl Chain {
     #[must_use]
     pub fn at(now_ms: u64) -> Self {
         Self {
-            shards: BTreeMap::new(),
+            states: BTreeMap::new(),
+            existing: BTreeSet::new(),
             now_ms,
+            genesis: GENESIS,
         }
     }
 
-    /// The aggregator's shard of `account`: empty if nothing was written.
+    /// The aggregator's state on `account`: empty if nothing was written.
     #[must_use]
-    pub fn shard(&self, account: &AccountId) -> Vec<u8> {
-        self.shards.get(account).cloned().unwrap_or_default()
+    pub fn state(&self, account: &AccountId) -> Vec<u8> {
+        self.states.get(account).cloned().unwrap_or_default()
     }
 
-    /// Puts `data` in the aggregator's shard of `account`, as an earlier
+    /// Puts `data` in the aggregator's state on `account`, as an earlier
     /// transaction would have.
     pub fn set(&mut self, account: AccountId, data: Vec<u8>) {
-        self.shards.insert(account, data);
+        self.states.insert(account, data);
     }
 
-    /// The aggregator's shard of `account`, as metadata.
+    /// The aggregator's actor on `account`.
     #[must_use]
-    pub fn meta(account: AccountId) -> AccountMeta {
-        AccountMeta {
-            account_id: account,
-            is_authorized: false,
-            program_account_id: PROGRAM,
-        }
+    pub const fn actor(account: AccountId) -> Actor {
+        Actor::new(account, PROGRAM)
     }
 
-    /// A signing account. Its shard is not the aggregator's to write.
-    #[must_use]
-    pub fn signer(account: AccountId) -> AccountMeta {
-        AccountMeta {
-            account_id: account,
-            is_authorized: true,
-            program_account_id: account,
-        }
-    }
-
-    /// Runs `instruction` with `accounts`, under a build whose genesis admin is
-    /// `genesis`.
+    /// Sends `message` to `to`, signed by `signers`, declaring `actors` as the
+    /// public actors the transaction touches.
     ///
     /// # Errors
     ///
-    /// The refusal's code, or [`OUTSIDE_WINDOW`]; nothing is written.
-    pub fn run(
+    /// The refusal's code, [`OUTSIDE_WINDOW`] or [`EXECUTOR`]; nothing is
+    /// written.
+    pub fn send(
         &mut self,
-        accounts: Vec<AccountMeta>,
-        instruction: Instruction,
-        genesis: &[u8; 32],
+        to: AccountId,
+        message: &Message,
+        signers: &[AccountId],
+        actors: &[AccountId],
     ) -> Result<(), u32> {
-        let input = PlanInput {
-            self_account_id: PROGRAM,
-            caller_account_id: None,
-            accounts,
-            instruction_data: borsh::to_vec(&instruction).expect("an instruction encodes"),
+        let actors: Vec<Actor> = actors
+            .iter()
+            .copied()
+            .chain([to])
+            .map(Self::actor)
+            .collect();
+        self.deliver(Self::actor(to), message, signers, &actors)
+    }
+
+    /// Sends `message` to `to`, signed by `signers`, declaring exactly
+    /// `actors` -- which must include `to` -- as the public actors the
+    /// transaction touches.
+    ///
+    /// # Errors
+    ///
+    /// As [`Chain::send`].
+    pub fn deliver(
+        &mut self,
+        to: Actor,
+        message: &Message,
+        signers: &[AccountId],
+        actors: &[Actor],
+    ) -> Result<(), u32> {
+        let context = PublicExecutionContext::new(actors.iter().copied(), signers.iter().copied());
+        let root = RootCall {
+            to,
+            message: borsh::to_vec(message).expect("a message encodes"),
         };
-        let plan = try_plan(&input, instruction, genesis).map_err(|r| r.code())?;
-        let output = plan.output();
-        validate_plan(&input, output).expect("LEZ accepts every plan the aggregator makes");
-        assert!(
-            output.chained_calls.is_empty(),
-            "the aggregator calls no other program"
-        );
-        if !output.timestamp_validity_window.is_valid_for(self.now_ms) {
+        let mut runtime = Runtime {
+            chain: self,
+            signers: signers.iter().copied().collect(),
+        };
+        let outcome = WholeExecution::new(context, TransactionEntry::Sync(root), &[])
+            .expect("the executor starts")
+            .execute(&mut runtime);
+        // A failed transaction is still included, and still bumps its
+        // signers' nonces, so they exist either way.
+        self.existing.extend(signers.iter().copied());
+        let outcome = outcome.map_err(|failed| match failed {
+            Failed::Refused(code) => code,
+            Failed::Executor(err) => {
+                eprintln!("executor refused: {err}");
+                EXECUTOR
+            }
+        })?;
+        if !outcome.public.validity.timestamps.is_valid_for(self.now_ms) {
             return Err(OUTSIDE_WINDOW);
         }
-
-        let mut writes = Vec::new();
-        for effect in &output.effects {
-            let account = effect.selector.account_id;
-            let decoded: Effect = borsh::from_slice(&effect.data).expect("an effect it wrote");
-            if let Some(data) = try_apply(decoded, &self.shard(&account)).map_err(|r| r.code())? {
-                writes.push((account, data));
+        // The outcome names every declared account; only the actor states it
+        // carries were written, as LEZ merges a projection into an account.
+        for (account, data) in outcome.public.accounts {
+            if let Some(state) = data.actor_states.get(&PROGRAM) {
+                self.states.insert(account, state.clone().into_inner());
             }
         }
-        for (account, data) in writes {
-            self.shards.insert(account, data);
-        }
         Ok(())
+    }
+
+    /// Submits `payload` to `feed_id`'s feed, as anyone may.
+    ///
+    /// # Errors
+    ///
+    /// As [`Chain::send`].
+    pub fn submit(&mut self, feed_id: &[u8; 32], payload: &[u8]) -> Result<(), u32> {
+        let feed = feed_account_id(&PROGRAM, feed_id);
+        self.send(
+            feed,
+            &Message::SubmitPrice {
+                payload: payload.to_vec(),
+            },
+            &[],
+            &[price_account_id(&PROGRAM, &feed)],
+        )
+    }
+
+    /// Runs `call` as `key`, through `key`'s own actor, `key` signing.
+    ///
+    /// # Errors
+    ///
+    /// As [`Chain::send`].
+    pub fn admin(&mut self, key: [u8; 32], call: AdminCall) -> Result<(), u32> {
+        let signer = AccountId::new(key);
+        let mut actors = vec![admin_config_id(&PROGRAM)];
+        if let Some(feed_id) = call.feed_id() {
+            let feed = feed_account_id(&PROGRAM, feed_id);
+            actors.extend([feed, price_account_id(&PROGRAM, &feed)]);
+        }
+        self.send(signer, &Message::Admin(call), &[signer], &actors)
     }
 
     /// A chain at `now_ms` whose authority [`GENESIS`] established.
@@ -125,42 +240,20 @@ impl Chain {
     pub fn administered(now_ms: u64) -> Self {
         let mut chain = Self::at(now_ms);
         chain
-            .admin(GENESIS, Instruction::InitialiseAdmin)
+            .admin(GENESIS, AdminCall::InitialiseAdmin)
             .expect("the genesis key initialises");
         chain
     }
 
-    /// Runs an admin-config instruction, `[admin config, key]`, `key` signing.
+    /// Registers `feed`, `key` signing.
     ///
     /// # Errors
     ///
-    /// As [`Chain::run`].
-    pub fn admin(&mut self, key: [u8; 32], instruction: Instruction) -> Result<(), u32> {
-        self.run(
-            vec![
-                Self::meta(admin_config_id(&PROGRAM)),
-                Self::signer(AccountId::new(key)),
-            ],
-            instruction,
-            &GENESIS,
-        )
-    }
-
-    /// Registers `feed`, `[feed, price, admin config, key]`, `key` signing.
-    ///
-    /// # Errors
-    ///
-    /// As [`Chain::run`].
+    /// As [`Chain::send`].
     pub fn register(&mut self, key: [u8; 32], feed: &FeedAccount) -> Result<(), u32> {
-        let at = feed_account_id(&PROGRAM, &feed.feed_id);
-        self.run(
-            vec![
-                Self::meta(at),
-                Self::meta(price_account_id(&PROGRAM, &at)),
-                Self::meta(admin_config_id(&PROGRAM)),
-                Self::signer(AccountId::new(key)),
-            ],
-            Instruction::RegisterFeed {
+        self.admin(
+            key,
+            AdminCall::RegisterFeed {
                 feed_id: feed.feed_id,
                 base_asset: feed.base_asset,
                 quote_asset: feed.quote_asset,
@@ -169,36 +262,12 @@ impl Chain {
                 signers: feed.signers.clone(),
                 threshold: feed.threshold,
             },
-            &GENESIS,
-        )
-    }
-
-    /// Runs a feed-management instruction on `feed_id`'s account, `[feed,
-    /// admin config, key]`, `key` signing.
-    ///
-    /// # Errors
-    ///
-    /// As [`Chain::run`].
-    pub fn manage(
-        &mut self,
-        key: [u8; 32],
-        feed_id: &[u8; 32],
-        instruction: Instruction,
-    ) -> Result<(), u32> {
-        self.run(
-            vec![
-                Self::meta(feed_account_id(&PROGRAM, feed_id)),
-                Self::meta(admin_config_id(&PROGRAM)),
-                Self::signer(AccountId::new(key)),
-            ],
-            instruction,
-            &GENESIS,
         )
     }
 
     /// The feed stored at `feed_id`'s account.
     #[must_use]
     pub fn feed(&self, feed_id: &[u8; 32]) -> FeedAccount {
-        borsh::from_slice(&self.shard(&feed_account_id(&PROGRAM, feed_id))).expect("a live feed")
+        borsh::from_slice(&self.state(&feed_account_id(&PROGRAM, feed_id))).expect("a live feed")
     }
 }

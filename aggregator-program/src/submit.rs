@@ -5,9 +5,9 @@
 //! nowhere else: a payload is either signed by enough authorised keys or it is
 //! not, whoever relays it.
 //!
-//! On LEZ v0.3 the check is split (see [`crate::program`]): the instruction
-//! carries the registration it claims, `plan` verifies the payload against that
-//! claim, and the feed account's `apply` holds the claim to what is stored.
+//! On LEZ 0.4 the feed's actor verifies the payload against the registration
+//! it holds, and sends the price to the feed's price account (see
+//! [`crate::program`]).
 
 use core::fmt;
 
@@ -22,9 +22,10 @@ use crate::publish::PublishError;
 ///
 /// Every leaf cause keeps its own [`Self::code`], because a caller that cannot
 /// tell two failures apart cannot act on either. The numbers are v0.2's: a
-/// cause v0.3 makes impossible keeps its number reserved rather than giving it
-/// to something else (104, a price account another program owns; 201-204, the
-/// clock account, which v0.3 replaces with a timestamp window).
+/// cause a later LEZ makes impossible keeps its number reserved rather than
+/// giving it to something else (104, a price account another program owns;
+/// 201-204, the clock account, which v0.3 replaced with a timestamp window;
+/// 107, a stale claimed registration, which 0.4's feed actor has no need of).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SubmitError {
     /// Nothing is registered at the feed account.
@@ -37,13 +38,6 @@ pub enum SubmitError {
     PriceAccountUndecodable,
     /// The feed was retired.
     FeedDeregistered,
-    /// The stored registration is not the one the submission claimed.
-    ///
-    /// New on v0.3, where the instruction carries the registration it was
-    /// verified against. A relayer reads the registration before it submits, so
-    /// this means the feed was rotated (or paused) between the read and the
-    /// submission: read it again.
-    RegistrationChanged,
     /// The feed's stored configuration does not describe a usable feed.
     Config(ConfigError),
     /// Verification refused the payload.
@@ -64,7 +58,6 @@ impl SubmitError {
             Self::FeedPaused => 103,
             Self::PriceAccountUndecodable => 105,
             Self::FeedDeregistered => 106,
-            Self::RegistrationChanged => 107,
             Self::Config(err) => config_code(*err),
             Self::Verify(err) => verify_code(*err),
             Self::Publish(err) => publish_code(*err),
@@ -162,10 +155,6 @@ impl fmt::Display for SubmitError {
             Self::FeedDeregistered => {
                 f.write_str("this feed was deregistered, so its account holds no feed")
             }
-            Self::RegistrationChanged => f.write_str(
-                "the feed's registration is not the one this submission was verified \
-                 against; read it again and resubmit",
-            ),
             Self::Config(err) => write!(f, "the feed's stored configuration is unusable: {err:?}"),
             Self::Verify(err) => write!(f, "the payload did not verify: {err:?}"),
             Self::Publish(err) => write!(f, "the verified price was not published: {err:?}"),

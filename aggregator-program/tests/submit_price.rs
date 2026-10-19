@@ -1,13 +1,14 @@
-//! The submission path on LEZ v0.3, driven by the committed RedStone capture.
+//! The submission path on LEZ 0.4, driven by the committed RedStone capture.
 //!
-//! Every case runs through `support::Chain`: the aggregator's `plan`, LEZ's own
-//! `validate_plan`, the chain's timestamp window, then each account's `apply`.
+//! Every case runs through `support::Chain`: LEZ's own executor delivering the
+//! submission to the feed's actor and its price to the price account's, then
+//! the chain's timestamp window.
 //! What is RedStone's here is the packages and the signatures over them; the
 //! envelope around them was assembled by `scripts/capture-redstone-vectors.py`.
 
 use aggregator_program::address::{admin_config_id, feed_account_id, price_account_id};
 use aggregator_program::publish::REDSTONE_SOURCE_ID;
-use aggregator_program::{FeedAccount, Instruction, RETIRED};
+use aggregator_program::{FeedAccount, Message, RETIRED};
 use borsh::BorshDeserialize as _;
 use kanon_idl::OraclePriceAccount;
 use lee_core::account::AccountId;
@@ -20,7 +21,7 @@ mod support;
 #[path = "../../verifier-core/tests/support/vectors.rs"]
 mod vectors;
 
-use support::chain::{Chain, OUTSIDE_WINDOW, PROGRAM};
+use support::chain::{Chain, EXECUTOR, OUTSIDE_WINDOW, PROGRAM};
 use vectors::Vector;
 
 /// RedStone's scale for `redstone-primary-prod`, the constant the conformance
@@ -32,7 +33,6 @@ const MAX_AGE_MS: u64 = 60_000;
 const THRESHOLD: u8 = 3;
 const BASE: [u8; 32] = [0xB7; 32];
 const QUOTE: [u8; 32] = [0x05; 32];
-const NO_GENESIS: [u8; 32] = [0; 32];
 
 fn feed_state(v: &Vector) -> FeedAccount {
     let mut feed_id = [0u8; 32];
@@ -64,23 +64,13 @@ fn chain_with(stored: &FeedAccount, now_ms: u64) -> Chain {
     chain
 }
 
-/// Submits `payload` claiming `claimed`, to `claimed`'s feed and price accounts.
-fn submit(chain: &mut Chain, claimed: &FeedAccount, payload: &[u8]) -> Result<(), u32> {
-    chain.run(
-        vec![
-            Chain::meta(feed_at(claimed)),
-            Chain::meta(price_at(claimed)),
-        ],
-        Instruction::SubmitPrice {
-            registration: claimed.clone(),
-            payload: payload.to_vec(),
-        },
-        &NO_GENESIS,
-    )
+/// Submits `payload` to `feed`'s feed actor.
+fn submit(chain: &mut Chain, feed: &FeedAccount, payload: &[u8]) -> Result<(), u32> {
+    chain.submit(&feed.feed_id, payload)
 }
 
 fn published(chain: &Chain, state: &FeedAccount) -> OraclePriceAccount {
-    OraclePriceAccount::try_from_slice(&chain.shard(&price_at(state))).expect("a price account")
+    OraclePriceAccount::try_from_slice(&chain.state(&price_at(state))).expect("a price account")
 }
 
 /// The median the gateway's own decoded values imply, on the account's scale:
@@ -154,14 +144,17 @@ fn a_submission_reads_the_feed_and_writes_only_the_price_account() {
     let v = vectors::named("BTC");
     let state = feed_state(&v);
     let mut chain = chain_with(&state, v.timestamp_ms);
-    let feed_before = chain.shard(&feed_at(&state));
+    let feed_before = chain.state(&feed_at(&state));
     submit(&mut chain, &state, &v.payload).expect("publishes");
     assert_eq!(
-        chain.shard(&feed_at(&state)),
+        chain.state(&feed_at(&state)),
         feed_before,
         "the feed is read and not written"
     );
-    assert!(!chain.shard(&price_at(&state)).is_empty());
+    assert!(
+        !chain.state(&price_at(&state)).is_empty(),
+        "the price account is written"
+    );
 }
 
 #[test]
@@ -226,7 +219,7 @@ fn a_signer_outside_the_registered_set_cannot_publish() {
 #[test]
 fn the_window_is_two_sided_both_edges_inclusive_and_the_chain_enforces_it() {
     // v0.2 read a clock account and verification refused (605 stale, 606
-    // future). v0.3 states the window to the chain instead, which refuses the
+    // future). Since v0.3 the window is stated to the chain instead, which refuses the
     // transaction outright: verification itself runs against the payload's own
     // moment. `kanon dry-run` still answers 605 and 606, off chain.
     let v = vectors::named("BTC");
@@ -262,7 +255,7 @@ fn the_window_is_two_sided_both_edges_inclusive_and_the_chain_enforces_it() {
             "{label}"
         );
         assert!(
-            chain.shard(&price_at(&state)).is_empty(),
+            chain.state(&price_at(&state)).is_empty(),
             "{label}: nothing written"
         );
     }
@@ -270,8 +263,9 @@ fn the_window_is_two_sided_both_edges_inclusive_and_the_chain_enforces_it() {
 
 #[test]
 fn a_price_account_pricing_another_pair_is_refused() {
-    // 607 on v0.2, where verification compared the price account's pair. v0.3's
-    // plan cannot read the price account, so its apply refuses, as 701.
+    // 607 on v0.2, where verification compared the price account's pair. The
+    // feed actor cannot read the price account, so the price actor refuses, as
+    // 701.
     let v = vectors::named("BTC");
     let state = feed_state(&v);
     let mut chain = chain_with(&state, v.timestamp_ms);
@@ -317,81 +311,46 @@ fn the_published_pair_outlives_the_registration_it_belonged_to() {
 }
 
 #[test]
-fn the_registration_a_submission_claims_has_to_be_the_one_stored() {
-    // New on v0.3: plan verifies against the registration the instruction
-    // carries, so a submitter could claim a roster the feed does not have. The
-    // feed account's apply refuses anything but what is stored. Every field,
-    // not one: the comparison is whole-struct today, and this is what holds it
-    // there if it is ever written field by field. SEC2 rests on it.
+fn a_submission_is_verified_against_the_registration_the_feed_holds() {
+    // A submission carries only the payload; the roster, threshold, scale and
+    // window it is held to are the feed actor's own state. SEC2 rests on it:
+    // the same payload that publishes under the registered roster is refused
+    // under a stricter one, with nothing written.
     let v = vectors::named("BTC");
-    let stored = feed_state(&v);
-    // Claims the payload still verifies against, so only the claim check can
-    // refuse them: each has to answer 107 exactly.
-    let verifying = [
+    let registered = feed_state(&v);
+    let mut chain = chain_with(&registered, v.timestamp_ms);
+    submit(&mut chain, &registered, &v.payload).expect("publishes under its own roster");
+
+    for (label, stricter, code) in [
         (
-            "a laxer threshold",
+            "a roster missing one of the payload's signers",
             FeedAccount {
-                threshold: 1,
-                ..stored.clone()
+                signers: registered.signers[..4].to_vec(),
+                ..registered.clone()
             },
+            601,
         ),
         (
-            "another scale",
+            "a threshold above the payload's signers",
             FeedAccount {
-                decimals: 6,
-                ..stored.clone()
+                threshold: 6,
+                signers: [registered.signers.clone(), vec![[0xAA; 20]]].concat(),
+                ..registered.clone()
             },
+            602,
         ),
-        (
-            "a wider window",
-            FeedAccount {
-                max_age_ms: 5 * MAX_AGE_MS,
-                ..stored.clone()
-            },
-        ),
-        (
-            "another base asset",
-            FeedAccount {
-                base_asset: [0xEE; 32],
-                ..stored.clone()
-            },
-        ),
-        (
-            "another quote asset",
-            FeedAccount {
-                quote_asset: [0xEE; 32],
-                ..stored.clone()
-            },
-        ),
-        (
-            "a roster with one more signer",
-            FeedAccount {
-                signers: [stored.signers.clone(), vec![[0xAA; 20]]].concat(),
-                ..stored.clone()
-            },
-        ),
-    ];
-    for (label, claimed) in verifying {
-        let mut chain = chain_with(&stored, v.timestamp_ms);
+    ] {
+        let mut chain = chain_with(&stricter, v.timestamp_ms);
         assert_eq!(
-            submit(&mut chain, &claimed, &v.payload),
-            Err(107),
+            submit(&mut chain, &stricter, &v.payload),
+            Err(code),
             "{label}"
         );
         assert!(
-            chain.shard(&price_at(&stored)).is_empty(),
+            chain.state(&price_at(&stricter)).is_empty(),
             "{label}: nothing written"
         );
     }
-    // A roster missing one of the payload's signers fails verification first
-    // (601), because every package for the feed is checked strictly; refused
-    // either way, which is the property.
-    let mut chain = chain_with(&stored, v.timestamp_ms);
-    let fewer = FeedAccount {
-        signers: stored.signers[..4].to_vec(),
-        ..stored.clone()
-    };
-    assert_eq!(submit(&mut chain, &fewer, &v.payload), Err(601));
 }
 
 #[test]
@@ -404,65 +363,78 @@ fn a_paused_retired_or_unregistered_feed_publishes_nothing() {
         ..state.clone()
     };
     let mut chain = chain_with(&paused, v.timestamp_ms);
-    assert_eq!(
-        submit(&mut chain, &state, &v.payload),
-        Err(103),
-        "paused, claimed live"
-    );
-    assert_eq!(
-        submit(&mut chain, &paused, &v.payload),
-        Err(103),
-        "paused, claimed paused"
-    );
+    assert_eq!(submit(&mut chain, &state, &v.payload), Err(103), "paused");
 
     let mut chain = Chain::at(v.timestamp_ms);
     chain.set(feed_at(&state), RETIRED.to_vec());
     assert_eq!(submit(&mut chain, &state, &v.payload), Err(106), "retired");
 
+    // A feed account nothing was ever registered at does not exist, so LEZ
+    // does not admit it and the submission never reaches the program. 101
+    // remains for a feed account that exists with nothing of ours on it.
     let mut chain = Chain::at(v.timestamp_ms);
     assert_eq!(
         submit(&mut chain, &state, &v.payload),
-        Err(101),
+        Err(EXECUTOR),
         "never registered"
+    );
+    let mut chain = Chain::at(v.timestamp_ms);
+    chain.set(feed_at(&state), Vec::new());
+    assert_eq!(
+        submit(&mut chain, &state, &v.payload),
+        Err(101),
+        "an account holding nothing of ours"
     );
 }
 
 #[test]
-fn a_submission_to_the_wrong_accounts_is_refused_before_verification() {
+fn a_price_written_by_anything_but_its_feed_is_refused() {
+    // The price account's own message, sent straight to it: were this
+    // accepted, anyone could publish any price.
     let v = vectors::named("BTC");
     let state = feed_state(&v);
-    let eth = feed_state(&vectors::named("ETH"));
     let mut chain = chain_with(&state, v.timestamp_ms);
-    let instruction = || Instruction::SubmitPrice {
-        registration: state.clone(),
-        payload: v.payload.clone(),
-    };
+    submit(&mut chain, &state, &v.payload).expect("publishes, so the price account exists");
+    let before = chain.state(&price_at(&state));
+    let forged = Message::Publish(stored_price(v.timestamp_ms + 1, 0));
     assert_eq!(
-        chain.run(
-            vec![Chain::meta(feed_at(&eth)), Chain::meta(price_at(&state))],
-            instruction(),
-            &NO_GENESIS
-        ),
-        Err(109),
-        "another feed's account"
+        chain.send(price_at(&state), &forged, &[], &[]),
+        Err(110),
+        "from a transaction"
     );
     assert_eq!(
-        chain.run(
-            vec![Chain::meta(feed_at(&state)), Chain::meta(price_at(&eth))],
-            instruction(),
-            &NO_GENESIS
+        chain.send(
+            price_at(&state),
+            &Message::PairIs {
+                base: BASE,
+                quote: QUOTE
+            },
+            &[],
+            &[]
         ),
         Err(110),
-        "another feed's price account"
+        "the pair check, from a transaction"
     );
+    assert_eq!(chain.state(&price_at(&state)), before);
+}
+
+#[test]
+fn a_submission_to_an_account_holding_no_feed_is_refused() {
+    let v = vectors::named("BTC");
+    let state = feed_state(&v);
+    let mut chain = chain_with(&state, v.timestamp_ms);
+    submit(&mut chain, &state, &v.payload).expect("publishes");
+    // The price account holds a price, not a feed.
     assert_eq!(
-        chain.run(
-            vec![Chain::meta(feed_at(&state))],
-            instruction(),
-            &NO_GENESIS
+        chain.send(
+            price_at(&state),
+            &Message::SubmitPrice {
+                payload: v.payload.clone()
+            },
+            &[],
+            &[]
         ),
-        Err(108),
-        "too few accounts"
+        Err(102)
     );
 }
 
@@ -552,7 +524,7 @@ fn a_submission_writes_only_its_own_feeds_price_account() {
     chain.set(feed_at(&e), borsh::to_vec(&e).expect("encodes"));
     submit(&mut chain, &b, &btc.payload).expect("BTC publishes");
     assert!(
-        chain.shard(&price_at(&e)).is_empty(),
+        chain.state(&price_at(&e)).is_empty(),
         "ETH's price account untouched"
     );
     chain.now_ms = eth.timestamp_ms;
@@ -588,7 +560,7 @@ fn every_upstream_failure_refuses_with_its_own_cause_and_writes_nothing() {
             "{name}"
         );
         assert!(
-            chain.shard(&price_at(&state)).is_empty(),
+            chain.state(&price_at(&state)).is_empty(),
             "{name}: nothing written"
         );
     }

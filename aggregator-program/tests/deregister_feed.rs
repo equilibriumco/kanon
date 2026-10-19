@@ -2,15 +2,15 @@
 //!
 //! The round trip is the point. A feed's address is its id's (ADR 33), so if a
 //! retired account could not hold a new registration, retiring `BTC` once would
-//! spend the id for the life of the deployment. On v0.3 a retirement writes
-//! [`RETIRED`] to the feed's shard: a shard cannot be handed back, and the
-//! marker is what tells a retired feed from one never registered.
+//! spend the id for the life of the deployment. A retirement writes [`RETIRED`]
+//! to the feed's state: an actor's state cannot be handed back, and the marker
+//! is what tells a retired feed from one never registered.
 
 mod support;
 
 use aggregator_program::address::{feed_account_id, price_account_id};
 use aggregator_program::publish::{NO_CONFIDENCE_INTERVAL, REDSTONE_SOURCE_ID};
-use aggregator_program::{FeedAccount, Instruction, RETIRED};
+use aggregator_program::{AdminCall, FeedAccount, RETIRED};
 use kanon_idl::OraclePriceAccount;
 use lee_core::account::AccountId;
 use support::chain::{Chain, GENESIS, PROGRAM};
@@ -35,7 +35,7 @@ fn feed(name: &[u8], set: u8, threshold: u8) -> FeedAccount {
 }
 
 fn retire(chain: &mut Chain, id: [u8; 32]) -> Result<(), u32> {
-    chain.manage(GENESIS, &id, Instruction::DeregisterFeed { feed_id: id })
+    chain.admin(GENESIS, AdminCall::DeregisterFeed { feed_id: id })
 }
 
 /// A chain holding `name`, registered and then retired.
@@ -70,7 +70,7 @@ fn publish(chain: &mut Chain, name: &[u8], base: [u8; 32], quote: [u8; 32]) {
 fn a_feed_id_survives_being_retired() {
     let id = feed_id(b"BTC");
     let mut chain = retired(b"BTC");
-    assert_eq!(chain.shard(&feed_account_id(&PROGRAM, &id)), RETIRED);
+    assert_eq!(chain.state(&feed_account_id(&PROGRAM, &id)), RETIRED);
 
     let again = feed(b"BTC", 3, 2);
     chain
@@ -85,7 +85,7 @@ fn a_retired_feed_cannot_be_managed_or_retired_again() {
     let mut chain = retired(b"ETH");
     assert_eq!(retire(&mut chain, id), Err(106));
     assert_eq!(
-        chain.manage(GENESIS, &id, Instruction::PauseFeed { feed_id: id }),
+        chain.admin(GENESIS, AdminCall::PauseFeed { feed_id: id }),
         Err(106)
     );
 }
@@ -99,9 +99,9 @@ fn a_retirement_leaves_the_price_account_alone() {
         .expect("registers");
     publish(&mut chain, b"BTC", [0xB7; 32], [0x05; 32]);
     let price = price_account_id(&PROGRAM, &feed_account_id(&PROGRAM, &id));
-    let before = chain.shard(&price);
+    let before = chain.state(&price);
     retire(&mut chain, id).expect("retires");
-    assert_eq!(chain.shard(&price), before, "the last price stays readable");
+    assert_eq!(chain.state(&price), before, "the last price stays readable");
 }
 
 #[test]
@@ -117,7 +117,7 @@ fn a_feed_id_may_not_change_its_pair_once_it_has_published() {
     };
     assert_eq!(chain.register(GENESIS, &repointed), Err(903));
     assert_eq!(
-        chain.shard(&feed_account_id(&PROGRAM, &feed_id(b"BTC"))),
+        chain.state(&feed_account_id(&PROGRAM, &feed_id(b"BTC"))),
         RETIRED,
         "a refused registration writes nothing"
     );
@@ -139,29 +139,11 @@ fn a_retired_feed_refuses_submissions_as_retired() {
 
     let mut chain = retired(b"BTC");
     let keys: Vec<_> = (1..=3u8).map(test_support::signing_key).collect();
-    let claimed = FeedAccount {
-        signers: keys.iter().map(|k| test_support::address_of(k).0).collect(),
-        ..feed(b"BTC", 5, 3)
-    };
     let now = 1_700_000_000_000u64;
     let mut builder = test_support::PayloadBuilder::default();
     for key in &keys {
         builder = builder.signed_package(key, &[(b"BTC", &100u32.to_be_bytes())], now);
     }
     chain.now_ms = now;
-    let at = feed_account_id(&PROGRAM, &claimed.feed_id);
-    assert_eq!(
-        chain.run(
-            vec![
-                Chain::meta(at),
-                Chain::meta(price_account_id(&PROGRAM, &at))
-            ],
-            Instruction::SubmitPrice {
-                registration: claimed,
-                payload: builder.build(),
-            },
-            &GENESIS,
-        ),
-        Err(106)
-    );
+    assert_eq!(chain.submit(&feed_id(b"BTC"), &builder.build()), Err(106));
 }

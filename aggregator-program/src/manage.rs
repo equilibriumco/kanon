@@ -2,7 +2,10 @@
 
 use verifier_core::ConfigError;
 
-/// Why a management instruction changed nothing.
+/// Why a management call changed nothing.
+///
+/// 1002, a feed too large for an account, stays reserved: since 0.4 an
+/// actor's state has no size cap, only a storage fee.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManageError {
     /// Nothing is registered at the feed account.
@@ -19,8 +22,6 @@ pub enum ManageError {
     AlreadyPaused,
     /// Unpausing a feed that is not paused.
     NotPaused,
-    /// The serialised feed does not fit an account shard.
-    FeedTooLarge,
 }
 
 impl From<ConfigError> for ManageError {
@@ -39,7 +40,6 @@ impl ManageError {
             Self::FeedUndecodable => 102,
             Self::FeedDeregistered => 106,
             Self::FeedMismatch => 1001,
-            Self::FeedTooLarge => 1002,
             Self::AlreadyPaused => 1003,
             Self::NotPaused => 1004,
             Self::Config(err) => crate::submit::config_code(*err),
@@ -56,7 +56,6 @@ impl core::fmt::Display for ManageError {
             Self::FeedMismatch => {
                 f.write_str("the feed account does not hold the feed id the caller named")
             }
-            Self::FeedTooLarge => f.write_str("the serialised feed does not fit an account's data"),
             Self::AlreadyPaused => f.write_str("this feed is already paused"),
             Self::NotPaused => f.write_str("this feed is not paused"),
             Self::Config(err) => write!(f, "{err:?}"),

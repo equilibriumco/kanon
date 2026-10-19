@@ -46,12 +46,12 @@ itself.
 
 ## How it works, in four lines
 
-A submission carries RedStone's signed packages and the feed's registration.
-`plan` verifies the packages against that registration in `verifier-core` and
-sets the transaction's timestamp window; the feed account's `apply` refuses
-unless the registration claimed is the one stored; the price account's `apply`
-writes the median if it is newer. [ADR M5-00:01][m500] is the design on LEZ
-v0.3, decisions 1 and 2 especially.
+A submission carries RedStone's signed packages, sent to the feed's actor. It
+verifies them in `verifier-core` against the registration it holds, sets the
+transaction's timestamp window, and sends the median to the feed's price
+account, whose actor writes it if it is newer and accepts it from that feed
+alone. [ADR M5-00:02][m5002] is the aggregator's design on LEZ 0.4; the
+reference consumers are still on v0.3 ([ADR M5-00:01][m500]).
 
 ## What must hold
 
@@ -79,10 +79,14 @@ v0.3, decisions 1 and 2 especially.
    so the pair is a registration claim and a mismatch refuses. [ADR 16][adr16].
    `test:a_feed_registered_against_another_pair_is_refused`,
    `test:a_pair_matching_only_on_the_base_is_still_a_mismatch`.
-6. **What an instruction claims is held to what is stored.** `plan` cannot read a
-   shard, so it trusts the registration the instruction carries; `apply` refuses
-   (107) unless it is the stored one. This is the place a v0.2 reviewer would not
-   look. `test:the_registration_a_submission_claims_has_to_be_the_one_stored`,
+6. **Each message the program sends itself is accepted from one sender only.**
+   On 0.4 a price write, a feed change and an authority call are messages
+   between the program's own actors, and each checks who sent it (109-111):
+   otherwise anyone could send a price account a price. This is the place a
+   v0.3 reviewer would not look. The consumers, still on v0.3, hold a
+   settlement's claims to what is stored instead.
+   `test:each_internal_message_is_accepted_from_its_one_sender_only`,
+   `test:a_price_written_by_anything_but_its_feed_is_refused`,
    `test:the_claims_a_settlement_carries_are_held_to_what_is_stored`.
 7. **A price only moves forward.** An older or equal observation changes nothing.
    `test:an_older_observation_inside_the_window_cannot_move_the_price_backwards`,
@@ -100,7 +104,7 @@ v0.3, decisions 1 and 2 especially.
    `test:a_paused_retired_or_unregistered_feed_publishes_nothing`,
    `test:a_feed_id_may_not_change_its_pair_once_it_has_published`.
 10. **The wrong accounts are refused before any verification runs.**
-    `test:a_submission_to_the_wrong_accounts_is_refused_before_verification`,
+    `test:a_submission_to_an_account_holding_no_feed_is_refused`,
     `test:any_other_account_is_refused_before_its_contents_are_read`.
 11. **No input panics.** A panic aborts the transaction and is charged the full gas
     limit; every refusal is an error, and the program exits with its code.
@@ -159,6 +163,7 @@ Accepted, documented, and not bugs to report. Each is argued where it is linked.
   wins when a signer appears twice.
 
 [m500]: adr/unnumbered-M5-00-kanon-on-lez-v0-3.md
+[m5002]: adr/unnumbered-M5-00-kanon-on-lez-0-4.md
 [m206]: adr/unnumbered-M2-06-where-the-admin-authority-comes-from.md
 [adr4]: adr/0004-guest-reachable-code-is-no-std-unsafe-free-and-panic-free.md
 [adr16]: adr/0016-the-asset-pair-is-a-registration-claim.md

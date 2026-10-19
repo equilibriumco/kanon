@@ -43,10 +43,11 @@ verified_by = [
   "test:a_captured_payload_creates_the_price_account_on_the_first_submission",
   "test:a_newer_round_updates_the_price_account",
   "test:the_push_path_verifies_and_publishes_across_a_real_sequencer",
-  "test:a_submission_to_the_wrong_accounts_is_refused_before_verification",
+  "test:a_price_written_by_anything_but_its_feed_is_refused",
+  "test:each_internal_message_is_accepted_from_its_one_sender_only",
   "test:a_paused_retired_or_unregistered_feed_publishes_nothing",
 ]
-note = "The push aggregator is `aggregator-program`, run by the guest in `methods/guest`. A submission's `plan` verifies the payload through `verifier-core` against the registration the instruction carries, and sets the transaction's timestamp window; the feed account's `apply` holds that claim to what is stored (107), and the price account's `apply` writes the price if it is newer (ADR M5-00:01, decisions 1 and 2). The signature path goes through the `VerifierBackend` trait, implemented by `InProgramBackend` -- k256 with recovery accelerated and keccak in software, M0's recommendation -- so a host precompile replaces one implementation of one trait. The five captured feeds publish on the host and across a v0.3 sequencer, and a paused, retired or unregistered feed, or the wrong accounts, are refused before any verification."
+note = "The push aggregator is `aggregator-program`, run by the guest in `methods/guest`. On LEZ 0.4 a submission goes to the feed's actor, which verifies the payload through `verifier-core` against the registration it holds and sets the transaction's timestamp window, then sends the price to the feed's price-account actor, which accepts it from that feed alone (110) and writes it if it is newer (ADR M5-00:02). The signature path goes through the `VerifierBackend` trait, implemented by `InProgramBackend` -- k256 with recovery accelerated and keccak in software, M0's recommendation -- so a host precompile replaces one implementation of one trait. The five captured feeds publish on the host through LEZ 0.4's own executor, and a paused, retired or unregistered feed is refused before any verification. The run across a sequencer (`the_push_path_verifies_and_publishes_across_a_real_sequencer`) is still the v0.3 one until `e2e/` is ported."
 
 [[row]]
 id = "F2"
@@ -171,16 +172,16 @@ verified_by = [
   "test:a_feed_id_may_not_change_its_pair_once_it_has_published",
   "test:the_same_pair_re_registers_after_a_retirement",
   "test:the_rotated_feed_verifies_against_the_new_set",
-  "test:a_registered_feed_cannot_be_rotated_under_another_id",
+  "test:a_rotation_reaches_only_the_feed_it_names",
   "test:only_the_authority_manages_a_feed",
   "test:a_feed_named_by_another_id_is_refused",
   "test:a_registration_writes_the_feed_a_submission_reads",
   "test:the_derived_addresses_have_not_moved",
-  "test:a_registration_to_the_wrong_accounts_is_refused",
+  "test:a_registration_that_does_not_declare_the_feed_is_refused_by_the_chain",
   "test:the_genesis_key_establishes_the_authority_once",
   "test:only_the_authority_registers",
-  "test:an_admin_instruction_to_another_config_account_is_refused",
-  "test:an_admin_that_did_not_sign_is_refused",
+  "test:an_authority_call_sent_by_a_transaction_is_refused",
+  "test:an_admin_call_the_account_did_not_sign_is_refused",
   "test:a_revocation_leaves_nobody_able_to_administer_for_good",
   "test:a_build_without_a_genesis_key_cannot_initialise",
   "test:a_handover_lands_in_two_transactions_and_moves_the_authority_once",
@@ -189,7 +190,7 @@ verified_by = [
   "test:every_administrative_call_needs_its_signer",
   "test:an_unconfigured_build_refuses_to_establish_an_authority",
 ]
-note = "One admin authority, kept in the aggregator's config shard, gates every administrative instruction: `register_feed` (M2-07), `update_signer_set` (M2-08), `deregister_feed` (M2-09), and `pause_feed` and `unpause_feed` (M2-10). It is established once, by the genesis key the build carries (806 for any other key, 807 once established), handed over in two steps -- nominate, then accept with the nominee's signature -- and revocable for good, which also cancels a pending nomination (`[M2-06:01]`, which also records why the gate is Rust in the program rather than RFP-001's macro). An admin that did not sign is refused. A feed lives at the address its id derives (ADR 33) and every instruction names its feed as well as addressing it. On v0.3 a shard cannot be handed back, so retirement writes a `RETIRED` marker; the id can be registered again, under the same pair once it has published (ADR M5-00:01, decision 4)."
+note = "One admin authority, kept in the aggregator's admin config, gates every administrative call: `register_feed` (M2-07), `update_signer_set` (M2-08), `deregister_feed` (M2-09), and `pause_feed` and `unpause_feed` (M2-10). It is established once, by the genesis key the build carries (806 for any other key, 807 once established), handed over in two steps -- nominate, then accept with the nominee's signature -- and revocable for good, which also cancels a pending nomination (`[M2-06:01]`, which also records why the gate is Rust in the program rather than RFP-001's macro). On LEZ 0.4 an admin call goes to the program's actor on the signer's own account, which refuses it unless the signer signed (803) and forwards it to the admin config; the config accepts it only from the program itself (111), and a feed accepts a change only from the config (109) (ADR M5-00:02). A feed lives at the address its id derives (ADR 33) and every call names its feed as well as addressing it. An actor's state cannot be handed back, so retirement writes a `RETIRED` marker; the id can be registered again, under the same pair once it has published (ADR M5-00:01, decision 4)."
 
 [[row]]
 id = "F7"
@@ -331,7 +332,7 @@ implemented_in = ["kanon-sdk"]
 verified_by = [
   "test:one_payload_handling_path_serves_both_modes",
   "test:only_pull_can_say_how_many_signed",
-  "test:a_submission_names_the_feed_and_its_price_account_and_nobody_signs",
+  "test:a_submission_declares_the_feed_and_its_price_account_and_nobody_signs",
   "test:the_two_reads_agree_on_every_verdict_they_share",
   "test:the_cli_registers_submits_reads_and_retires",
 ]
@@ -755,7 +756,7 @@ implemented_in = [
 verified_by = [
   "test:the_rotated_feed_verifies_against_the_new_set",
   "test:a_feed_named_by_another_id_is_refused",
-  "test:a_registered_feed_cannot_be_rotated_under_another_id",
+  "test:a_rotation_reaches_only_the_feed_it_names",
   "test:only_the_authority_manages_a_feed",
   "test:a_roster_narrower_than_the_payload_refuses_rather_than_narrowing",
   "test:a_roster_a_consumer_cannot_use_is_refused_when_it_builds_one",

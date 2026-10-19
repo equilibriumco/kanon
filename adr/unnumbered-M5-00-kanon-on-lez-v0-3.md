@@ -1,6 +1,7 @@
 # M5-00:01. Kanon on LEZ v0.3
 
-- **Status**: accepted
+- **Status**: accepted. Decisions 1 and 3 are superseded for the aggregator by
+  [M5-00:02](unnumbered-M5-00-kanon-on-lez-0-4.md), which moves Kanon to LEZ 0.4.
 - **Milestone**: M5, task M5-00
 - **Requirements**: F1, F5, F6, F8, F9, U2, U4, U5, U6, U7, SEC1, SEC2, P1–P3
 - **Artefacts**: `aggregator-program/src/program.rs`, `reference-consumers/*/src/program.rs`,
