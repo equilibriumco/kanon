@@ -49,7 +49,7 @@ pub async fn run(endpoint: &Endpoint, json: bool) -> Result<(), Failure> {
     let client = kanon_chain::client()
         .map_err(|error| Failure::Chain(format!("cannot build an HTTPS client: {error}")))?;
 
-    let selector = lee_core::account::ProgramShardSelector::new(program, PROGRAM_LOADER_ACCOUNT_ID);
+    let selector = lee_core::account::Actor::new(program, PROGRAM_LOADER_ACCOUNT_ID);
     let data = kanon_chain::account_data(&client, sequencer, &selector, TIMEOUT)
         .await
         .map_err(|error| Failure::Chain(error.to_string()))?

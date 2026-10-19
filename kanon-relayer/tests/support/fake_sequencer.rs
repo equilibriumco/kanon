@@ -276,6 +276,27 @@ const PROGRAM: [u8; 32] = [
     0x6c, 0x67, 0xfd, 0xb8, 0x37, 0x0b, 0x80, 0xc1, 0x66, 0x82, 0x3e, 0x8a, 0xe1, 0x13, 0xc1, 0xf7,
 ];
 
+/// The first `roster` signers the capture carries for `feed`: the roster a
+/// [`serving_a_narrower_roster`] fixture registers for it.
+#[must_use]
+pub fn roster_of(feed: &str, roster: usize) -> Vec<[u8; 20]> {
+    let served: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/gateway-latest.json")).expect("the capture");
+    served[feed]
+        .as_array()
+        .expect("the feed is in the capture")
+        .iter()
+        .filter_map(|package| {
+            let hex = package["signerAddress"].as_str()?.strip_prefix("0x")?;
+            let bytes: Vec<u8> = (0..20)
+                .map(|at| u8::from_str_radix(hex.get(at * 2..at * 2 + 2)?, 16).ok())
+                .collect::<Option<_>>()?;
+            <[u8; 20]>::try_from(bytes).ok()
+        })
+        .take(roster)
+        .collect()
+}
+
 /// The registration the fixture serves for a feed account, if `account` is
 /// one: every feed the gateway capture carries, at `PROGRAM`, registered with
 /// the capture's own signers.
@@ -317,7 +338,7 @@ fn registration(account: &str, behaviour: &Behaviour) -> Option<Vec<u8>> {
 /// An account whose shard of `program` (base58) holds `data`, as LEZ
 /// serialises one.
 fn account_json(program: &str, data: &[u8]) -> String {
-    use lee_core::account::{Account, AccountId, ShardData};
+    use lee_core::account::{Account, AccountId, ActorState};
 
     let mut account = Account::default();
     if let Some(id) = bs58::decode(program)
@@ -325,10 +346,7 @@ fn account_json(program: &str, data: &[u8]) -> String {
         .ok()
         .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
     {
-        account = account.with_shard(
-            AccountId::new(id),
-            ShardData::try_from(data.to_vec()).expect("a fixture fits a shard"),
-        );
+        account = account.with_actor_state(AccountId::new(id), ActorState::from(data.to_vec()));
     }
     serde_json::to_string(&account).expect("an account serialises")
 }

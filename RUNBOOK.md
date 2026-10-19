@@ -125,7 +125,7 @@ The relayer's key pays every submission, and the deploy's payer pays for the
 deploy. Watch the relayer's with `[wallet]` (`RELAYER.md`); what a day costs is in
 `COSTS.md`'s summary.
 
-On LEZ v0.3 there is no faucet. Native balance comes from Bedrock: mine on a
+On LEZ there is no faucet. Native balance comes from Bedrock: mine on a
 Bedrock node (`logosctl call blockchain_module pow_start_mining`), whose rewards
 are claimed to that node's key, then deposit them into the LEZ channel. The LEZ
 sequencer mints the same amount to the account the deposit names once it is

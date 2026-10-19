@@ -60,8 +60,8 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
     // also somewhere to watch for a transaction before it lands.
     let sequencer = endpoint.sequencer()?;
 
-    let feed_account = kanon_sdk::push::feed_selector(&program, &feed_id);
-    let price_account = kanon_sdk::push::price_selector(&program, &feed_id);
+    let feed_account = kanon_sdk::push::feed_actor(&program, &feed_id);
+    let price_account = kanon_sdk::push::price_actor(&program, &feed_id);
 
     let client = kanon_chain::client()
         .map_err(|error| Failure::Chain(format!("cannot build an HTTPS client: {error}")))?;

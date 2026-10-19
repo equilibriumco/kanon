@@ -27,6 +27,8 @@
 //! `the_relayers_envelope_is_the_one_common_builds` in `e2e/` asserts it equals
 //! what `common` produces, in the one workspace where `common` exists.
 
+use std::collections::BTreeMap;
+
 use base64::Engine as _;
 use kanon_sdk::Call;
 use lee::public_transaction::{Message, WitnessSet};
@@ -145,7 +147,7 @@ pub fn signing_account(key: &[u8; 32]) -> Result<[u8; 32], SubmitError> {
 
 /// What a transaction offers to pay.
 ///
-/// LEZ v0.3 refuses a user transaction without a fee declaration, and charges
+/// LEZ refuses a user transaction without a fee declaration, and charges
 /// gas as cycles, one for one, up to `gas_limit`. A transaction that runs out
 /// reverts and still pays, so the limit is set from what the program costs,
 /// not from the wallet's default: 2M, below a submission's ~3.1M.
@@ -176,29 +178,29 @@ impl Fees {
 /// Builds and signs one call, paid for by the key that signs it, encoded as
 /// `sendTransaction` takes it.
 ///
-/// `nonces` is one per **signer**, not one per account in the call. The payer
-/// signs every transaction this builds, whether or not the call names it: a
-/// submission names no signer, and the payer co-signs without joining the
-/// accounts, as the LEZ wallet does it.
+/// On LEZ 0.4 a transaction is a root message to one actor, every public
+/// actor the execution touches, and a nonce for each account that signs.
+/// [`Call`] carries the first two; the signing key is the only signer and the
+/// payer, so `nonce` is its account's. An admin call names that same account
+/// as the one it speaks for, which is what its signature authorises.
 ///
 /// # Errors
 ///
-/// [`SubmitError`] when the key is not a key, or the instruction or envelope
+/// [`SubmitError`] when the key is not a key, or the message or envelope
 /// cannot be encoded.
 pub fn signed(
-    program: AccountId,
     call: &Call,
-    nonces: Vec<Nonce>,
+    nonce: Nonce,
     key: &[u8; 32],
     fees: Fees,
 ) -> Result<String, SubmitError> {
     let key = PrivateKey::try_new(*key).map_err(|_| SubmitError::KeyInvalid)?;
     let payer = AccountId::from(&lee::PublicKey::new_from_private_key(&key));
     let message = Message::try_new_with_fees(
-        program,
-        call.accounts.clone(),
-        nonces,
-        &call.instruction,
+        call.to,
+        call.actors.iter().copied(),
+        BTreeMap::from([(payer, nonce)]),
+        &call.message,
         FeeDeclaration::new(payer, fees.gas_limit, fees.tip, fees.max_fee),
     )
     .map_err(|error| SubmitError::InstructionMalformed(format!("{error:?}")))?;
@@ -221,8 +223,8 @@ pub fn encode(transaction: &PublicTransaction) -> Result<String, SubmitError> {
 
 /// The program a configuration names: its program account, from hex.
 ///
-/// On LEZ v0.3 a program is named by the account its header lives in, not by
-/// its image id, so this is an account id like any other.
+/// On LEZ a program is named by the account its header lives in, not by its
+/// image id, so this is an account id like any other.
 #[must_use]
 pub fn program_id(hex: &str) -> Option<AccountId> {
     crate::account_bytes(hex).map(AccountId::new)
@@ -251,20 +253,13 @@ mod tests {
 
     #[test]
     fn a_transaction_is_signed_by_the_payer_it_declares() {
-        use lee_core::account::ProgramShardSelector;
+        use lee_core::account::Actor;
 
         let key = [7_u8; 32];
-        let payer = signing_account(&key).expect("a valid key");
+        let payer = AccountId::new(signing_account(&key).expect("a valid key"));
         let program = program_id(PROGRAM).expect("an id");
-        let call = kanon_sdk::call::initialise_admin(&program, AccountId::new(payer));
-        let wire = signed(
-            program,
-            &call,
-            vec![Nonce(0)],
-            &key,
-            Fees::for_gas(4_000_000),
-        )
-        .expect("signs");
+        let call = kanon_sdk::call::initialise_admin(&program, payer);
+        let wire = signed(&call, Nonce(3), &key, Fees::for_gas(4_000_000)).expect("signs");
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(wire)
             .expect("base64");
@@ -272,16 +267,25 @@ mod tests {
         let transaction: PublicTransaction =
             borsh::from_slice(&bytes[1..]).expect("a public transaction");
         let message = transaction.message();
-        assert_eq!(message.program_account_id, program);
+        assert_eq!(message.execution.root.to, Actor::new(payer, program));
         assert_eq!(
-            message.shard_selectors,
-            vec![
-                ProgramShardSelector::new(kanon_sdk::admin_config_id(&program), program),
-                ProgramShardSelector::native_balance(AccountId::new(payer)),
-            ]
+            message.execution.root.message,
+            borsh::to_vec(&call.message).expect("encodes")
         );
-        let fee = message.fee.expect("v0.3 refuses a transaction without one");
-        assert_eq!(*fee.payer.value(), payer);
+        assert_eq!(
+            message.public_context.actors,
+            call.actors.iter().copied().collect(),
+            "every actor the call declares, and no other"
+        );
+        assert_eq!(
+            message.nonces,
+            std::collections::BTreeMap::from([(payer, Nonce(3))])
+        );
+        let fee = message
+            .execution
+            .fee
+            .expect("LEZ refuses a transaction without one");
+        assert_eq!(fee.payer, payer);
         assert_eq!(fee.gas_limit, 4_000_000);
         assert!(lee::is_fee_authorized(message, transaction.witness_set()));
     }

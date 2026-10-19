@@ -174,9 +174,9 @@ clock and the feed's price account, then compares.
 | code | what happened | what to do |
 | --- | --- | --- |
 | `no_candidate_price` | The packages carried no value for this feed that converts to a price. | Check `decimals` for the feed. |
-| `clock_account_undecodable` | The clock program's shard of the clock account did not decode, so there is no chain time to measure a heartbeat against. | Check the sequencer is a LEZ sequencer at the pinned version. |
+| `clock_account_undecodable` | The clock program's state on the clock account did not decode, so there is no chain time to measure a heartbeat against. | Check the sequencer is a LEZ sequencer at the pinned version. |
 | `price_account_undecodable` | The price account exists and holds bytes that are not a price account. | Check `program_id`: an address that decodes as somebody else's account is usually the wrong program. Not the same as an unwritten account, which is a first publication. |
-| `program_id_malformed` | `[chain] program_id` is not 32 bytes of hex, so no account derives from it. On LEZ v0.3 it is the aggregator's program account: the account its program header lives in. | Refused at load with exit code 2. If you see this line rather than that refusal, a caller built a config without validating it. |
+| `program_id_malformed` | `[chain] program_id` is not 32 bytes of hex, so no account derives from it. On LEZ it is the aggregator's program account: the account its program header lives in. | Refused at load with exit code 2. If you see this line rather than that refusal, a caller built a config without validating it. |
 
 ### Submitting
 
@@ -194,7 +194,7 @@ Off unless `[signer]` is configured. See **Submitting, and how to turn it on**.
 | `heartbeat_outlasts_window` | A submission is due for a feed whose registered `max_age_ms` is shorter than the oldest its price can get before the replacement lands. The heartbeat runs from the round's own slot, which is up to 20 seconds old when published (`round_age_ms`); the relayer looks every `poll_ms`, so the replacement goes out at the first poll after it falls due; and it takes up to 30 seconds to land. The line carries `poll_ms`, `round_age_ms` and `worst_price_age_ms`. Its published price goes stale between publications, and consumers refuse it for part of every heartbeat. The submission is still sent. | Lower `heartbeat_ms` below the feed's window, less the 30 seconds, or set a `poll_ms` that divides it. |
 | `feed_not_registered` | A submission was due and the feed account holds no registration. | `kanon register` the feed, or check `program_id`. |
 | `feed_retired` | A submission was due and the feed was deregistered. | Register it again, or remove it from the configuration. |
-| `feed_account_undecodable` | The aggregator's shard of the feed account holds bytes that are not a registration. | Check `program_id`. |
+| `feed_account_undecodable` | The aggregator's state on the feed account holds bytes that are not a registration. | Check `program_id`. |
 | `package_from_unregistered_signer` | The gateway served a package for the feed from a signer its roster does not hold, named in `signer`. The package is left out; the rest are sent. | Compare `signer` with `FEEDS.md` and RedStone's roster. A signer RedStone added is a rotation to make (`RUNBOOK.md`, *Rotate a feed's signer set*); one nobody knows is worth asking RedStone about. Left out because the program refuses a whole payload over one package from outside the roster, and LEZ charges for the refusal. |
 | `roster_short_of_threshold` | A submission was due and, once strangers were left out, fewer of the roster's signers were served than the threshold needs, so nothing was sent. | Usually transient: the gateway served a thin round. If it persists, the roster has drifted from RedStone's; see `package_from_unregistered_signer` beside it. |
 
@@ -296,7 +296,7 @@ published is the *next* round's read of the price account, which is where
 
 ## Paying for submissions
 
-**Every submission pays a fee on LEZ v0.3, and the signing key pays it.** A
+**Every submission pays a fee on LEZ, and the signing key pays it.** A
 transaction without a fee declaration is refused at the sequencer's door, so the
 daemon declares one on every send: the signer as payer, `[chain] gas_limit` as
 the most cycles it may run, and a `max_fee` sized by the LEZ wallet's own rule.

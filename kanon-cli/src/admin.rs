@@ -136,7 +136,6 @@ pub async fn register(args: &RegisterArgs, endpoint: &Endpoint, json: bool) -> R
     let call = kanon_sdk::call::register_feed(&program, admin, &feed);
     let accepted = chain::sign_and_send(
         sequencer,
-        program,
         &call,
         key,
         endpoint.gas_limit.unwrap_or(kanon_sdk::call::ADMIN_GAS),
@@ -170,7 +169,6 @@ pub async fn deregister(args: &FeedArgs, endpoint: &Endpoint, json: bool) -> Res
     let call = kanon_sdk::call::deregister_feed(&program, admin, feed_id);
     let accepted = chain::sign_and_send(
         sequencer,
-        program,
         &call,
         key,
         endpoint.gas_limit.unwrap_or(kanon_sdk::call::ADMIN_GAS),
@@ -256,7 +254,6 @@ async fn feed_lever(
     let call = call(&program, admin, feed_id);
     let accepted = chain::sign_and_send(
         sequencer,
-        program,
         &call,
         key,
         endpoint.gas_limit.unwrap_or(kanon_sdk::call::ADMIN_GAS),
@@ -321,7 +318,6 @@ pub async fn signers(args: &SignersArgs, endpoint: &Endpoint, json: bool) -> Res
     );
     let accepted = chain::sign_and_send(
         sequencer,
-        program,
         &call,
         key,
         endpoint.gas_limit.unwrap_or(kanon_sdk::call::ADMIN_GAS),

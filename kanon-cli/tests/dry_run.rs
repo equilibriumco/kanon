@@ -101,7 +101,7 @@ fn chain_at(
         .expect("a feed account borshes");
 
     let feed_account = kanon_sdk::feed_account_id(&program(), &feed_id);
-    let clock_account = kanon_sdk::clock_selector().account_id;
+    let clock_account = kanon_sdk::clock_actor().account_id;
 
     fake_sequencer::serving(Answer::PerAccount(vec![
         (fake_sequencer::wire(feed_account.value()), registered),

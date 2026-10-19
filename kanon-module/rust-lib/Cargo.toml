@@ -75,7 +75,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # a price account through the aggregator's own `submit_price`, and a gateway body
 # signed through `verifier-core`'s payload builder, via the fixture `e2e/` uses.
 # Every version here is already in the graph, so the lockfile gains nothing.
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.3.0" }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "f6afdd285d274b3406b93877b16d85fd849c2df3" }
 verifier-core = { path = "../../verifier-core", features = ["test-fixtures"] }
 k256 = { version = "=0.13.3", default-features = false, features = ["ecdsa", "arithmetic"] }
 base64 = "0.22"

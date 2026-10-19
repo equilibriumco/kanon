@@ -96,7 +96,7 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
     let sequencer = endpoint.sequencer()?;
     let client = kanon_chain::client().map_err(|error| Failure::Chain(error.to_string()))?;
 
-    let clock_at = kanon_sdk::clock_selector();
+    let clock_at = kanon_sdk::clock_actor();
     let clock_data = kanon_chain::account_data(&client, sequencer, &clock_at, TIMEOUT)
         .await
         .map_err(|error| Failure::Chain(error.to_string()))?
@@ -140,7 +140,7 @@ async fn feed(
     })?;
     let registered =
         crate::chain::registered_feed(client, sequencer, program, &feed_id, name).await?;
-    let price_at = kanon_sdk::push::price_selector(&program, &feed_id);
+    let price_at = kanon_sdk::push::price_actor(&program, &feed_id);
     let data = kanon_chain::account_data(client, sequencer, &price_at, TIMEOUT)
         .await
         .map_err(|error| Failure::Chain(error.to_string()))?;

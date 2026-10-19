@@ -118,7 +118,7 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
 
     // The clock program's shard of the every-block clock account, through the
     // SDK rather than by taking a dependency on `kanon-clock`.
-    let clock_at = kanon_sdk::clock_selector();
+    let clock_at = kanon_sdk::clock_actor();
     let clock = clock(&client, sequencer, &clock_at).await?;
 
     let signers: Vec<SignerAddress> = registered
@@ -288,7 +288,7 @@ async fn payload(
 async fn clock(
     client: &reqwest::Client,
     sequencer: &str,
-    selector: &lee_core::account::ProgramShardSelector,
+    selector: &lee_core::account::Actor,
 ) -> Result<Vec<u8>, Failure> {
     kanon_chain::account_data(client, sequencer, selector, TIMEOUT)
         .await

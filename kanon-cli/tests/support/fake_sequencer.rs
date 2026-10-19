@@ -231,15 +231,12 @@ async fn serve(
 /// An account holding `data` in the shard of `program` (base58), serialised as
 /// LEZ serialises one.
 fn account_json(program: &str, data: &[u8]) -> String {
-    use lee_core::account::{Account, AccountId, ShardData};
+    use lee_core::account::{Account, AccountId, ActorState};
 
     let mut account = Account::default();
     if let Ok(bytes) = bs58::decode(program).into_vec() {
         if let Ok(id) = <[u8; 32]>::try_from(bytes) {
-            account = account.with_shard(
-                AccountId::new(id),
-                ShardData::try_from(data.to_vec()).expect("a fixture fits a shard"),
-            );
+            account = account.with_actor_state(AccountId::new(id), ActorState::from(data.to_vec()));
         }
     }
     serde_json::to_string(&account).expect("an account serialises")

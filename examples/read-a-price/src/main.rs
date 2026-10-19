@@ -47,7 +47,7 @@ async fn main() -> Result<(), String> {
     let shard = kanon_chain::account_data(
         &client,
         sequencer,
-        &push::feed_selector(&program, &feed_id),
+        &push::feed_actor(&program, &feed_id),
         TIMEOUT,
     )
     .await
@@ -70,7 +70,7 @@ async fn main() -> Result<(), String> {
     };
 
     // The chain's time, not this machine's: staleness is the chain's question.
-    let clock = kanon_sdk::clock_selector();
+    let clock = kanon_sdk::clock_actor();
     let clock_data = kanon_chain::account_data(&client, sequencer, &clock, TIMEOUT)
         .await
         .map_err(fail)?
@@ -78,7 +78,7 @@ async fn main() -> Result<(), String> {
     let now = LezClock::from_account(clock.account_id.value(), &clock_data).map_err(fail)?;
 
     // Push: the price account the aggregator wrote.
-    let selector = push::price_selector(&program, &feed_id);
+    let selector = push::price_actor(&program, &feed_id);
     let published = kanon_chain::account_data(&client, sequencer, &selector, TIMEOUT)
         .await
         .map_err(fail)?

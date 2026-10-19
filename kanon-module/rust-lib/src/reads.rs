@@ -193,7 +193,7 @@ async fn read_status(
     feed: &str,
 ) -> Result<FeedStatus, String> {
     let client = kanon_chain::client().map_err(|error| error.to_string())?;
-    let read = |selector: kanon_sdk::lee_core::account::ProgramShardSelector| {
+    let read = |selector: kanon_sdk::lee_core::account::Actor| {
         let client = client.clone();
         async move {
             kanon_chain::account_data(&client, sequencer, &selector, TIMEOUT)
@@ -207,10 +207,10 @@ async fn read_status(
     // once: one TIMEOUT in the worst case rather than three, on the host's
     // dispatch thread. The answers are still taken in this order, so a feed
     // nobody registered is `unregistered` whatever the other two reads did.
-    let clock_at = kanon_sdk::clock_selector();
-    let price_at = kanon_sdk::push::price_selector(&program, &feed_id);
+    let clock_at = kanon_sdk::clock_actor();
+    let price_at = kanon_sdk::push::price_actor(&program, &feed_id);
     let (feed_data, clock_data, price_data) = tokio::join!(
-        read(kanon_sdk::push::feed_selector(&program, &feed_id)),
+        read(kanon_sdk::push::feed_actor(&program, &feed_id)),
         read(clock_at),
         read(price_at)
     );
@@ -357,7 +357,7 @@ async fn run_dry(
     let data = kanon_chain::account_data(
         &client,
         sequencer,
-        &kanon_sdk::push::feed_selector(&program, &feed_id),
+        &kanon_sdk::push::feed_actor(&program, &feed_id),
         TIMEOUT,
     )
     .await
@@ -384,7 +384,7 @@ async fn run_dry(
         .ok_or_else(|| format!("the gateway served no usable package for {feed}"))?;
     let payload = kanon_relayer::gateway::payload(packages);
 
-    let clock_at = kanon_sdk::clock_selector();
+    let clock_at = kanon_sdk::clock_actor();
     let clock = kanon_chain::account_data(&client, sequencer, &clock_at, TIMEOUT)
         .await
         .map_err(|error| error.to_string())?
