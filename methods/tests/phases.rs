@@ -407,9 +407,9 @@ const PUBLISHED: [(&str, &[u64]); 6] = [
     ("submit, first write, 5 signers", &[3_059_609, 12_802]),
     ("submit, update, 5 signers", &[3_059_609, 16_517]),
     ("submit, update, 3 signers", &[1_849_595, 16_517]),
-    ("register a feed", &[16_070, 22_161, 19_996, 10_683]),
-    ("pull settle, 5 signers", &[22_464, 3_065_897, 14_198]),
-    ("aggregator-read settle", &[16_264, 24_399, 12_314, 14_059]),
+    ("register a feed", &[16_072, 22_161, 19_996, 10_683]),
+    ("pull settle, 5 signers", &[22_464, 3_065_900, 14_202]),
+    ("aggregator-read settle", &[16_260, 24_396, 12_314, 14_061]),
 ];
 
 #[test]

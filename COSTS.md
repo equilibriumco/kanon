@@ -21,9 +21,9 @@ the BTC capture, five signers.
 | operation | gas | where it goes |
 | --- | ---: | --- |
 | push update (aggregator) | 3,076,126 | 97.85% signature recovery and keccak256 |
-| pull settlement (consumer verifies) | 3,102,559 | the same verification, in the consumer |
-| push read (the aggregator asserts the price for the consumer) | 67,036 | no verification at all |
-| register a feed | 68,910 | |
+| pull settlement (consumer verifies) | 3,102,566 | the same verification, in the consumer |
+| push read (the aggregator asserts the price for the consumer) | 67,031 | no verification at all |
+| register a feed | 68,912 | |
 | largest submission a feed allows: 12 signers, 32 KiB payload | 7,475,606 | under the 10,000,000 cap |
 
 **What relaying costs.** A five-signer submission is 3,076,126 execution gas
@@ -49,8 +49,8 @@ them and adds ten calls of unknown cost `c` (`[M3-09:01]`):
 | operation | today | c = 0 | c = 1,000 | c = 10,000 |
 | --- | ---: | ---: | ---: | ---: |
 | push update | 3,076,126 | 65,886 (46.6x) | 75,886 (40.5x) | 165,886 (18.5x) |
-| pull settlement | 3,102,559 | 92,319 (33.6x) | 102,319 (30.3x) | 192,319 (16.1x) |
-| push read | 67,036 | 67,036 (1.0x: it verifies nothing) | | |
+| pull settlement | 3,102,566 | 92,326 (33.6x) | 102,326 (30.3x) | 192,326 (16.1x) |
+| push read | 67,031 | 67,031 (1.0x: it verifies nothing) | | |
 
 On LEZ that is a saving in fees, not only in cycles: at `c` = 1,000 a day of
 the relaying above would cost about a fortieth as much. A pull consumer
@@ -122,9 +122,9 @@ BTC capture:
 | submit, first write, 5 signers | 3,059,609 + 12,802 | 3,072,411 |
 | submit, update, 5 signers | 3,059,609 + 16,517 | 3,076,126 |
 | submit, update, 3 signers | 1,849,595 + 16,517 | 1,866,112 |
-| register a feed | 16,070 + 22,161 + 19,996 + 10,683 | 68,910 |
-| pull settle, 5 signers | 22,464 + 3,065,897 + 14,198 | 3,102,559 |
-| aggregator-read settle | 16,264 + 24,399 + 12,314 + 14,059 | 67,036 |
+| register a feed | 16,072 + 22,161 + 19,996 + 10,683 | 68,912 |
+| pull settle, 5 signers | 22,464 + 3,065,900 + 14,202 | 3,102,566 |
+| aggregator-read settle | 16,260 + 24,396 + 12,314 + 14,061 | 67,031 |
 
 What the table says:
 
