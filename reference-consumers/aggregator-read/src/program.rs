@@ -1,111 +1,112 @@
-//! The consumer as a LEZ v0.3 program: `plan` and `apply`.
+//! The consumer as a LEZ 0.4 actor: one handler, one message per delivery.
 //!
-//! `plan` sees the instruction and each account's metadata, never its data;
-//! `apply` runs once per account the plan named, with that account's shard and
-//! the effect the plan assigned it. A settlement names three: the order and
-//! the source, this program's own shards, and the price account, which is the
-//! *aggregator's* shard. `plan` inspects that one (`Plan::inspect`), so this
-//! program's `apply` runs against the aggregator's bytes, able to refuse and
-//! unable to write.
+//! A handler sees the state this program keeps on the account a message was
+//! delivered to, who sent it, and whether that account authorised it. The
+//! consumer keeps three kinds of state, each on its own PDA
+//! ([`crate::address`]): the config (the authority), a feed's price source,
+//! and an order. Operations that touch more than one are chains of sync
+//! messages between the program's own actors, each accepted from exactly one
+//! sender, and a settlement ends in a message to the aggregator:
 //!
-//! [`try_plan`] and [`try_apply`] return typed refusals; the guest runs
-//! [`plan`] and [`apply`], which fail the transaction with the code in the
-//! panic message.
+//! ```text
+//! Authority -> signer's --Governed--> config --Source-->      source
+//! OpenOrder -> owner's  --Offer-->    source --Open-->        order
+//! Settle    -> order    --Quote-->    source --AssertPrice--> the aggregator's price account
+//!                                            --Fill-->        order
+//! ```
+//!
+//! On 0.4 this program cannot read the price account: it is the aggregator's
+//! state, and a handler sees only its own. So the source asks the aggregator
+//! to assert what the order needs -- RedStone's price, for the pair this
+//! consumer's authority wrote down, at or above the limit, no older than this
+//! consumer's window -- and the aggregator refuses, failing the settlement,
+//! otherwise. [`crate::read`] still decodes the account, for a reader off
+//! chain.
+//!
+//! [`handle`] returns typed refusals, for a host that wants to know why. The
+//! guest turns a refusal into a logged code and a non-zero exit.
 
-use borsh::{BorshDeserialize, BorshSerialize};
+use borsh::BorshDeserialize;
 use core::fmt;
-use lee_core::account::{AccountId, ShardData};
-use lee_core::program::{AccountMeta, Plan, PlanInput, TimestampValidityWindow};
+use lee_core::account::{AccountId, Actor};
+use lee_core::program::{ReceiveInput, Response, SyncMessage};
 
-use crate::address::{config_address, order_address, source_address};
+use crate::address::{
+    config_address, config_seed, order_address, order_seed, source_address, source_seed,
+};
 use crate::authority::{self, AuthorityError};
+use crate::instruction::{AssertPrice, AuthorityCall, Message, SourceCall, ASSERT_PRICE};
 use crate::order::{terms_still_hold, OpenError, OrderAccount, SettleError};
-use crate::read::{fresh_while, price_account_address, read_published, ReadError};
+use crate::read::price_account_address;
 use crate::source::{self, PriceSource, SourceError, SourceState, RETIRED};
-use crate::Instruction;
 
-/// What `plan` asks one account's `apply` to do.
-#[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
-pub enum Effect {
-    // The config account.
-    /// The stored authority must be this signer.
-    Authorised([u8; 32]),
-    /// Establish the authority as this key.
-    Establish([u8; 32]),
-    /// The authority, `by`, nominates `nominee`.
-    Nominate { by: [u8; 32], nominee: [u8; 32] },
-    /// The nominee, `by`, takes the authority.
-    Accept { by: [u8; 32] },
-
-    // A source account.
-    /// Write this, if nothing live is registered.
-    Register(PriceSource),
-    /// Point the named feed at another aggregator.
-    Follow {
-        feed_id: [u8; 32],
-        aggregator: AccountId,
-    },
-    /// Retire the named feed's source.
-    Retire { feed_id: [u8; 32] },
-    /// An order is opening: the source must price this pair under this window.
-    Offers {
-        feed_id: [u8; 32],
-        base_asset: [u8; 32],
-        quote_asset: [u8; 32],
-        max_age_ms: u64,
-    },
-    /// A settlement read this source: it must be the stored one.
-    SourceIs(PriceSource),
-
-    // An order account.
-    /// Write this order, if the id is unspent.
-    Open(OrderAccount),
-    /// A settlement filled this order: it must be the stored one, unfilled.
-    Fill(OrderAccount),
-
-    // The aggregator's shard of a price account: read, never written.
-    /// The published price must be for this pair, observed no earlier than
-    /// `observed_ms`, and at least `limit`.
-    PriceReaches {
-        base_asset: [u8; 32],
-        quote_asset: [u8; 32],
-        observed_ms: u64,
-        limit: u128,
-    },
-}
-
-/// The accounts are not the ones the instruction needs.
+/// A message that reached an actor it may not, or from a sender it may not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AccountsError {
-    /// Too many or too few.
-    Count { expected: usize, got: usize },
-    /// Not the order account the order id derives to, or not this program's
-    /// shard of it.
-    WrongOrderAccount,
-    /// Not the source account the feed id derives to, or not this program's
-    /// shard of it.
-    WrongSourceAccount,
-    /// Not this program's config account.
-    WrongConfigAccount,
+pub enum RouteError {
+    /// The message is not one of [`Message`]'s variants.
+    Undecodable,
+    /// A quote request from anything but the order it names.
+    NotFromItsOrder,
+    /// An open or a fill from anything but the source of the order's feed.
+    NotFromItsSource,
+    /// A source change from anything but this program's config.
+    NotFromConfig,
+    /// An authority call delivered anywhere but this program's config, or
+    /// sent by anything but this program.
+    NotAGovernedCall,
+    /// An order offered by anything but its owner's actor.
+    NotFromItsOwner,
+    /// A settlement naming an order id that does not derive to the order it
+    /// was sent to.
+    NotThisOrdersId,
+    /// An authority call or an order sent by a program rather than by the
+    /// transaction. A key that signed a transaction authorises its account
+    /// for every delivery in it, including messages other programs in that
+    /// transaction send, so only the root message is the key's request.
+    NotFromTheTransaction,
 }
 
-impl AccountsError {
-    /// A stable number per cause, in this program's 1100 block.
+impl RouteError {
+    /// A stable number per cause, in this program's 1100 block. 1101-1104
+    /// were 0.3's account checks, which 0.4 has no accounts list to need.
     #[must_use]
     pub const fn code(&self) -> u32 {
         match self {
-            Self::Count { .. } => 1101,
-            Self::WrongOrderAccount => 1102,
-            Self::WrongSourceAccount => 1103,
-            Self::WrongConfigAccount => 1104,
+            Self::Undecodable => 1101,
+            Self::NotFromItsOrder => 1102,
+            Self::NotFromItsSource => 1103,
+            Self::NotFromConfig => 1104,
+            Self::NotAGovernedCall => 1105,
+            Self::NotFromItsOwner => 1106,
+            Self::NotThisOrdersId => 1107,
+            Self::NotFromTheTransaction => 1108,
         }
     }
 }
 
-/// Why an instruction was refused.
+impl fmt::Display for RouteError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Undecodable => "the message is not one this program accepts",
+            Self::NotFromItsOrder => "only the order itself asks for a quote",
+            Self::NotFromItsSource => "only the source of the order's feed opens or fills it",
+            Self::NotFromConfig => "only this program's config changes a feed's source",
+            Self::NotAGovernedCall => {
+                "an authority call is carried out only by this program's config, at this program's request"
+            }
+            Self::NotFromItsOwner => "only its owner offers an order",
+            Self::NotThisOrdersId => "the order id does not derive to this order's address",
+            Self::NotFromTheTransaction => {
+                "an authority call or an order is accepted only as the signed transaction's own message"
+            }
+        })
+    }
+}
+
+/// Why a message was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
-    Accounts(AccountsError),
+    Route(RouteError),
     Authority(AuthorityError),
     Source(SourceError),
     Open(OpenError),
@@ -117,7 +118,7 @@ impl Refusal {
     #[must_use]
     pub const fn code(&self) -> u32 {
         match self {
-            Self::Accounts(err) => err.code(),
+            Self::Route(err) => err.code(),
             Self::Authority(err) => err.code(),
             Self::Source(err) => err.code(),
             Self::Open(err) => err.code(),
@@ -129,7 +130,7 @@ impl Refusal {
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Accounts(err) => write!(f, "{err:?}"),
+            Self::Route(err) => write!(f, "{err}"),
             Self::Authority(err) => write!(f, "{err}"),
             Self::Source(err) => write!(f, "{err}"),
             Self::Open(err) => write!(f, "{err}"),
@@ -138,9 +139,9 @@ impl fmt::Display for Refusal {
     }
 }
 
-impl From<AccountsError> for Refusal {
-    fn from(err: AccountsError) -> Self {
-        Self::Accounts(err)
+impl From<RouteError> for Refusal {
+    fn from(err: RouteError) -> Self {
+        Self::Route(err)
     }
 }
 impl From<AuthorityError> for Refusal {
@@ -164,69 +165,11 @@ impl From<SettleError> for Refusal {
     }
 }
 
-fn accounts<const N: usize>(input: &PlanInput) -> Result<[AccountMeta; N], AccountsError> {
-    <[AccountMeta; N]>::try_from(input.accounts.clone()).map_err(|given| AccountsError::Count {
-        expected: N,
-        got: given.len(),
-    })
-}
-
-/// That `account` is `expected`, in the shard of `owner`.
-fn is<E>(account: &AccountMeta, owner: &AccountId, expected: AccountId, wrong: E) -> Result<(), E> {
-    if account.account_id == expected && account.program_account_id == *owner {
-        Ok(())
-    } else {
-        Err(wrong)
-    }
-}
-
-fn signed(account: &AccountMeta) -> Option<[u8; 32]> {
-    account.is_authorized.then(|| *account.account_id.value())
-}
-
-/// `[source, authority, config]`, the authority signing: the three source
-/// instructions share it.
-fn managed(
-    input: &PlanInput,
-    plan: &mut Plan,
-    feed_id: &[u8; 32],
-    effect: &Effect,
-) -> Result<(), Refusal> {
-    let program = input.self_account_id;
-    let [source, authority, config] = accounts::<3>(input)?;
-    is(
-        &source,
-        &program,
-        source_address(&program, feed_id),
-        AccountsError::WrongSourceAccount,
-    )?;
-    is(
-        &config,
-        &program,
-        config_address(&program),
-        AccountsError::WrongConfigAccount,
-    )?;
-    let by = signed(&authority).ok_or(AuthorityError::NotSigned)?;
-    plan.effect(&config, &Effect::Authorised(by));
-    plan.effect(&source, effect);
-    Ok(())
-}
-
-/// `[config, signer]`: the three authority instructions share it.
-fn authority_accounts(input: &PlanInput) -> Result<(AccountMeta, [u8; 32]), Refusal> {
-    let program = input.self_account_id;
-    let [config, signer] = accounts::<2>(input)?;
-    is(
-        &config,
-        &program,
-        config_address(&program),
-        AccountsError::WrongConfigAccount,
-    )?;
-    let by = signed(&signer).ok_or(AuthorityError::NotSigned)?;
-    Ok((config, by))
-}
-
-/// The plan for `instruction`, as a host can call it.
+/// One delivery, as a host can call it: the guest's whole job, short of
+/// committing the result.
+///
+/// `genesis` is the build's genesis authority, the only key that may
+/// establish the config.
 ///
 /// # Errors
 ///
@@ -234,66 +177,26 @@ fn authority_accounts(input: &PlanInput) -> Result<(AccountMeta, [u8; 32]), Refu
 ///
 /// # Panics
 ///
-/// Only on an invariant: a registered source has a nonzero `max_age_ms`, so
-/// its freshness window is never empty.
-#[allow(clippy::too_many_lines)]
-pub fn try_plan(
-    input: &PlanInput,
-    instruction: Instruction,
-    genesis: &[u8; 32],
-) -> Result<Plan, Refusal> {
-    let program = input.self_account_id;
-    let mut plan = Plan::new(input);
-    match instruction {
-        Instruction::EstablishAuthority => {
-            if *genesis == [0u8; 32] {
-                return Err(AuthorityError::NoGenesisAuthority.into());
+/// Only if borsh cannot encode a state this program writes, all of which are
+/// fixed-size.
+pub fn handle(input: &ReceiveInput, genesis: &[u8; 32]) -> Result<Response, Refusal> {
+    let message = Message::try_from_slice(&input.message).map_err(|_| RouteError::Undecodable)?;
+    let program = input.receiver.program_account_id;
+    let ours = |account| Actor::new(account, program);
+    match message {
+        Message::Authority(call) => {
+            if input.from.is_some() {
+                return Err(RouteError::NotFromTheTransaction.into());
             }
-            let (config, by) = authority_accounts(input)?;
-            if by != *genesis {
-                return Err(AuthorityError::NotGenesisKey.into());
+            if !input.is_authorized {
+                return Err(AuthorityError::NotSigned.into());
             }
-            plan.effect(&config, &Effect::Establish(by));
+            Ok(Response::keep_state().send(
+                SyncMessage::new(ours(config_address(&program)), &Message::Governed(call))
+                    .with_pda_seeds([config_seed()]),
+            ))
         }
-        Instruction::NominateAuthority { nominee } => {
-            let (config, by) = authority_accounts(input)?;
-            if nominee == [0u8; 32] {
-                return Err(AuthorityError::NomineeIsZero.into());
-            }
-            plan.effect(&config, &Effect::Nominate { by, nominee });
-        }
-        Instruction::AcceptAuthority => {
-            let (config, by) = authority_accounts(input)?;
-            plan.effect(&config, &Effect::Accept { by });
-        }
-
-        Instruction::RegisterPriceSource { source } => {
-            source::check(&source)?;
-            let feed_id = source.feed_id;
-            managed(input, &mut plan, &feed_id, &Effect::Register(source))?;
-        }
-        Instruction::UpdateAggregator {
-            feed_id,
-            aggregator,
-        } => {
-            if *aggregator.value() == [0u8; 32] {
-                return Err(SourceError::AggregatorIsZero.into());
-            }
-            managed(
-                input,
-                &mut plan,
-                &feed_id,
-                &Effect::Follow {
-                    feed_id,
-                    aggregator,
-                },
-            )?;
-        }
-        Instruction::DeregisterPriceSource { feed_id } => {
-            managed(input, &mut plan, &feed_id, &Effect::Retire { feed_id })?;
-        }
-
-        Instruction::OpenOrder {
+        Message::OpenOrder {
             order_id,
             feed_id,
             base_asset,
@@ -301,241 +204,276 @@ pub fn try_plan(
             max_age_ms,
             limit_price_q64,
         } => {
-            let [order, owner, source] = accounts::<3>(input)?;
-            is(
-                &order,
-                &program,
-                order_address(&program, &order_id),
-                AccountsError::WrongOrderAccount,
-            )?;
-            is(
-                &source,
-                &program,
-                source_address(&program, &feed_id),
-                AccountsError::WrongSourceAccount,
-            )?;
-            let owner = signed(&owner).ok_or(OpenError::OwnerDidNotSign)?;
-            plan.effect(
-                &order,
-                &Effect::Open(OrderAccount {
-                    owner,
-                    feed_id,
-                    base_asset,
-                    quote_asset,
-                    max_age_ms,
-                    limit_price_q64,
-                    filled: false,
-                }),
-            );
-            plan.effect(
-                &source,
-                &Effect::Offers {
-                    feed_id,
-                    base_asset,
-                    quote_asset,
-                    max_age_ms,
-                },
-            );
+            if input.from.is_some() {
+                return Err(RouteError::NotFromTheTransaction.into());
+            }
+            if !input.is_authorized {
+                return Err(OpenError::OwnerDidNotSign.into());
+            }
+            let order = OrderAccount {
+                owner: *input.receiver.account_id.value(),
+                feed_id,
+                base_asset,
+                quote_asset,
+                max_age_ms,
+                limit_price_q64,
+                filled: false,
+            };
+            Ok(Response::keep_state().send_sync(
+                ours(source_address(&program, &feed_id)),
+                &Message::Offer { order_id, order },
+            ))
         }
-
-        Instruction::Settle {
-            order_id,
-            order: claimed,
-            source: registered,
-            observed_ms,
-        } => {
-            let [order, source, price] = accounts::<3>(input)?;
-            is(
-                &order,
-                &program,
-                order_address(&program, &order_id),
-                AccountsError::WrongOrderAccount,
-            )?;
-            // The order decides the feed.
-            is(
-                &source,
-                &program,
-                source_address(&program, &claimed.feed_id),
-                AccountsError::WrongSourceAccount,
-            )?;
-            if claimed.filled {
+        Message::Settle { order_id } => {
+            if order_address(&program, &order_id) != input.receiver.account_id {
+                return Err(RouteError::NotThisOrdersId.into());
+            }
+            let order = stored_order(&input.pre_state)?;
+            if order.filled {
                 return Err(SettleError::AlreadyFilled.into());
             }
-            if registered.feed_id != claimed.feed_id {
-                return Err(SettleError::OrderIsForAnotherFeed.into());
-            }
-            terms_still_hold(&registered, &claimed)?;
-            // The address and the shard together: the account the source's
-            // aggregator derives for the feed, in that aggregator's shard, which
-            // nobody but the aggregator can have written.
-            is(
-                &price,
-                &registered.aggregator,
-                price_account_address(&registered.aggregator, &claimed.feed_id),
-                SettleError::Read(ReadError::WrongAccount),
-            )?;
+            Ok(Response::keep_state().send_sync(
+                ours(source_address(&program, &order.feed_id)),
+                &Message::Quote { order_id, order },
+            ))
+        }
 
-            plan.effect(&order, &Effect::Fill(claimed.clone()));
-            plan.effect(&source, &Effect::SourceIs(registered.clone()));
-            plan.inspect(
-                &price,
-                registered.aggregator,
-                &Effect::PriceReaches {
-                    base_asset: registered.base_asset,
-                    quote_asset: registered.quote_asset,
-                    observed_ms,
-                    limit: claimed.limit_price_q64,
-                },
-            );
-            plan.timestamp_window(
-                TimestampValidityWindow::try_from(fresh_while(observed_ms, registered.max_age_ms))
-                    .expect("a registered window is nonzero"),
-            );
+        Message::Governed(call) => governed(input, call, genesis),
+        Message::Source(call) => {
+            if input.from != Some(ours(config_address(&program))) {
+                return Err(RouteError::NotFromConfig.into());
+            }
+            change_source(input, call)
+        }
+        Message::Offer { order_id, order } => {
+            if input.from != Some(ours(AccountId::new(order.owner))) {
+                return Err(RouteError::NotFromItsOwner.into());
+            }
+            offer(input, order_id, order)
+        }
+        Message::Open(order) => {
+            from_its_source(input, &order.feed_id)?;
+            if !input.pre_state.is_empty() {
+                return Err(OpenError::AlreadyOpen.into());
+            }
+            Ok(Response::set_state(
+                borsh::to_vec(&order).expect("an order encodes"),
+            ))
+        }
+        Message::Quote { order_id, order } => {
+            if input.from != Some(ours(order_address(&program, &order_id))) {
+                return Err(RouteError::NotFromItsOrder.into());
+            }
+            quote(input, order_id, &order)
+        }
+        Message::Fill => {
+            let mut order = stored_order(&input.pre_state)?;
+            from_its_source(input, &order.feed_id)?;
+            if order.filled {
+                return Err(SettleError::AlreadyFilled.into());
+            }
+            order.filled = true;
+            Ok(Response::set_state(
+                borsh::to_vec(&order).expect("an order encodes"),
+            ))
         }
     }
-    Ok(plan)
 }
 
-fn encoded<T: BorshSerialize>(value: &T, too_large: Refusal) -> Result<Vec<u8>, Refusal> {
-    let bytes = borsh::to_vec(value).map_err(|_| too_large)?;
-    ShardData::try_from(bytes.clone()).map_err(|_| too_large)?;
-    Ok(bytes)
+/// The order an order actor holds.
+fn stored_order(state: &[u8]) -> Result<OrderAccount, SettleError> {
+    if state.is_empty() {
+        return Err(SettleError::NoOrder);
+    }
+    OrderAccount::try_from_slice(state).map_err(|_| SettleError::OrderUndecodable)
 }
 
-fn config_bytes(config: &authority::ConfigAccount) -> Vec<u8> {
-    borsh::to_vec(config).expect("a config is fixed-size and encodes")
+/// That an open or a fill came from the source of `feed_id`.
+fn from_its_source(input: &ReceiveInput, feed_id: &[u8; 32]) -> Result<(), RouteError> {
+    let program = input.receiver.program_account_id;
+    if input.from == Some(Actor::new(source_address(&program, feed_id), program)) {
+        Ok(())
+    } else {
+        Err(RouteError::NotFromItsSource)
+    }
 }
 
-/// One account's step, as a host can call it. `Ok(None)` keeps the shard as it
-/// is, `Ok(Some(bytes))` replaces it.
-///
-/// # Errors
-///
-/// A [`Refusal`] with the cause's code.
-///
-/// # Panics
-///
-/// Only if borsh cannot encode an authority, which is fixed-size.
-#[allow(clippy::too_many_lines)]
-pub fn try_apply(effect: Effect, shard: &[u8]) -> Result<Option<Vec<u8>>, Refusal> {
-    match effect {
-        Effect::Authorised(by) => {
-            authority::authorise(&authority::stored(shard)?, &by)?;
-            Ok(None)
+/// The config checks the authority, then changes itself or a feed's source.
+fn governed(
+    input: &ReceiveInput,
+    call: AuthorityCall,
+    genesis: &[u8; 32],
+) -> Result<Response, Refusal> {
+    let program = input.receiver.program_account_id;
+    let by = match input.from {
+        Some(from)
+            if from.program_account_id == program
+                && input.receiver.account_id == config_address(&program) =>
+        {
+            *from.account_id.value()
         }
-        Effect::Establish(genesis) => {
-            Ok(Some(config_bytes(&authority::establish(shard, &genesis)?)))
-        }
-        Effect::Nominate { by, nominee } => Ok(Some(config_bytes(&authority::nominate(
-            &authority::stored(shard)?,
-            &by,
-            nominee,
-        )?))),
-        Effect::Accept { by } => Ok(Some(config_bytes(&authority::accept(
-            &authority::stored(shard)?,
-            &by,
-        )?))),
+        _ => return Err(RouteError::NotAGovernedCall.into()),
+    };
+    let state = |config: &authority::ConfigAccount| {
+        Response::set_state(borsh::to_vec(config).expect("a config is fixed-size and encodes"))
+    };
 
-        Effect::Register(new) => match SourceState::read(shard) {
-            Ok(SourceState::Unregistered | SourceState::Retired) => {
-                Ok(Some(encoded(&new, SourceError::SourceTooLarge.into())?))
+    let change = match call {
+        AuthorityCall::EstablishAuthority => {
+            if *genesis == [0u8; 32] {
+                return Err(AuthorityError::NoGenesisAuthority.into());
             }
-            Ok(SourceState::Registered(_)) => Err(SourceError::AlreadyRegistered.into()),
-            Err(error) => Err(error.into()),
-        },
-        Effect::Follow {
+            if by != *genesis {
+                return Err(AuthorityError::NotGenesisKey.into());
+            }
+            return Ok(state(&authority::establish(&input.pre_state, genesis)?));
+        }
+        AuthorityCall::NominateAuthority { nominee } => {
+            if nominee == [0u8; 32] {
+                return Err(AuthorityError::NomineeIsZero.into());
+            }
+            let stored = authority::stored(&input.pre_state)?;
+            return Ok(state(&authority::nominate(&stored, &by, nominee)?));
+        }
+        AuthorityCall::AcceptAuthority => {
+            let stored = authority::stored(&input.pre_state)?;
+            return Ok(state(&authority::accept(&stored, &by)?));
+        }
+        AuthorityCall::RegisterPriceSource { source } => {
+            authority::authorise(&authority::stored(&input.pre_state)?, &by)?;
+            source::check(&source)?;
+            SourceCall::Register(source)
+        }
+        AuthorityCall::UpdateAggregator {
             feed_id,
             aggregator,
         } => {
-            let stored = source::live(shard, &feed_id)?;
-            let followed = PriceSource {
+            authority::authorise(&authority::stored(&input.pre_state)?, &by)?;
+            if *aggregator.value() == [0u8; 32] {
+                return Err(SourceError::AggregatorIsZero.into());
+            }
+            SourceCall::Follow {
+                feed_id,
+                aggregator,
+            }
+        }
+        AuthorityCall::DeregisterPriceSource { feed_id } => {
+            authority::authorise(&authority::stored(&input.pre_state)?, &by)?;
+            SourceCall::Retire { feed_id }
+        }
+    };
+
+    let feed_id = change.feed_id();
+    Ok(Response::keep_state().send(
+        SyncMessage::new(
+            Actor::new(source_address(&program, &feed_id), program),
+            &Message::Source(change),
+        )
+        .with_pda_seeds([source_seed(&feed_id)]),
+    ))
+}
+
+/// The source actor changes itself, at the config's request.
+fn change_source(input: &ReceiveInput, call: SourceCall) -> Result<Response, Refusal> {
+    let state = |source: &PriceSource| {
+        Response::set_state(borsh::to_vec(source).expect("a source is fixed-size and encodes"))
+    };
+    match call {
+        SourceCall::Register(new) => match SourceState::read(&input.pre_state)? {
+            SourceState::Unregistered | SourceState::Retired => Ok(state(&new)),
+            SourceState::Registered(_) => Err(SourceError::AlreadyRegistered.into()),
+        },
+        SourceCall::Follow {
+            feed_id,
+            aggregator,
+        } => {
+            let stored = source::live(&input.pre_state, &feed_id)?;
+            Ok(state(&PriceSource {
                 aggregator,
                 ..stored
-            };
-            Ok(Some(encoded(
-                &followed,
-                SourceError::SourceTooLarge.into(),
-            )?))
+            }))
         }
-        Effect::Retire { feed_id } => {
-            source::live(shard, &feed_id)?;
-            Ok(Some(RETIRED.to_vec()))
-        }
-        Effect::Offers {
-            feed_id,
-            base_asset,
-            quote_asset,
-            max_age_ms,
-        } => {
-            let registered = source::live(shard, &feed_id).map_err(OpenError::Source)?;
-            if registered.base_asset != base_asset || registered.quote_asset != quote_asset {
-                return Err(OpenError::PairMismatch.into());
-            }
-            if registered.max_age_ms != max_age_ms {
-                return Err(OpenError::TermsMismatch.into());
-            }
-            Ok(None)
-        }
-        Effect::SourceIs(claimed) => {
-            let stored = source::live(shard, &claimed.feed_id).map_err(SettleError::Source)?;
-            if stored != claimed {
-                return Err(SettleError::Source(SourceError::SourceChanged).into());
-            }
-            Ok(None)
-        }
-
-        Effect::Open(order) => {
-            if !shard.is_empty() {
-                return Err(OpenError::AlreadyOpen.into());
-            }
-            Ok(Some(encoded(&order, OpenError::OrderTooLarge.into())?))
-        }
-        Effect::Fill(claimed) => {
-            if shard.is_empty() {
-                return Err(SettleError::NoOrder.into());
-            }
-            let mut stored =
-                OrderAccount::try_from_slice(shard).map_err(|_| SettleError::OrderUndecodable)?;
-            if stored.filled {
-                return Err(SettleError::AlreadyFilled.into());
-            }
-            if stored != claimed {
-                return Err(SettleError::OrderChanged.into());
-            }
-            stored.filled = true;
-            Ok(Some(encoded(&stored, SettleError::OrderTooLarge.into())?))
-        }
-
-        Effect::PriceReaches {
-            base_asset,
-            quote_asset,
-            observed_ms,
-            limit,
-        } => {
-            let published = read_published(shard, &base_asset, &quote_asset, observed_ms)
-                .map_err(SettleError::Read)?;
-            if published.price_q64 < limit {
-                return Err(SettleError::LimitNotReached {
-                    price: published.price_q64,
-                    limit,
-                }
-                .into());
-            }
-            // Never a write: this is the aggregator's shard.
-            Ok(None)
+        SourceCall::Retire { feed_id } => {
+            source::live(&input.pre_state, &feed_id)?;
+            Ok(Response::set_state(RETIRED.to_vec()))
         }
     }
+}
+
+/// The source holds an offered order's terms to its registration, then opens
+/// the order.
+fn offer(
+    input: &ReceiveInput,
+    order_id: [u8; 32],
+    order: OrderAccount,
+) -> Result<Response, Refusal> {
+    let registered = source::live(&input.pre_state, &order.feed_id).map_err(OpenError::Source)?;
+    // The owner's expectation against the source, once, here: nothing the
+    // aggregator publishes says which assets a feed really prices, and the
+    // owner is the only party that can catch a mislabelled source.
+    if registered.base_asset != order.base_asset || registered.quote_asset != order.quote_asset {
+        return Err(OpenError::PairMismatch.into());
+    }
+    if registered.max_age_ms != order.max_age_ms {
+        return Err(OpenError::TermsMismatch.into());
+    }
+    let program = input.receiver.program_account_id;
+    Ok(Response::keep_state().send(
+        SyncMessage::new(
+            Actor::new(order_address(&program, &order_id), program),
+            &Message::Open(order),
+        )
+        .with_pda_seeds([order_seed(&order_id)]),
+    ))
+}
+
+/// The source has the aggregator assert that the published price reaches the
+/// order's limit, then fills the order.
+fn quote(
+    input: &ReceiveInput,
+    order_id: [u8; 32],
+    order: &OrderAccount,
+) -> Result<Response, Refusal> {
+    let registered = source::live(&input.pre_state, &order.feed_id).map_err(SettleError::Source)?;
+    if registered.feed_id != order.feed_id {
+        return Err(SettleError::OrderIsForAnotherFeed.into());
+    }
+    terms_still_hold(&registered, order)?;
+
+    let program = input.receiver.program_account_id;
+    // The pair is the source's -- what this consumer's authority wrote down --
+    // and the aggregator compares it against what it published: the account's
+    // claim held to the consumer's record, not to itself. The window is the
+    // consumer's too, and the aggregator states it to the chain.
+    let aggregator = Actor::new(
+        price_account_address(&registered.aggregator, &order.feed_id),
+        registered.aggregator,
+    );
+    Ok(Response::keep_state()
+        .send_sync(
+            aggregator,
+            &AssertPrice {
+                variant: ASSERT_PRICE,
+                base_asset: registered.base_asset,
+                quote_asset: registered.quote_asset,
+                at_least_q64: order.limit_price_q64,
+                max_age_ms: registered.max_age_ms,
+            },
+        )
+        .send_sync(
+            Actor::new(order_address(&program, &order_id), program),
+            &Message::Fill,
+        ))
 }
 
 /// The exit code the guest halts with when it refuses: the refusal's code
 /// divided by 100, which is the block it belongs to, and never zero.
 ///
-/// A refusal ends the run with `env::exit` rather than a panic because LEZ v0.3
+/// A refusal ends the run with `env::exit` rather than a panic because LEZ
 /// charges the two differently: a non-zero exit pays the cycles it ran, a panic
 /// pays the transaction's whole declared gas limit. An exit code is a `u8` and
 /// the codes are not, so the guest logs the whole code beside it as
-/// `read:<code> <cause>`; the exit code is what LEZ's own error reports
-/// ("Program exited with non-zero code ...").
+/// `read:<code> <cause>`.
 #[must_use]
 pub fn exit_code(code: u32) -> u8 {
     match u8::try_from(code / 100) {
@@ -546,15 +484,4 @@ pub fn exit_code(code: u32) -> u8 {
 }
 
 #[cfg(test)]
-mod exit_tests {
-    use super::exit_code;
-
-    #[test]
-    fn a_refusal_exits_with_its_hundred_and_never_with_zero() {
-        assert_eq!(exit_code(107), 1);
-        assert_eq!(exit_code(1409), 14);
-        assert_eq!(exit_code(2109), 21);
-        assert_eq!(exit_code(99), 1, "an exit of zero would read as success");
-        assert_eq!(exit_code(u32::MAX), u8::MAX);
-    }
-}
+mod tests;

@@ -5,7 +5,7 @@
 mod support;
 
 use lee_core::account::AccountId;
-use reference_consumer_aggregator_read::{source_address, Instruction, PriceSource, RETIRED};
+use reference_consumer_aggregator_read::{source_address, AuthorityCall, PriceSource, RETIRED};
 use support::chain::{Chain, AGGREGATOR, GENESIS, PROGRAM};
 
 const STRANGER: [u8; 32] = [0x11; 32];
@@ -70,22 +70,21 @@ fn only_the_authority_changes_a_source() {
     let mut chain = Chain::administered(0);
     let feed = btc().feed_id;
     assert_eq!(
-        chain.manage(
+        chain.authority(
             STRANGER,
-            &feed,
-            Instruction::RegisterPriceSource { source: btc() }
+            AuthorityCall::RegisterPriceSource { source: btc() }
         ),
         Err(1204)
     );
     chain.register(&btc()).expect("registers");
     for instruction in [
-        Instruction::UpdateAggregator {
+        AuthorityCall::UpdateAggregator {
             feed_id: feed,
             aggregator: AccountId::new([12; 32]),
         },
-        Instruction::DeregisterPriceSource { feed_id: feed },
+        AuthorityCall::DeregisterPriceSource { feed_id: feed },
     ] {
-        assert_eq!(chain.manage(STRANGER, &feed, instruction), Err(1204));
+        assert_eq!(chain.authority(STRANGER, instruction), Err(1204));
     }
     assert_eq!(chain.source(&feed), btc());
 }
@@ -96,26 +95,23 @@ fn a_retired_source_can_be_registered_again_and_not_retired_twice() {
     let feed = btc().feed_id;
     chain.register(&btc()).expect("registers");
     chain
-        .manage(
+        .authority(
             GENESIS,
-            &feed,
-            Instruction::DeregisterPriceSource { feed_id: feed },
+            AuthorityCall::DeregisterPriceSource { feed_id: feed },
         )
         .expect("retires");
-    assert_eq!(chain.shard(&source_address(&PROGRAM, &feed)), RETIRED);
+    assert_eq!(chain.state(&source_address(&PROGRAM, &feed)), RETIRED);
     assert_eq!(
-        chain.manage(
+        chain.authority(
             GENESIS,
-            &feed,
-            Instruction::DeregisterPriceSource { feed_id: feed }
+            AuthorityCall::DeregisterPriceSource { feed_id: feed }
         ),
         Err(2006)
     );
     assert_eq!(
-        chain.manage(
+        chain.authority(
             GENESIS,
-            &feed,
-            Instruction::UpdateAggregator {
+            AuthorityCall::UpdateAggregator {
                 feed_id: feed,
                 aggregator: AccountId::new([12; 32]),
             }
@@ -130,10 +126,9 @@ fn following_an_aggregator_refuses_the_zero_one_and_a_feed_never_registered() {
     let mut chain = Chain::administered(0);
     let feed = btc().feed_id;
     assert_eq!(
-        chain.manage(
+        chain.authority(
             GENESIS,
-            &feed,
-            Instruction::UpdateAggregator {
+            AuthorityCall::UpdateAggregator {
                 feed_id: feed,
                 aggregator: AccountId::new([12; 32]),
             }
@@ -142,10 +137,9 @@ fn following_an_aggregator_refuses_the_zero_one_and_a_feed_never_registered() {
     );
     chain.register(&btc()).expect("registers");
     assert_eq!(
-        chain.manage(
+        chain.authority(
             GENESIS,
-            &feed,
-            Instruction::UpdateAggregator {
+            AuthorityCall::UpdateAggregator {
                 feed_id: feed,
                 aggregator: AccountId::new([0; 32]),
             }
@@ -155,10 +149,12 @@ fn following_an_aggregator_refuses_the_zero_one_and_a_feed_never_registered() {
 }
 
 #[test]
-fn a_corrupted_source_shard_is_reported_as_one_not_as_registered() {
-    use reference_consumer_aggregator_read::{try_apply, Effect};
-    assert_eq!(
-        try_apply(Effect::Register(btc()), &[0xFF; 7]).map_err(|r| r.code()),
-        Err(2002)
+fn a_corrupted_source_state_is_reported_as_one_not_as_registered() {
+    let mut chain = Chain::administered(0);
+    chain.set_of(
+        PROGRAM,
+        reference_consumer_aggregator_read::source_address(&PROGRAM, &btc().feed_id),
+        vec![0xFF; 7],
     );
+    assert_eq!(chain.register(&btc()), Err(2002));
 }

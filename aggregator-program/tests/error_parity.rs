@@ -3,7 +3,7 @@
 //! U6 asks for a clear, actionable error per failure mode, and the claim this
 //! repository makes about it is stronger than two taxonomies kept in step: one
 //! enum in `verifier-core` decides, and `pull-lib` returns it unchanged while
-//! the aggregator's `plan` wraps it. So the parity is an *identity* on the shared causes,
+//! the aggregator's feed actor wraps it. So the parity is an *identity* on the shared causes,
 //! and that is what these tests assert -- `push == SubmitError::Verify(pull)`,
 //! value for value, rather than code against code.
 //!
@@ -30,18 +30,18 @@
 //! Four asymmetries, each real and none of them a defect. They are named here
 //! because the honest version of "the errors agree" has to say where they do not.
 //!
-//! - **Push has no clock to refuse with.** On LEZ v0.3 `plan` verifies at the
-//!   payload's own moment and states the freshness window to the chain, which
-//!   refuses the transaction outright. Pull reads a clock and answers 605 or
+//! - **Push has no clock to refuse with.** On LEZ 0.4 the feed actor verifies
+//!   at the payload's own moment and states the freshness window to the chain,
+//!   which refuses the transaction outright. Pull reads a clock and answers 605 or
 //!   606; push answers nothing the program chose.
 //! - **A configuration failure arrives at a different moment.** Push checks a
-//!   registered feed's configuration in `plan` and can fail at
+//!   registered feed's configuration when it verifies and can fail at
 //!   `SubmitError::Config`; a pull consumer built its `FeedConfig` before
 //!   calling, so `VerifyError::InvalidConfig` is unreachable through
 //!   `verify_price`.
 //! - **An asset mismatch is a different number.** Pull compares the pair the
-//!   caller expects (607). v0.3's `plan` cannot read the price account, so push
-//!   compares the published pair in that account's `apply`, as a publish
+//!   caller expects (607). The feed actor cannot read the price account, so push
+//!   compares the published pair in the price account's actor, as a publish
 //!   refusal (701). Same cause, different layer, different code.
 //! - **The account layer has no pull analogue.** A feed account, a price account
 //!   and a publish are push's alone. `every_submit_cause_is_classified` is what
@@ -52,10 +52,10 @@ mod support;
 use aggregator_program::address::{feed_account_id, price_account_id};
 use aggregator_program::publish::REDSTONE_SOURCE_ID;
 use aggregator_program::submit::SubmitError;
-use aggregator_program::{try_plan, FeedAccount, Instruction, Refusal};
+use aggregator_program::{handle, FeedAccount, Message, Refusal};
 use kanon_idl::OraclePriceAccount;
-use lee_core::account::AccountId;
-use lee_core::program::PlanInput;
+use lee_core::account::{AccountId, Actor};
+use lee_core::program::ReceiveInput;
 use pull_lib::{
     verify_price, AssetPair, FeedConfig, InProgramBackend, PullConfig, SignerAddress, VerifyError,
     CLOCK_ACCOUNT_ID,
@@ -141,29 +141,22 @@ fn pull(
     .expect_err("this case is a failure in pull")
 }
 
-fn accounts(feed: &FeedAccount) -> Vec<lee_core::program::AccountMeta> {
-    let at = feed_account_id(&PROGRAM, &feed.feed_id);
-    vec![
-        Chain::meta(at),
-        Chain::meta(price_account_id(&PROGRAM, &at)),
-    ]
-}
-
-/// Push's plan for the same submission. Every shared cause is refused here,
-/// before any account's data is read.
+/// Push's feed actor, handed the same submission against the same
+/// registration. Every shared cause is refused here, before the price account
+/// is reached.
 fn push(v: &Vector, payload: &[u8], signers: &[SignerAddress], threshold: u8) -> Refusal {
     let feed = registration(v, signers, threshold);
-    let instruction = Instruction::SubmitPrice {
-        registration: feed.clone(),
-        payload: payload.to_vec(),
+    let input = ReceiveInput {
+        receiver: Actor::new(feed_account_id(&PROGRAM, &feed.feed_id), PROGRAM),
+        from: None,
+        is_authorized: false,
+        pre_state: borsh::to_vec(&feed).expect("encodes").into(),
+        message: borsh::to_vec(&Message::SubmitPrice {
+            payload: payload.to_vec(),
+        })
+        .expect("encodes"),
     };
-    let input = PlanInput {
-        self_account_id: PROGRAM,
-        caller_account_id: None,
-        accounts: accounts(&feed),
-        instruction_data: borsh::to_vec(&instruction).expect("encodes"),
-    };
-    try_plan(&input, instruction, &[0; 32])
+    handle(&input, &[0; 32])
         .err()
         .expect("this case is a failure in push")
 }
@@ -238,14 +231,7 @@ fn freshness_is_the_programs_refusal_in_pull_and_the_chains_in_push() {
             feed_account_id(&PROGRAM, &feed.feed_id),
             borsh::to_vec(&feed).expect("encodes"),
         );
-        let outcome = chain.run(
-            accounts(&feed),
-            Instruction::SubmitPrice {
-                registration: feed.clone(),
-                payload: v.payload.clone(),
-            },
-            &[0; 32],
-        );
+        let outcome = chain.submit(&feed.feed_id, &v.payload);
         assert_eq!(outcome, Err(OUTSIDE_WINDOW), "{name}: push");
     }
 }
@@ -277,7 +263,6 @@ fn every_submit_cause_is_classified() {
             | SubmitError::FeedUndecodable
             | SubmitError::FeedPaused
             | SubmitError::PriceAccountUndecodable
-            | SubmitError::RegistrationChanged
             | SubmitError::Publish(_) => Reach::PushOnly,
         }
     }
@@ -292,8 +277,8 @@ fn every_submit_cause_is_classified() {
 #[test]
 fn an_asset_mismatch_is_one_cause_under_two_codes() {
     // U6 names asset mismatch. The caller's claim about the pair is a parameter
-    // in pull and account state in push, and on v0.3 push meets it in the
-    // price account's `apply`, not in verification.
+    // in pull and account state in push, and on 0.4 push meets it in the
+    // price account's actor, not in verification.
     let v = vectors::named("BTC");
     let signers = v.signers.clone();
     let elsewhere = AssetPair::new([0xEE; 32], QUOTE);
@@ -325,14 +310,7 @@ fn an_asset_mismatch_is_one_cause_under_two_codes() {
         price_account_id(&PROGRAM, &at),
         borsh::to_vec(&published).expect("encodes"),
     );
-    let outcome = chain.run(
-        accounts(&feed),
-        Instruction::SubmitPrice {
-            registration: feed.clone(),
-            payload: v.payload.clone(),
-        },
-        &[0; 32],
-    );
+    let outcome = chain.submit(&feed.feed_id, &v.payload);
     assert_eq!(
         outcome,
         Err(701),

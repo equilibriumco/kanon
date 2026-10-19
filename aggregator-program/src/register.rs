@@ -3,6 +3,9 @@
 use verifier_core::ConfigError;
 
 /// Why a registration wrote nothing.
+///
+/// 902, a feed too large for an account, stays reserved: since 0.4 an actor's
+/// state has no size cap, only a storage fee.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegisterError {
     /// A live feed is already registered at this feed id's address.
@@ -12,8 +15,6 @@ pub enum RegisterError {
     /// This feed id has already published a price for a different pair, so a
     /// re-registration may not change what its price account prices.
     PairChanged,
-    /// The serialised feed does not fit an account shard.
-    FeedTooLarge,
     /// The feed account's shard holds bytes that are neither a feed nor the
     /// retired marker. The submission and management paths' cause, with their
     /// number: a corrupted shard is not a registered feed.
@@ -36,7 +37,6 @@ impl RegisterError {
     pub const fn code(&self) -> u32 {
         match self {
             Self::AlreadyRegistered => 901,
-            Self::FeedTooLarge => 902,
             Self::PairChanged => 903,
             Self::FeedUndecodable => 102,
             Self::PriceAccountUndecodable => 105,
@@ -51,7 +51,6 @@ impl core::fmt::Display for RegisterError {
             Self::AlreadyRegistered => {
                 f.write_str("this feed id is already registered at its derived address")
             }
-            Self::FeedTooLarge => f.write_str("the serialised feed does not fit an account's data"),
             Self::PairChanged => {
                 f.write_str("this feed id has already published a different asset pair")
             }

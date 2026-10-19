@@ -1,12 +1,12 @@
 //! This crate's read and reference consumer A's answer the same way.
 //!
-//! Two implementations of one sequence exist on purpose. Consumer A is a *guest
-//! program* and a demonstration: it shows what a consumer must do on chain,
-//! without this crate — which it could not take. `kanon-sdk` is the same
-//! sequence for a caller off-chain, holding the shard an RPC returned.
+//! Two implementations of one sequence exist on purpose. Consumer A's
+//! `read::read_published` is its off-chain read of the price account -- on LEZ
+//! 0.4 its settlement asks the aggregator instead -- written without this
+//! crate, which a consumer could not take. `kanon-sdk` is the same sequence for
+//! a caller off-chain, holding the state an RPC returned.
 //!
-//! On LEZ v0.3 they share every cause but time. The consumer never sees a
-//! clock — the chain enforces its window — and holds a caller to the
+//! They share every cause but time. The consumer's reader holds a caller to the
 //! observation it claimed; this crate reads the chain's clock and reports
 //! staleness itself. Those causes are each side's alone, and the map says so.
 //!
@@ -87,8 +87,8 @@ fn clock_bytes(now_ms: u64) -> Vec<u8> {
     out
 }
 
-/// Drives both over one shard, the consumer claiming the observation it holds.
-fn both(assets: AssetPair, shard: &[u8], observed_ms: u64) -> (Verdict, Verdict) {
+/// Drives both over one state, the consumer claiming the observation it holds.
+fn both(assets: AssetPair, state: &[u8], observed_ms: u64) -> (Verdict, Verdict) {
     let feed_id = padded("BTC");
     let signers: Vec<SignerAddress> = Vec::new();
     let feed = Feed {
@@ -104,11 +104,11 @@ fn both(assets: AssetPair, shard: &[u8], observed_ms: u64) -> (Verdict, Verdict)
     let mine = push::read_price(
         &OURS,
         &feed,
-        &push::price_selector(&OURS, &feed_id),
-        shard,
+        &push::price_actor(&OURS, &feed_id),
+        state,
         &clock,
     );
-    let theirs = read::read_published(shard, &assets.base, &assets.quote, observed_ms);
+    let theirs = read::read_published(state, &assets.base, &assets.quote, observed_ms);
     (sdk_verdict(mine), consumer_verdict(theirs))
 }
 
@@ -159,7 +159,7 @@ fn the_two_reads_agree_on_every_verdict_they_share() {
 }
 
 #[test]
-fn the_sdk_refuses_a_shard_the_program_would_not_name() {
+fn the_sdk_refuses_an_actor_the_program_would_not_name() {
     let feed_id = padded("BTC");
     let signers: Vec<SignerAddress> = Vec::new();
     let feed = Feed {
@@ -171,10 +171,10 @@ fn the_sdk_refuses_a_shard_the_program_would_not_name() {
         threshold: 1,
     };
     let clock = LezClock::from_account(&CLOCK_ACCOUNT_ID, &clock_bytes(1)).expect("the clock");
-    let right = push::price_selector(&OURS, &feed_id);
+    let right = push::price_actor(&OURS, &feed_id);
     for wrong in [
-        lee_core::account::ProgramShardSelector::new(right.account_id, AccountId::new([9; 32])),
-        push::price_selector(&OURS, &padded("ETH")),
+        lee_core::account::Actor::new(right.account_id, AccountId::new([9; 32])),
+        push::price_actor(&OURS, &padded("ETH")),
     ] {
         assert_eq!(
             push::read_price(&OURS, &feed, &wrong, &[], &clock),

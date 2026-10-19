@@ -32,7 +32,7 @@
 //! the compiled key, and refuses a build that configured none. The guest binary
 //! carries it, because that is where the build happens.
 //!
-//! On LEZ v0.3 every address derives from the program's *account*, not its
+//! On LEZ every address derives from the program's *account*, not its
 //! image, so the race recurs per deployment: a new program account presents a
 //! fresh config account, and whether an upgrade of the same deployment keeps
 //! this one depends on whether its program header is mutable.
@@ -43,12 +43,12 @@
 //! mistyped nomination costs a second nomination rather than the whole
 //! administrative surface.
 //!
-//! # How the checks split on LEZ v0.3
+//! # How the checks split on LEZ 0.4
 //!
-//! `plan` sees who signed and nothing stored, so it checks the signature, the
-//! genesis key and the zero key. The config account's `apply` sees the stored
-//! authority and nothing else, so it checks the signer against it and writes
-//! the next state. The functions here are that second half.
+//! The signer's own actor checks the signature and forwards the call. The
+//! config's actor checks the genesis key and the zero key, then the signer
+//! against the stored authority, and writes the next state. The functions here
+//! are that last half.
 //!
 //! v0.2's refusals of a pristine or unowned key (1207, 1212) are gone with the
 //! ownership model that made them necessary, and their numbers are reserved.
@@ -134,17 +134,17 @@ impl fmt::Display for AuthorityError {
     }
 }
 
-/// Reads the config account's shard.
+/// Reads the config account's state.
 ///
 /// # Errors
 ///
-/// [`AuthorityError::NotEstablished`] for an empty shard,
+/// [`AuthorityError::NotEstablished`] for an empty state,
 /// [`AuthorityError::ConfigUndecodable`] for bytes that are not a config.
-pub fn stored(shard: &[u8]) -> Result<ConfigAccount, AuthorityError> {
-    if shard.is_empty() {
+pub fn stored(state: &[u8]) -> Result<ConfigAccount, AuthorityError> {
+    if state.is_empty() {
         return Err(AuthorityError::NotEstablished);
     }
-    ConfigAccount::try_from_slice(shard).map_err(|_| AuthorityError::ConfigUndecodable)
+    ConfigAccount::try_from_slice(state).map_err(|_| AuthorityError::ConfigUndecodable)
 }
 
 /// That `signer` is the stored authority: the gate every mutating instruction
@@ -161,14 +161,14 @@ pub fn authorise(stored: &ConfigAccount, signer: &[u8; 32]) -> Result<(), Author
     }
 }
 
-/// The first authority, from an empty shard. `plan` has already checked the
+/// The first authority, from an empty state. The caller has already checked the
 /// signer is this build's genesis key.
 ///
 /// # Errors
 ///
-/// [`AuthorityError::AlreadyEstablished`] if the shard holds anything.
-pub fn establish(shard: &[u8], genesis: &[u8; 32]) -> Result<ConfigAccount, AuthorityError> {
-    if !shard.is_empty() {
+/// [`AuthorityError::AlreadyEstablished`] if the state holds anything.
+pub fn establish(state: &[u8], genesis: &[u8; 32]) -> Result<ConfigAccount, AuthorityError> {
+    if !state.is_empty() {
         return Err(AuthorityError::AlreadyEstablished);
     }
     Ok(ConfigAccount {

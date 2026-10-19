@@ -73,10 +73,10 @@ pub const EMPTY_ENVELOPE_BYTES: usize =
 ///
 /// Set on LEZ v0.2, where reading a payload into guest memory cost about 113
 /// cycles a byte: 32 KiB was a third of what the budget left after
-/// verification (ADR 26). On v0.3 the read is far cheaper. A submission from
-/// a full roster of [`MAX_SIGNERS`](crate::feed::MAX_SIGNERS) padded to this
-/// length with unsigned metadata measures 7,470,126 gas against 7,317,659
-/// unpadded, so the whole 32 KiB costs about 152,000, and
+/// verification (ADR 26). Since v0.3 the read is far cheaper. On LEZ 0.4 a
+/// submission from a full roster of [`MAX_SIGNERS`](crate::feed::MAX_SIGNERS)
+/// padded to this length with unsigned metadata measures 7,475,606 gas
+/// against 7,299,356 unpadded, so the whole 32 KiB costs about 176,000, and
 /// `the_longest_payload_a_full_roster_may_send_fits_as_well` holds the padded
 /// case under the 8,120,000 a full roster's submission declares.
 ///

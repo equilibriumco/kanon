@@ -1,115 +1,116 @@
-//! The aggregator as a LEZ v0.3 program: `plan` and `apply`.
+//! The aggregator as a LEZ 0.4 actor: one handler, one message per delivery.
 //!
-//! v0.3 runs a program in two phases. `plan` sees the instruction and each
-//! account's metadata (its id, whether it signed, which program's shard it
-//! names), never its data. `apply` then runs once per account the plan named,
-//! with that account's own shard and the effect the plan assigned it. No phase
-//! sees two accounts' data, so every check that used to read one account and
-//! write another is split: `plan` checks what the instruction and the
-//! signatures can answer, and each account's `apply` checks and writes its own
-//! data.
+//! On 0.4 a program keeps one state per account, and its handler sees only the
+//! state on the account a message was delivered to, plus who sent it and
+//! whether that account authorised the delivery. The aggregator keeps three
+//! kinds of state, each on its own PDA ([`crate::address`]): the admin
+//! configuration, a feed's registration, and a feed's price.
 //!
-//! [`try_plan`] and [`try_apply`] return typed refusals, with the same codes
-//! the v0.2 program answered with, so a host (a test, `kanon dry-run`, the
-//! relayer's pre-flight) learns exactly why. The guest runs [`plan`] and
-//! [`apply`], which fail the transaction with the code in the panic message:
-//! v0.3 has no error channel, and a failed transaction is simply not executed.
+//! An operation that touches more than one of them is a chain of sync
+//! messages from this program to its own actors, and every internal message
+//! is accepted from exactly one sender:
+//!
+//! ```text
+//! SubmitPrice  -> feed       --Publish-->  price
+//! Admin        -> signer's   --Authority-> admin config --Feed--> feed --PairIs--> price
+//! AssertPrice  -> price      (from anyone: another program reading a price)
+//! ```
+//!
+//! A refusal anywhere fails the whole transaction, which is what lets each step
+//! check only what it can see. A submission is verified by the feed actor
+//! against the registration it holds, so 0.3's claimed registration, and the
+//! refusal for a claim that went stale (107), are gone.
+//!
+//! [`handle`] returns typed refusals with stable codes, so a host (a test,
+//! `kanon dry-run`, the relayer's pre-flight) learns exactly why. The guest
+//! turns a refusal into a logged code and a non-zero exit.
 
-use borsh::{BorshDeserialize, BorshSerialize};
+use borsh::BorshDeserialize;
 use core::fmt;
 use kanon_idl::OraclePriceAccount;
-use lee_core::account::{AccountId, ShardData};
-use lee_core::program::{AccountMeta, Plan, PlanInput, TimestampValidityWindow};
+use lee_core::account::Actor;
+use lee_core::program::{ReceiveInput, Response, SyncMessage, TimestampValidityWindow};
 use verifier_core::backend::InProgramBackend;
 use verifier_core::decode::Payload;
 use verifier_core::{
     verify_feed_as_signed, AsSigned, AssetPair, FeedConfig, SignerAddress, VerifyError,
 };
 
-use crate::address::{admin_config_id, feed_account_id, price_account_id};
+use crate::address::{
+    admin_config_id, admin_config_seed, feed_account_id, feed_seed, price_account_id, price_seed,
+};
 use crate::admin::{self, AdminError};
 use crate::feed_account::{FeedState, RETIRED};
+use crate::instruction::{AdminCall, FeedCall, Message};
 use crate::manage::ManageError;
 use crate::publish;
+use crate::read::AssertError;
 use crate::register::RegisterError;
 use crate::submit::SubmitError;
-use crate::{FeedAccount, Instruction};
+use crate::FeedAccount;
 
-/// What `plan` asks one account's `apply` to do.
-#[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
-pub enum Effect {
-    // The feed account.
-    /// Submission: the stored registration must be exactly this one, and live.
-    FeedIs(FeedAccount),
-    /// Registration: write this, if nothing live is registered.
-    Register(FeedAccount),
-    /// Replace the named feed's signer set and threshold.
-    Rotate {
-        feed_id: [u8; 32],
-        signers: Vec<[u8; 20]>,
-        threshold: u8,
-    },
-    /// Retire the named feed.
-    Retire { feed_id: [u8; 32] },
-    /// Pause the named feed.
-    Pause { feed_id: [u8; 32] },
-    /// Unpause the named feed.
-    Unpause { feed_id: [u8; 32] },
-
-    // The price account.
-    /// Submission: publish this, if it is newer.
-    Publish(OraclePriceAccount),
-    /// Registration: if a price is published here, it must price this pair.
-    PairIs { base: [u8; 32], quote: [u8; 32] },
-
-    // The admin config account.
-    /// The stored authority must be this signer.
-    Authorised([u8; 32]),
-    /// Establish the authority as this key.
-    Initialise([u8; 32]),
-    /// The authority, `by`, nominates `new_admin`.
-    Nominate { by: [u8; 32], new_admin: [u8; 32] },
-    /// The nominee, `by`, takes the authority.
-    Accept { by: [u8; 32] },
-    /// The authority, `by`, gives it up.
-    Revoke { by: [u8; 32] },
-}
-
-/// The accounts are not the ones the instruction needs.
+/// A message that reached an actor it may not, or from a sender it may not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AccountsError {
-    /// Too many or too few.
-    Count { expected: usize, got: usize },
-    /// Not the feed account the instruction's feed id derives to, or not this
-    /// program's shard of it.
-    WrongFeedAccount,
-    /// Not that feed's price account, or not this program's shard of it.
-    WrongPriceAccount,
-    /// Not this program's admin config account.
-    WrongAdminConfig,
+pub enum RouteError {
+    /// The message is not one of [`Message`]'s variants.
+    Undecodable,
+    /// A feed change from anything but this program's admin config.
+    NotFromAdminConfig,
+    /// A price write from anything but the feed it belongs to.
+    NotFromItsFeed,
+    /// An authority call delivered anywhere but this program's admin config,
+    /// or sent by anything but this program.
+    NotAnAuthorityCall,
+    /// An admin call sent by a program rather than by the transaction.
+    ///
+    /// A key that signed a transaction authorises its account for every
+    /// delivery in it, including messages other programs in that transaction
+    /// send. So the signer's actor accepts an admin call only as the
+    /// transaction's own root message, where the signature means the key
+    /// asked for it.
+    NotFromTheTransaction,
 }
 
-impl AccountsError {
-    /// Codes in the submission layer's 100 block, after its own.
+impl RouteError {
+    /// Codes in the submission layer's 100 block, after its own. They reuse
+    /// 0.3's account-check numbers, which 0.4 has no accounts list to need.
     #[must_use]
     pub const fn code(&self) -> u32 {
         match self {
-            Self::Count { .. } => 108,
-            Self::WrongFeedAccount => 109,
-            Self::WrongPriceAccount => 110,
-            Self::WrongAdminConfig => 111,
+            Self::Undecodable => 108,
+            Self::NotFromAdminConfig => 109,
+            Self::NotFromItsFeed => 110,
+            Self::NotAnAuthorityCall => 111,
+            Self::NotFromTheTransaction => 112,
         }
     }
 }
 
-/// Why an instruction was refused.
+impl fmt::Display for RouteError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Undecodable => "the message is not one this program accepts",
+            Self::NotFromAdminConfig => "only this program's admin config changes a feed",
+            Self::NotFromItsFeed => "only its own feed writes a price account",
+            Self::NotAnAuthorityCall => {
+                "an authority call is carried out only by this program's admin config, at this program's request"
+            }
+            Self::NotFromTheTransaction => {
+                "an admin call is accepted only as the signed transaction's own message, not from another program"
+            }
+        })
+    }
+}
+
+/// Why a message was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
-    Accounts(AccountsError),
+    Route(RouteError),
     Submit(SubmitError),
     Register(RegisterError),
     Manage(ManageError),
     Admin(AdminError),
+    Assert(AssertError),
 }
 
 impl Refusal {
@@ -117,11 +118,12 @@ impl Refusal {
     #[must_use]
     pub const fn code(&self) -> u32 {
         match self {
-            Self::Accounts(err) => err.code(),
+            Self::Route(err) => err.code(),
             Self::Submit(err) => err.code(),
             Self::Register(err) => err.code(),
             Self::Manage(err) => err.code(),
             Self::Admin(err) => err.code(),
+            Self::Assert(err) => err.code(),
         }
     }
 }
@@ -129,18 +131,19 @@ impl Refusal {
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Accounts(err) => write!(f, "{err:?}"),
+            Self::Route(err) => write!(f, "{err}"),
             Self::Submit(err) => write!(f, "{err}"),
             Self::Register(err) => write!(f, "{err}"),
             Self::Manage(err) => write!(f, "{err}"),
             Self::Admin(err) => write!(f, "{err}"),
+            Self::Assert(err) => write!(f, "{err}"),
         }
     }
 }
 
-impl From<AccountsError> for Refusal {
-    fn from(err: AccountsError) -> Self {
-        Self::Accounts(err)
+impl From<RouteError> for Refusal {
+    fn from(err: RouteError) -> Self {
+        Self::Route(err)
     }
 }
 impl From<SubmitError> for Refusal {
@@ -163,99 +166,246 @@ impl From<AdminError> for Refusal {
         Self::Admin(err)
     }
 }
-
-fn accounts<const N: usize>(input: &PlanInput) -> Result<[AccountMeta; N], AccountsError> {
-    <[AccountMeta; N]>::try_from(input.accounts.clone()).map_err(|given| AccountsError::Count {
-        expected: N,
-        got: given.len(),
-    })
-}
-
-/// That `account` is `expected`, and this program's shard of it.
-fn is(
-    account: &AccountMeta,
-    program: &AccountId,
-    expected: AccountId,
-    wrong: AccountsError,
-) -> Result<(), AccountsError> {
-    if account.account_id == expected && account.program_account_id == *program {
-        Ok(())
-    } else {
-        Err(wrong)
+impl From<AssertError> for Refusal {
+    fn from(err: AssertError) -> Self {
+        Self::Assert(err)
     }
 }
 
-fn signed(account: &AccountMeta) -> Result<[u8; 32], AdminError> {
-    if account.is_authorized {
-        Ok(*account.account_id.value())
-    } else {
-        Err(AdminError::NotSigned)
-    }
-}
-
-/// The plan for `instruction`, as a host can call it.
+/// One delivery, as a host can call it: the guest's whole job, short of
+/// committing the result.
+///
+/// `genesis` is the build's genesis authority, the only key that may
+/// establish the admin config.
 ///
 /// # Errors
 ///
-/// A [`Refusal`] carrying the code the v0.2 program answered with for the same
-/// cause, or one of the v0.3 account checks (108-111).
+/// A [`Refusal`] carrying the cause's code.
 ///
 /// # Panics
 ///
 /// Only on an invariant: a registration that passed its configuration check
-/// has a nonzero `max_age_ms`, so its window is never empty.
-#[allow(clippy::too_many_lines)]
-pub fn try_plan(
-    input: &PlanInput,
-    instruction: Instruction,
-    genesis: &[u8; 32],
-) -> Result<Plan, Refusal> {
-    let program = input.self_account_id;
-    let mut plan = Plan::new(input);
-    match instruction {
-        Instruction::SubmitPrice {
-            registration,
-            payload,
-        } => {
-            let [feed, price] = accounts::<2>(input)?;
-            is(
-                &feed,
-                &program,
-                feed_account_id(&program, &registration.feed_id),
-                AccountsError::WrongFeedAccount,
-            )?;
-            is(
-                &price,
-                &program,
-                price_account_id(&program, &feed.account_id),
-                AccountsError::WrongPriceAccount,
-            )?;
-            if registration.paused {
-                return Err(SubmitError::FeedPaused.into());
+/// has a nonzero `max_age_ms`, so its freshness window is never empty; and
+/// borsh encodes the fixed-size states this program writes.
+pub fn handle(input: &ReceiveInput, genesis: &[u8; 32]) -> Result<Response, Refusal> {
+    let message = Message::try_from_slice(&input.message).map_err(|_| RouteError::Undecodable)?;
+    match message {
+        Message::SubmitPrice { payload } => submit(input, &payload),
+        Message::Admin(call) => {
+            if input.from.is_some() {
+                return Err(RouteError::NotFromTheTransaction.into());
             }
-            let signers = registration.signer_addresses();
-            let config = registration.config(&signers).map_err(SubmitError::Config)?;
-            let payload = Payload::decode(&payload)
-                .map_err(|e| SubmitError::Verify(VerifyError::Malformed(e)))?;
-            let AsSigned { verified, fresh } =
-                verify_feed_as_signed(&payload, &config, config.assets(), &InProgramBackend::new())
-                    .map_err(SubmitError::Verify)?;
-
-            plan.effect(&feed, &Effect::FeedIs(registration.clone()));
-            plan.effect(
-                &price,
-                &Effect::Publish(publish::price_account(&config, &verified)),
-            );
-            // Staleness is the chain's to enforce: verification ran at the
-            // packages' own moment, and `fresh` is the rule it would have
-            // applied against a clock, solved for the clock.
-            plan.timestamp_window(
-                TimestampValidityWindow::try_from(fresh)
-                    .expect("max_age_ms > 0, which the configuration check above holds"),
-            );
+            if !input.is_authorized {
+                return Err(AdminError::NotSigned.into());
+            }
+            let program = input.receiver.program_account_id;
+            Ok(Response::keep_state().send(
+                SyncMessage::new(
+                    Actor::new(admin_config_id(&program), program),
+                    &Message::Authority(call),
+                )
+                .with_pda_seeds([admin_config_seed()]),
+            ))
         }
+        Message::Authority(call) => authority(input, call, genesis),
+        Message::Feed(call) => feed(input, call),
+        Message::Publish(new) => {
+            from_its_feed(input)?;
+            let next = if input.pre_state.is_empty() {
+                new
+            } else {
+                let mut stored = OraclePriceAccount::try_from_slice(&input.pre_state)
+                    .map_err(|_| SubmitError::PriceAccountUndecodable)?;
+                publish::update(&mut stored, &new).map_err(SubmitError::Publish)?;
+                stored
+            };
+            Ok(Response::set_state(
+                borsh::to_vec(&next).expect("a price account encodes"),
+            ))
+        }
+        Message::PairIs { base, quote } => {
+            from_its_feed(input)?;
+            // An unpublished feed has nothing to keep; anything else has to be
+            // a price account, or the guard would pass by not being able to
+            // read what it guards.
+            if !input.pre_state.is_empty() {
+                let published = OraclePriceAccount::try_from_slice(&input.pre_state)
+                    .map_err(|_| RegisterError::PriceAccountUndecodable)?;
+                let pair = AssetPair::new(
+                    *published.base_asset.value(),
+                    *published.quote_asset.value(),
+                );
+                if pair != AssetPair::new(base, quote) {
+                    return Err(RegisterError::PairChanged.into());
+                }
+            }
+            Ok(Response::keep_state())
+        }
+        Message::AssertPrice {
+            base_asset,
+            quote_asset,
+            at_least_q64,
+            max_age_ms,
+        } => assert_price(
+            &input.pre_state,
+            base_asset,
+            quote_asset,
+            at_least_q64,
+            max_age_ms,
+        ),
+    }
+}
 
-        Instruction::RegisterFeed {
+/// A price account answers what another program asked of it ([`crate::read`]).
+fn assert_price(
+    state: &[u8],
+    base_asset: [u8; 32],
+    quote_asset: [u8; 32],
+    at_least_q64: u128,
+    max_age_ms: u64,
+) -> Result<Response, Refusal> {
+    if max_age_ms == 0 {
+        return Err(AssertError::MaxAgeZero.into());
+    }
+    if state.is_empty() {
+        return Err(AssertError::Unpublished.into());
+    }
+    let published = OraclePriceAccount::try_from_slice(state)
+        .map_err(|_| SubmitError::PriceAccountUndecodable)?;
+    if published.source_id != publish::REDSTONE_SOURCE_ID {
+        return Err(AssertError::NotRedStone.into());
+    }
+    if *published.base_asset.value() != base_asset || *published.quote_asset.value() != quote_asset
+    {
+        return Err(AssertError::PairMismatch.into());
+    }
+    if published.price < at_least_q64 {
+        return Err(AssertError::BelowLimit {
+            price: published.price,
+            at_least: at_least_q64,
+        }
+        .into());
+    }
+    // The rule verification applies to a payload, applied to the published
+    // observation: no further ahead of the chain than RedStone tolerates, no
+    // older than the consumer's own window.
+    Ok(Response::keep_state().timestamp_window(
+        TimestampValidityWindow::try_from(verifier_core::feed::fresh_while(
+            published.timestamp,
+            max_age_ms,
+        ))
+        .expect("a nonzero max_age_ms gives a nonempty window"),
+    ))
+}
+
+/// The feed actor verifies a payload against the registration it holds, and
+/// sends the price to its price account.
+fn submit(input: &ReceiveInput, payload: &[u8]) -> Result<Response, Refusal> {
+    let registration =
+        match FeedState::read(&input.pre_state).map_err(|_| SubmitError::FeedUndecodable)? {
+            FeedState::Unregistered => return Err(SubmitError::FeedNotOurs.into()),
+            FeedState::Retired => return Err(SubmitError::FeedDeregistered.into()),
+            FeedState::Registered(stored) if stored.paused => {
+                return Err(SubmitError::FeedPaused.into())
+            }
+            FeedState::Registered(stored) => stored,
+        };
+    let signers = registration.signer_addresses();
+    let config = registration.config(&signers).map_err(SubmitError::Config)?;
+    let payload =
+        Payload::decode(payload).map_err(|e| SubmitError::Verify(VerifyError::Malformed(e)))?;
+    let AsSigned { verified, fresh } =
+        verify_feed_as_signed(&payload, &config, config.assets(), &InProgramBackend::new())
+            .map_err(SubmitError::Verify)?;
+
+    let program = input.receiver.program_account_id;
+    let feed = input.receiver.account_id;
+    // Staleness is the chain's to enforce: verification ran at the packages'
+    // own moment, and `fresh` is the rule it would have applied against a
+    // clock, solved for the clock.
+    let window = TimestampValidityWindow::try_from(fresh)
+        .expect("max_age_ms > 0, which the configuration check above holds");
+    Ok(Response::keep_state()
+        .send(
+            SyncMessage::new(
+                Actor::new(price_account_id(&program, &feed), program),
+                &Message::Publish(publish::price_account(&config, &verified)),
+            )
+            .with_pda_seeds([price_seed(&feed)]),
+        )
+        .timestamp_window(window))
+}
+
+/// The admin config checks the authority, then changes itself or a feed.
+fn authority(
+    input: &ReceiveInput,
+    call: AdminCall,
+    genesis: &[u8; 32],
+) -> Result<Response, Refusal> {
+    let program = input.receiver.program_account_id;
+    let by = match input.from {
+        Some(from)
+            if from.program_account_id == program
+                && input.receiver.account_id == admin_config_id(&program) =>
+        {
+            *from.account_id.value()
+        }
+        _ => return Err(RouteError::NotAnAuthorityCall.into()),
+    };
+    let state = |account: &admin::AdminAccount| {
+        Response::set_state(borsh::to_vec(account).expect("an authority encodes"))
+    };
+
+    let change = match call {
+        AdminCall::InitialiseAdmin => {
+            if *genesis == [0u8; 32] {
+                return Err(AdminError::NoGenesisAuthority.into());
+            }
+            if by != *genesis {
+                return Err(AdminError::NotGenesisAdmin.into());
+            }
+            return Ok(state(&admin::initialise(&input.pre_state, genesis)?));
+        }
+        AdminCall::NominateAdmin { new_admin } => {
+            if new_admin == [0u8; 32] {
+                return Err(AdminError::AuthorityIsZero.into());
+            }
+            let stored = admin::stored(&input.pre_state)?;
+            return Ok(state(&admin::nominate(&stored, &by, new_admin)?));
+        }
+        AdminCall::AcceptAdmin => {
+            let stored = admin::stored(&input.pre_state)?;
+            return Ok(state(&admin::accept(&stored, &by)?));
+        }
+        AdminCall::RevokeAdmin => {
+            let stored = admin::stored(&input.pre_state)?;
+            return Ok(state(&admin::revoke(&stored, &by)?));
+        }
+        AdminCall::RegisterFeed { .. }
+        | AdminCall::UpdateSignerSet { .. }
+        | AdminCall::DeregisterFeed { .. }
+        | AdminCall::PauseFeed { .. }
+        | AdminCall::UnpauseFeed { .. } => {
+            admin::authorise(&admin::stored(&input.pre_state)?, &by)?;
+            feed_change(call)?
+        }
+    };
+
+    let feed_id = change.feed_id();
+    Ok(Response::keep_state().send(
+        SyncMessage::new(
+            Actor::new(feed_account_id(&program, &feed_id), program),
+            &Message::Feed(change),
+        )
+        .with_pda_seeds([feed_seed(&feed_id)]),
+    ))
+}
+
+/// What a feed-changing admin call asks of the feed, checked as far as it can
+/// be without the feed's state.
+fn feed_change(call: AdminCall) -> Result<FeedCall, Refusal> {
+    Ok(match call {
+        AdminCall::RegisterFeed {
             feed_id,
             base_asset,
             quote_asset,
@@ -264,26 +414,6 @@ pub fn try_plan(
             signers,
             threshold,
         } => {
-            let [feed, price, config, admin] = accounts::<4>(input)?;
-            is(
-                &feed,
-                &program,
-                feed_account_id(&program, &feed_id),
-                AccountsError::WrongFeedAccount,
-            )?;
-            is(
-                &price,
-                &program,
-                price_account_id(&program, &feed.account_id),
-                AccountsError::WrongPriceAccount,
-            )?;
-            is(
-                &config,
-                &program,
-                admin_config_id(&program),
-                AccountsError::WrongAdminConfig,
-            )?;
-            let by = signed(&admin)?;
             let addresses: Vec<SignerAddress> =
                 signers.iter().copied().map(SignerAddress).collect();
             FeedConfig::try_new(
@@ -295,130 +425,115 @@ pub fn try_plan(
                 threshold,
             )
             .map_err(RegisterError::Config)?;
-
-            plan.effect(&config, &Effect::Authorised(by));
-            plan.effect(
-                &feed,
-                &Effect::Register(FeedAccount {
-                    feed_id,
-                    base_asset,
-                    quote_asset,
-                    decimals,
-                    max_age_ms,
-                    signers,
-                    threshold,
-                    paused: false,
-                }),
-            );
-            plan.effect(
-                &price,
-                &Effect::PairIs {
-                    base: base_asset,
-                    quote: quote_asset,
-                },
-            );
+            FeedCall::Register(FeedAccount {
+                feed_id,
+                base_asset,
+                quote_asset,
+                decimals,
+                max_age_ms,
+                signers,
+                threshold,
+                paused: false,
+            })
         }
-
-        Instruction::UpdateSignerSet {
+        AdminCall::UpdateSignerSet {
             feed_id,
             signers,
             threshold,
-        } => managed(
-            input,
-            &mut plan,
+        } => FeedCall::Rotate {
             feed_id,
-            &Effect::Rotate {
-                feed_id,
-                signers,
-                threshold,
-            },
-        )?,
-        Instruction::DeregisterFeed { feed_id } => {
-            managed(input, &mut plan, feed_id, &Effect::Retire { feed_id })?;
-        }
-        Instruction::PauseFeed { feed_id } => {
-            managed(input, &mut plan, feed_id, &Effect::Pause { feed_id })?;
-        }
-        Instruction::UnpauseFeed { feed_id } => {
-            managed(input, &mut plan, feed_id, &Effect::Unpause { feed_id })?;
-        }
+            signers,
+            threshold,
+        },
+        AdminCall::DeregisterFeed { feed_id } => FeedCall::Retire { feed_id },
+        AdminCall::PauseFeed { feed_id } => FeedCall::Pause { feed_id },
+        AdminCall::UnpauseFeed { feed_id } => FeedCall::Unpause { feed_id },
+        AdminCall::InitialiseAdmin
+        | AdminCall::NominateAdmin { .. }
+        | AdminCall::AcceptAdmin
+        | AdminCall::RevokeAdmin => unreachable!("the admin config's own calls change no feed"),
+    })
+}
 
-        Instruction::InitialiseAdmin => {
-            let [config, admin] = admin_accounts(input)?;
-            if *genesis == [0u8; 32] {
-                return Err(AdminError::NoGenesisAuthority.into());
+/// The feed actor changes its registration, at the admin config's request.
+fn feed(input: &ReceiveInput, call: FeedCall) -> Result<Response, Refusal> {
+    let program = input.receiver.program_account_id;
+    if input.from != Some(Actor::new(admin_config_id(&program), program)) {
+        return Err(RouteError::NotFromAdminConfig.into());
+    }
+    let state =
+        |feed: &FeedAccount| Response::set_state(borsh::to_vec(feed).expect("a feed encodes"));
+
+    match call {
+        FeedCall::Register(new) => match FeedState::read(&input.pre_state) {
+            Ok(FeedState::Unregistered | FeedState::Retired) => {
+                let feed = input.receiver.account_id;
+                Ok(state(&new).send(
+                    SyncMessage::new(
+                        Actor::new(price_account_id(&program, &feed), program),
+                        &Message::PairIs {
+                            base: new.base_asset,
+                            quote: new.quote_asset,
+                        },
+                    )
+                    .with_pda_seeds([price_seed(&feed)]),
+                ))
             }
-            let by = signed(&admin)?;
-            if by != *genesis {
-                return Err(AdminError::NotGenesisAdmin.into());
+            Ok(FeedState::Registered(_)) => Err(RegisterError::AlreadyRegistered.into()),
+            Err(_) => Err(RegisterError::FeedUndecodable.into()),
+        },
+        FeedCall::Rotate {
+            feed_id,
+            signers,
+            threshold,
+        } => {
+            let mut stored = live(&input.pre_state, &feed_id)?;
+            stored.signers = signers;
+            stored.threshold = threshold;
+            let addresses = stored.signer_addresses();
+            stored.config(&addresses).map_err(ManageError::Config)?;
+            Ok(state(&stored))
+        }
+        FeedCall::Retire { feed_id } => {
+            live(&input.pre_state, &feed_id)?;
+            Ok(Response::set_state(RETIRED.to_vec()))
+        }
+        FeedCall::Pause { feed_id } => {
+            let mut stored = live(&input.pre_state, &feed_id)?;
+            if stored.paused {
+                return Err(ManageError::AlreadyPaused.into());
             }
-            plan.effect(&config, &Effect::Initialise(by));
+            stored.paused = true;
+            Ok(state(&stored))
         }
-        Instruction::NominateAdmin { new_admin } => {
-            let [config, admin] = admin_accounts(input)?;
-            if new_admin == [0u8; 32] {
-                return Err(AdminError::AuthorityIsZero.into());
+        FeedCall::Unpause { feed_id } => {
+            let mut stored = live(&input.pre_state, &feed_id)?;
+            if !stored.paused {
+                return Err(ManageError::NotPaused.into());
             }
-            let by = signed(&admin)?;
-            plan.effect(&config, &Effect::Nominate { by, new_admin });
-        }
-        Instruction::AcceptAdmin => {
-            let [config, nominee] = admin_accounts(input)?;
-            let by = signed(&nominee)?;
-            plan.effect(&config, &Effect::Accept { by });
-        }
-        Instruction::RevokeAdmin => {
-            let [config, admin] = admin_accounts(input)?;
-            let by = signed(&admin)?;
-            plan.effect(&config, &Effect::Revoke { by });
+            stored.paused = false;
+            Ok(state(&stored))
         }
     }
-    Ok(plan)
 }
 
-/// `[feed, admin config, admin]`, the admin signing: the four feed-management
-/// instructions share it.
-fn managed(
-    input: &PlanInput,
-    plan: &mut Plan,
-    feed_id: [u8; 32],
-    effect: &Effect,
-) -> Result<(), Refusal> {
-    let program = input.self_account_id;
-    let [feed, config, admin] = accounts::<3>(input)?;
-    is(
-        &feed,
-        &program,
-        feed_account_id(&program, &feed_id),
-        AccountsError::WrongFeedAccount,
-    )?;
-    is(
-        &config,
-        &program,
-        admin_config_id(&program),
-        AccountsError::WrongAdminConfig,
-    )?;
-    let by = signed(&admin)?;
-    plan.effect(&config, &Effect::Authorised(by));
-    plan.effect(&feed, effect);
-    Ok(())
+/// That a price-account message came from the feed whose price account this is.
+fn from_its_feed(input: &ReceiveInput) -> Result<(), RouteError> {
+    let program = input.receiver.program_account_id;
+    match input.from {
+        Some(from)
+            if from.program_account_id == program
+                && price_account_id(&program, &from.account_id) == input.receiver.account_id =>
+        {
+            Ok(())
+        }
+        _ => Err(RouteError::NotFromItsFeed),
+    }
 }
 
-fn admin_accounts(input: &PlanInput) -> Result<[AccountMeta; 2], Refusal> {
-    let program = input.self_account_id;
-    let [config, admin] = accounts::<2>(input)?;
-    is(
-        &config,
-        &program,
-        admin_config_id(&program),
-        AccountsError::WrongAdminConfig,
-    )?;
-    Ok([config, admin])
-}
-
-/// A live feed, named by the caller: the management instructions' shared read.
-fn live(shard: &[u8], feed_id: &[u8; 32]) -> Result<FeedAccount, ManageError> {
-    match FeedState::read(shard).map_err(|_| ManageError::FeedUndecodable)? {
+/// A live feed, named by the caller: the management calls' shared read.
+fn live(state: &[u8], feed_id: &[u8; 32]) -> Result<FeedAccount, ManageError> {
+    match FeedState::read(state).map_err(|_| ManageError::FeedUndecodable)? {
         FeedState::Unregistered => Err(ManageError::FeedNotOurs),
         FeedState::Retired => Err(ManageError::FeedDeregistered),
         FeedState::Registered(stored) if stored.feed_id != *feed_id => {
@@ -428,141 +543,14 @@ fn live(shard: &[u8], feed_id: &[u8; 32]) -> Result<FeedAccount, ManageError> {
     }
 }
 
-fn encoded<T: BorshSerialize>(value: &T, too_large: Refusal) -> Result<Vec<u8>, Refusal> {
-    let bytes = borsh::to_vec(value).map_err(|_| too_large)?;
-    ShardData::try_from(bytes.clone()).map_err(|_| too_large)?;
-    Ok(bytes)
-}
-
-/// One account's step, as a host can call it. `Ok(None)` keeps the shard as it
-/// is, `Ok(Some(bytes))` replaces it.
-///
-/// # Errors
-///
-/// A [`Refusal`] with the cause's code.
-///
-/// # Panics
-///
-/// Only if borsh cannot encode a price account or an authority, which are
-/// fixed-size.
-pub fn try_apply(effect: Effect, shard: &[u8]) -> Result<Option<Vec<u8>>, Refusal> {
-    match effect {
-        Effect::FeedIs(claimed) => {
-            match FeedState::read(shard).map_err(|_| SubmitError::FeedUndecodable)? {
-                FeedState::Unregistered => Err(SubmitError::FeedNotOurs.into()),
-                FeedState::Retired => Err(SubmitError::FeedDeregistered.into()),
-                FeedState::Registered(stored) if stored.paused => {
-                    Err(SubmitError::FeedPaused.into())
-                }
-                FeedState::Registered(stored) if stored != claimed => {
-                    Err(SubmitError::RegistrationChanged.into())
-                }
-                FeedState::Registered(_) => Ok(None),
-            }
-        }
-        Effect::Register(new) => match FeedState::read(shard) {
-            Ok(FeedState::Unregistered | FeedState::Retired) => {
-                Ok(Some(encoded(&new, RegisterError::FeedTooLarge.into())?))
-            }
-            Ok(FeedState::Registered(_)) => Err(RegisterError::AlreadyRegistered.into()),
-            Err(_) => Err(RegisterError::FeedUndecodable.into()),
-        },
-        Effect::Rotate {
-            feed_id,
-            signers,
-            threshold,
-        } => {
-            let mut stored = live(shard, &feed_id)?;
-            stored.signers = signers;
-            stored.threshold = threshold;
-            let addresses = stored.signer_addresses();
-            stored.config(&addresses).map_err(ManageError::Config)?;
-            Ok(Some(encoded(&stored, ManageError::FeedTooLarge.into())?))
-        }
-        Effect::Retire { feed_id } => {
-            live(shard, &feed_id)?;
-            Ok(Some(RETIRED.to_vec()))
-        }
-        Effect::Pause { feed_id } => {
-            let mut stored = live(shard, &feed_id)?;
-            if stored.paused {
-                return Err(ManageError::AlreadyPaused.into());
-            }
-            stored.paused = true;
-            Ok(Some(encoded(&stored, ManageError::FeedTooLarge.into())?))
-        }
-        Effect::Unpause { feed_id } => {
-            let mut stored = live(shard, &feed_id)?;
-            if !stored.paused {
-                return Err(ManageError::NotPaused.into());
-            }
-            stored.paused = false;
-            Ok(Some(encoded(&stored, ManageError::FeedTooLarge.into())?))
-        }
-
-        Effect::Publish(new) => {
-            if shard.is_empty() {
-                return Ok(Some(borsh::to_vec(&new).expect("a price account encodes")));
-            }
-            let mut stored = OraclePriceAccount::try_from_slice(shard)
-                .map_err(|_| SubmitError::PriceAccountUndecodable)?;
-            publish::update(&mut stored, &new).map_err(SubmitError::Publish)?;
-            Ok(Some(
-                borsh::to_vec(&stored).expect("a price account encodes"),
-            ))
-        }
-        Effect::PairIs { base, quote } => {
-            // An unpublished feed has nothing to keep; anything else has to be
-            // a price account, or the guard would pass by not being able to
-            // read what it guards.
-            if !shard.is_empty() {
-                let published = OraclePriceAccount::try_from_slice(shard)
-                    .map_err(|_| RegisterError::PriceAccountUndecodable)?;
-                let pair = AssetPair::new(
-                    *published.base_asset.value(),
-                    *published.quote_asset.value(),
-                );
-                if pair != AssetPair::new(base, quote) {
-                    return Err(RegisterError::PairChanged.into());
-                }
-            }
-            Ok(None)
-        }
-
-        Effect::Authorised(by) => {
-            admin::authorise(&admin::stored(shard)?, &by)?;
-            Ok(None)
-        }
-        Effect::Initialise(genesis) => {
-            let established = admin::initialise(shard, &genesis)?;
-            Ok(Some(
-                borsh::to_vec(&established).expect("an authority encodes"),
-            ))
-        }
-        Effect::Nominate { by, new_admin } => {
-            let next = admin::nominate(&admin::stored(shard)?, &by, new_admin)?;
-            Ok(Some(borsh::to_vec(&next).expect("an authority encodes")))
-        }
-        Effect::Accept { by } => {
-            let next = admin::accept(&admin::stored(shard)?, &by)?;
-            Ok(Some(borsh::to_vec(&next).expect("an authority encodes")))
-        }
-        Effect::Revoke { by } => {
-            let next = admin::revoke(&admin::stored(shard)?, &by)?;
-            Ok(Some(borsh::to_vec(&next).expect("an authority encodes")))
-        }
-    }
-}
-
 /// The exit code the guest halts with when it refuses: the refusal's code
 /// divided by 100, which is the block it belongs to, and never zero.
 ///
-/// A refusal ends the run with `env::exit` rather than a panic because LEZ v0.3
+/// A refusal ends the run with `env::exit` rather than a panic because LEZ
 /// charges the two differently: a non-zero exit pays the cycles it ran, a panic
-/// pays the transaction's whole declared gas limit. An exit code is a `u8` and
-/// the codes are not, so the guest logs the whole code beside it as
-/// `kanon:<code> <cause>`; the exit code is what LEZ's own error reports
-/// ("Program exited with non-zero code ...").
+/// pays the transaction's whole declared gas limit (`validated_state_diff`, at
+/// the `ProgramExitedWithCode` arm). An exit code is a `u8` and the codes are
+/// not, so the guest logs the whole code beside it as `kanon:<code> <cause>`.
 #[must_use]
 pub fn exit_code(code: u32) -> u8 {
     match u8::try_from(code / 100) {
@@ -573,365 +561,4 @@ pub fn exit_code(code: u32) -> u8 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_refusal_exits_with_its_hundred_and_never_with_zero() {
-        assert_eq!(exit_code(107), 1);
-        assert_eq!(exit_code(1409), 14);
-        assert_eq!(exit_code(2109), 21);
-        assert_eq!(exit_code(99), 1, "an exit of zero would read as success");
-        assert_eq!(exit_code(u32::MAX), u8::MAX);
-    }
-    use crate::publish::PublishError;
-    use verifier_core::backend::BackendError;
-    use verifier_core::decode::DecodeError;
-    use verifier_core::feed::MAX_SIGNERS;
-    use verifier_core::ConfigError;
-
-    const ADMIN: [u8; 32] = [0xAD; 32];
-
-    fn feed() -> FeedAccount {
-        let mut feed_id = [0u8; 32];
-        feed_id[..3].copy_from_slice(b"BTC");
-        FeedAccount {
-            feed_id,
-            base_asset: [1; 32],
-            quote_asset: [2; 32],
-            decimals: 8,
-            max_age_ms: 60_000,
-            signers: vec![[3; 20], [4; 20], [5; 20]],
-            threshold: 2,
-            paused: false,
-        }
-    }
-
-    fn stored(value: &impl BorshSerialize) -> Vec<u8> {
-        borsh::to_vec(value).expect("encodes")
-    }
-
-    fn written(effect: Effect, shard: &[u8]) -> Vec<u8> {
-        try_apply(effect, shard).expect("applies").expect("writes")
-    }
-
-    fn code(effect: Effect, shard: &[u8]) -> u32 {
-        try_apply(effect, shard).expect_err("refused").code()
-    }
-
-    /// One representative of every cause an instruction can be refused for.
-    /// A cause two instructions share (101, 102, 106, the 300 block) appears
-    /// once: see `a_shared_cause_keeps_one_number`.
-    #[allow(clippy::too_many_lines)]
-    fn every_cause() -> Vec<Refusal> {
-        let config = [
-            ConfigError::NoSigners,
-            ConfigError::ThresholdZero,
-            ConfigError::ThresholdExceedsSigners {
-                threshold: 2,
-                signers: 1,
-            },
-            ConfigError::TooManySigners {
-                signers: 33,
-                max: 32,
-            },
-            ConfigError::DuplicateSigner,
-            ConfigError::ZeroSignerAddress,
-            ConfigError::FeedIdTooLong { len: 33 },
-            ConfigError::ZeroFeedId,
-            ConfigError::DecimalsOutOfRange {
-                decimals: 40,
-                max: 38,
-            },
-            ConfigError::MaxAgeZero,
-            ConfigError::MaxAgeTooLarge {
-                max_age_ms: u64::MAX,
-                max: 900_000,
-            },
-        ];
-        let decode = [
-            DecodeError::MissingMarker,
-            DecodeError::Truncated,
-            DecodeError::LengthOutOfRange,
-            DecodeError::NumberOverflow,
-            DecodeError::TooLong { len: 1, max: 0 },
-            DecodeError::NoDataPackages,
-            DecodeError::NoDataPoints,
-            DecodeError::ZeroWidthValue,
-            DecodeError::TrailingBytes(3),
-        ];
-        let backend = [
-            BackendError::InvalidRecoveryId,
-            BackendError::InvalidSignature,
-            BackendError::RecoveryFailed,
-        ];
-        // 605 and 606 are not reachable on chain (the window refuses first),
-        // and `kanon dry-run` still answers them, so they keep their numbers.
-        let verify = [
-            VerifyError::UnauthorisedSigner,
-            VerifyError::ThresholdNotMet {
-                met: 1,
-                required: 2,
-            },
-            VerifyError::TimestampMismatch {
-                expected: 1,
-                found: 2,
-            },
-            VerifyError::TooManyPackages { max: 32 },
-            VerifyError::StalePackage,
-            VerifyError::FuturePackage,
-            VerifyError::AssetMismatch,
-            VerifyError::ValueOutOfRange,
-            VerifyError::ScalingOutOfRange,
-        ];
-        let publish = [
-            PublishError::AssetMismatch,
-            PublishError::SourceMismatch,
-            PublishError::NotNewer {
-                stored: 2,
-                offered: 1,
-            },
-        ];
-        let admin = [
-            AdminError::ConfigUndecodable,
-            AdminError::NotSigned,
-            AdminError::Unauthorised,
-            AdminError::NoAuthority,
-            AdminError::NotGenesisAdmin,
-            AdminError::AlreadyInitialised,
-            AdminError::AuthorityIsZero,
-            AdminError::NoNomination,
-            AdminError::NotTheNominee,
-            AdminError::NoGenesisAuthority,
-        ];
-
-        let mut causes: Vec<Refusal> = vec![
-            AccountsError::Count {
-                expected: 2,
-                got: 1,
-            }
-            .into(),
-            AccountsError::WrongFeedAccount.into(),
-            AccountsError::WrongPriceAccount.into(),
-            AccountsError::WrongAdminConfig.into(),
-            SubmitError::FeedNotOurs.into(),
-            SubmitError::FeedUndecodable.into(),
-            SubmitError::FeedPaused.into(),
-            SubmitError::PriceAccountUndecodable.into(),
-            SubmitError::FeedDeregistered.into(),
-            SubmitError::RegistrationChanged.into(),
-            RegisterError::AlreadyRegistered.into(),
-            RegisterError::PairChanged.into(),
-            RegisterError::FeedTooLarge.into(),
-            ManageError::FeedMismatch.into(),
-            ManageError::AlreadyPaused.into(),
-            ManageError::NotPaused.into(),
-            ManageError::FeedTooLarge.into(),
-        ];
-        causes.extend(config.map(|e| Refusal::Submit(SubmitError::Config(e))));
-        causes.extend(
-            decode.map(|e| Refusal::Submit(SubmitError::Verify(VerifyError::Malformed(e)))),
-        );
-        causes.extend(
-            backend.map(|e| Refusal::Submit(SubmitError::Verify(VerifyError::InvalidSignature(e)))),
-        );
-        causes.extend(verify.map(|e| Refusal::Submit(SubmitError::Verify(e))));
-        causes.extend(publish.map(|e| Refusal::Submit(SubmitError::Publish(e))));
-        causes.extend(admin.map(Refusal::from));
-        causes
-    }
-
-    #[test]
-    fn the_reserved_numbers_stay_unused() {
-        // v0.2's price-account owner, clock and ownership refusals, which v0.3 made
-        // structural or the chain's. A number a caller learned for one cause
-        // must not come back meaning another.
-        let reserved = [104, 201, 202, 203, 204, 801, 812];
-        for cause in every_cause() {
-            assert!(
-                !reserved.contains(&cause.code()),
-                "{cause:?} reuses a reserved number"
-            );
-        }
-    }
-
-    #[test]
-    fn no_two_causes_share_a_code() {
-        // ADR 23: a caller that cannot tell two failures apart cannot act on
-        // either.
-        let causes = every_cause();
-        for (i, left) in causes.iter().enumerate() {
-            for right in &causes[i + 1..] {
-                assert_ne!(left.code(), right.code(), "{left:?} and {right:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_shared_cause_keeps_one_number() {
-        let pairs: [(Refusal, Refusal); 7] = [
-            (
-                SubmitError::FeedUndecodable.into(),
-                RegisterError::FeedUndecodable.into(),
-            ),
-            (
-                SubmitError::PriceAccountUndecodable.into(),
-                RegisterError::PriceAccountUndecodable.into(),
-            ),
-            (
-                SubmitError::FeedNotOurs.into(),
-                ManageError::FeedNotOurs.into(),
-            ),
-            (
-                SubmitError::FeedUndecodable.into(),
-                ManageError::FeedUndecodable.into(),
-            ),
-            (
-                SubmitError::FeedDeregistered.into(),
-                ManageError::FeedDeregistered.into(),
-            ),
-            (
-                SubmitError::Config(ConfigError::ThresholdZero).into(),
-                RegisterError::Config(ConfigError::ThresholdZero).into(),
-            ),
-            (
-                SubmitError::Config(ConfigError::ThresholdZero).into(),
-                ManageError::Config(ConfigError::ThresholdZero).into(),
-            ),
-        ];
-        for (left, right) in pairs {
-            assert_eq!(left.code(), right.code(), "{left:?} and {right:?}");
-        }
-    }
-
-    #[test]
-    fn a_shard_that_does_not_decode_is_reported_as_such() {
-        let garbage = [0xFFu8; 7];
-        assert_eq!(code(Effect::FeedIs(feed()), &garbage), 102);
-        assert_eq!(
-            code(
-                Effect::Pause {
-                    feed_id: feed().feed_id
-                },
-                &garbage
-            ),
-            102
-        );
-        assert_eq!(code(Effect::Publish(publish_value()), &garbage), 105);
-        assert_eq!(code(Effect::Authorised(ADMIN), &garbage), 802);
-        assert_eq!(
-            code(Effect::Register(feed()), &garbage),
-            102,
-            "a corrupted feed shard is reported as one, not as a registered feed"
-        );
-        assert_eq!(
-            code(
-                Effect::PairIs {
-                    base: [1; 32],
-                    quote: [2; 32]
-                },
-                &garbage
-            ),
-            105,
-            "the pair guard refuses a price shard it cannot read rather than passing"
-        );
-    }
-
-    fn publish_value() -> OraclePriceAccount {
-        OraclePriceAccount {
-            base_asset: AccountId::new([1; 32]),
-            quote_asset: AccountId::new([2; 32]),
-            price: 1,
-            timestamp: 1,
-            source_id: publish::REDSTONE_SOURCE_ID,
-            confidence_interval: 0,
-        }
-    }
-
-    #[test]
-    fn the_maximum_signer_set_fits_a_shard() {
-        let max = u8::try_from(MAX_SIGNERS).expect("fits a u8");
-        let set: Vec<[u8; 20]> = (1..=max).map(|i| [i; 20]).collect();
-        let big = FeedAccount {
-            signers: set.clone(),
-            threshold: max,
-            ..feed()
-        };
-        written(Effect::Register(big), &[]);
-        let rotated = written(
-            Effect::Rotate {
-                feed_id: feed().feed_id,
-                signers: set,
-                threshold: max,
-            },
-            &stored(&feed()),
-        );
-        let read = FeedAccount::try_from_slice(&rotated).expect("a feed");
-        assert_eq!(read.signers.len(), MAX_SIGNERS);
-    }
-
-    #[test]
-    fn a_paused_feed_can_be_retired() {
-        let paused = FeedAccount {
-            paused: true,
-            ..feed()
-        };
-        assert_eq!(
-            written(
-                Effect::Retire {
-                    feed_id: feed().feed_id
-                },
-                &stored(&paused)
-            ),
-            RETIRED
-        );
-    }
-
-    #[test]
-    fn a_feed_named_by_another_id_is_refused() {
-        let mut other = [0u8; 32];
-        other[..3].copy_from_slice(b"ETH");
-        assert_eq!(
-            code(Effect::Pause { feed_id: other }, &stored(&feed())),
-            1001
-        );
-    }
-
-    #[test]
-    fn a_second_nomination_replaces_the_first_and_revoking_cancels_it() {
-        let held = stored(&admin::AdminAccount {
-            admin: Some(ADMIN),
-            pending: Some([1; 32]),
-        });
-        let renominated = written(
-            Effect::Nominate {
-                by: ADMIN,
-                new_admin: [2; 32],
-            },
-            &held,
-        );
-        assert_eq!(code(Effect::Accept { by: [1; 32] }, &renominated), 810);
-        written(Effect::Accept { by: [2; 32] }, &renominated);
-
-        let revoked = written(Effect::Revoke { by: ADMIN }, &held);
-        assert_eq!(
-            code(Effect::Accept { by: [1; 32] }, &revoked),
-            809,
-            "a revocation takes the pending nomination with it"
-        );
-    }
-
-    #[test]
-    fn a_pair_check_on_an_unpublished_price_account_passes_and_writes_nothing() {
-        assert_eq!(
-            try_apply(
-                Effect::PairIs {
-                    base: [9; 32],
-                    quote: [9; 32]
-                },
-                &[]
-            ),
-            Ok(None)
-        );
-    }
-}
+mod tests;

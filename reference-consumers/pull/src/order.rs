@@ -39,19 +39,19 @@
 //!
 //! # An order id is spent once
 //!
-//! A filled order's shard keeps the order, marked filled, and an open against
-//! a shard that holds anything is refused. An order has no reason to be
+//! A filled order's state keeps the order, marked filled, and an open against
+//! a state that holds anything is refused. An order has no reason to be
 //! reused, so the cost of a mistake is a fresh id.
 //!
-//! # How a settlement splits on LEZ v0.3
+//! # How a settlement runs on LEZ 0.4
 //!
-//! A settlement needs three things its `plan` cannot read: the order's terms,
-//! the feed's trust, and a clock. So the instruction carries the order and the
-//! trust as the caller read them, `plan` verifies the payload against those
-//! at the moment it was signed and states the freshness window to the chain,
-//! and each account's `apply` refuses unless the claim is exactly what it
-//! stores. Every check v0.2 made is still made; a claim that lies meets
-//! [`SettleError::OrderChanged`] or [`crate::TrustError::TrustChanged`].
+//! A settlement needs the order's terms and the feed's trust, which live on
+//! two accounts, and a handler sees one. So the order's actor sends its stored
+//! order to its feed's trust, which verifies the payload against its own
+//! roster at the moment it was signed, states the freshness window to the
+//! chain, and sends the fill back. Each step accepts the next only from the
+//! actor that sends it, so nothing a caller claims is believed. 1405 and 1409,
+//! an order too large for an account and v0.3's stale claim, are reserved.
 use borsh::{BorshDeserialize, BorshSerialize};
 use core::fmt;
 use pull_lib::VerifyError;
@@ -97,7 +97,8 @@ pub struct OrderAccount {
 
 /// Why an order could not be opened.
 ///
-/// 1303 and 1306 were v0.2's ownership refusals and are reserved.
+/// 1303 and 1306 were v0.2's ownership refusals and are reserved, and so is
+/// 1305, an order too large for an account, which 0.4 has no cap for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenError {
     /// The owner did not sign.
@@ -118,13 +119,9 @@ pub enum OpenError {
     PairMismatch,
     /// The scale or window the owner stated is not the registration's.
     ///
-    /// New on v0.3, where the order's own `apply` cannot read the registration
-    /// to copy them, so the owner states the terms it prices under and the
-    /// trust account's `apply` holds them to the registration.
+    /// The owner states the terms it prices under, and the trust's actor
+    /// holds them to the registration before it opens the order.
     TermsMismatch,
-    /// The serialised order does not fit an account's data. Unreachable: every
-    /// field is fixed-width, and an order is 154 bytes against 100 KiB.
-    OrderTooLarge,
 }
 
 impl From<TrustError> for OpenError {
@@ -141,7 +138,6 @@ impl OpenError {
             Self::OwnerDidNotSign => 1301,
             Self::AlreadyOpen => 1302,
             Self::PairMismatch => 1304,
-            Self::OrderTooLarge => 1305,
             Self::TermsMismatch => 1307,
             Self::Trust(err) => err.code(),
         }
@@ -159,7 +155,6 @@ impl fmt::Display for OpenError {
             Self::TermsMismatch => f.write_str(
                 "the scale or window you priced under is not the one registered for that feed",
             ),
-            Self::OrderTooLarge => f.write_str("the serialised order does not fit the account"),
             Self::Trust(err) => write!(f, "{err}"),
         }
     }
@@ -190,7 +185,7 @@ pub enum SettleError {
     /// The typed taxonomy, unchanged: `pull-lib` returns `verifier-core`'s error
     /// and this carries it rather than flattening it, which is what leaves an
     /// unauthorised signer distinguishable from a malformed payload at the
-    /// program's boundary. Staleness is not among them on v0.3: the chain
+    /// program's boundary. Staleness is not among them since v0.3: the chain
     /// refuses a stale settlement before any account's `apply` runs.
     Verify(VerifyError),
     /// The verified price has not reached the order's limit.
@@ -222,15 +217,6 @@ pub enum SettleError {
         /// The window registered now.
         registered: u64,
     },
-    /// The serialised order does not fit an account's data. See
-    /// [`OpenError::OrderTooLarge`].
-    OrderTooLarge,
-    /// The order the instruction carried is not the one stored.
-    ///
-    /// New on v0.3, for the reason [`TrustError::TrustChanged`] is: `plan`
-    /// checks the terms and the limit of the order the instruction carries,
-    /// and this is what holds that to the stored one.
-    OrderChanged,
 }
 
 impl From<TrustError> for SettleError {
@@ -262,11 +248,9 @@ impl SettleError {
             Self::OrderUndecodable => 1402,
             Self::AlreadyFilled => 1403,
             Self::OrderIsForAnotherFeed => 1404,
-            Self::OrderTooLarge => 1405,
             Self::LimitNotReached { .. } => 1406,
             Self::ScaleChanged { .. } => 1407,
             Self::WindowChanged { .. } => 1408,
-            Self::OrderChanged => 1409,
             Self::Trust(err) => err.code(),
             Self::Verify(err) => crate::verify_code(*err),
         }
@@ -282,7 +266,6 @@ impl fmt::Display for SettleError {
             Self::OrderIsForAnotherFeed => {
                 f.write_str("this order is priced against a different feed")
             }
-            Self::OrderTooLarge => f.write_str("the serialised order does not fit the account"),
             Self::LimitNotReached { price, limit } => {
                 write!(f, "the verified price {price} is below the limit {limit}")
             }
@@ -300,9 +283,6 @@ impl fmt::Display for SettleError {
                 f,
                 "this order was priced under a {priced_at} ms window and the feed now allows {registered}"
             ),
-            Self::OrderChanged => {
-                f.write_str("the order this instruction carried is not the one open")
-            }
             Self::Trust(err) => write!(f, "{err}"),
             Self::Verify(err) => write!(f, "{err:?}"),
         }

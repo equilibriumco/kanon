@@ -338,10 +338,11 @@ price read every configured feed already costs. On a large feed set that is
 sequencer load worth sizing for; on a round where nothing is due it is nothing.
 
 **A rotation can race a submission, and that is not an incident.** The
-registration is read when the round decides, and checked when the transaction
-executes. If the admin rotates the signer set, pauses or retires the feed in
-between, the program refuses the submission (107, or 103 or 106) and LEZ
-charges what the refusal ran. Expect one such refusal per feed per change; the next
+registration is read when the round decides, and the program verifies against
+the one it holds when the transaction executes. If the admin rotates the signer
+set, pauses or retires the feed in between, the submission lands if it still
+verifies and is otherwise refused (601 or 602, or 103 or 106), and LEZ charges
+what the refusal ran. Expect one such refusal per feed per change; the next
 round reads the new registration and carries on.
 
 The signer's account needs a balance for any of this to happen, which is what

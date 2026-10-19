@@ -1,7 +1,7 @@
-//! The three constants this consumer copies, held against their originals.
+//! What this consumer copies from the aggregator, held against the originals.
 //!
 //! `src/read.rs` declares the aggregator's two address seeds and its source
-//! constant itself, so that a reader can see the whole integration surface in
+//! constant itself, and `src/instruction.rs` its `AssertPrice` message, so that a reader can see the whole integration surface in
 //! one file and so that a Logos module in another repository could reproduce it
 //! without linking `aggregator-program`. A copy is only safe if something fails
 //! when it drifts, and that is this file.
@@ -163,5 +163,34 @@ fn the_authority_module_is_still_reference_consumer_bs() {
         "the two consumers' authority modules have diverged. If that is intended, \
          this test is where to record what differs and why; if it is not, one of \
          them has drifted from a review the other already had"
+    );
+}
+
+#[test]
+fn the_assertion_this_consumer_sends_is_the_one_the_aggregator_decodes() {
+    // The copy of the aggregator's message this consumer encodes, held to the
+    // aggregator's own encoding byte for byte, and decoded back by the
+    // aggregator as the variant it means.
+    use reference_consumer_aggregator_read::{AssertPrice, ASSERT_PRICE};
+
+    let ours = borsh::to_vec(&AssertPrice {
+        variant: ASSERT_PRICE,
+        base_asset: [1; 32],
+        quote_asset: [2; 32],
+        at_least_q64: 0x0102_0304_0506_0708_090A_0B0C_0D0E_0F10,
+        max_age_ms: 120_000,
+    })
+    .expect("encodes");
+    let theirs = aggregator_program::Message::AssertPrice {
+        base_asset: [1; 32],
+        quote_asset: [2; 32],
+        at_least_q64: 0x0102_0304_0506_0708_090A_0B0C_0D0E_0F10,
+        max_age_ms: 120_000,
+    };
+    assert_eq!(ours, borsh::to_vec(&theirs).expect("encodes"));
+    assert_eq!(
+        <aggregator_program::Message as borsh::BorshDeserialize>::try_from_slice(&ours)
+            .expect("the aggregator decodes it"),
+        theirs
     );
 }

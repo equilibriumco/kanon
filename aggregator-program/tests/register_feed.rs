@@ -1,8 +1,8 @@
-//! Registration as a transaction, on LEZ v0.3.
+//! Registration as a transaction, on LEZ 0.4.
 //!
-//! The unit tests in `program.rs` cover what each account's `apply` decides.
-//! These run it through `plan`, LEZ's `validate_plan` and each account's
-//! `apply`, and check what it leaves is what the submission path reads.
+//! These run it through LEZ's own executor -- the signer's actor, the admin
+//! config, the feed and its price account -- and check what it leaves is what
+//! the submission path reads.
 //!
 //! v0.2's squatting test is gone with the attack: a program's shard of an
 //! account is written only by that program, so nobody can put state where a
@@ -11,7 +11,7 @@
 mod support;
 
 use aggregator_program::address::{feed_account_id, price_account_id};
-use aggregator_program::FeedAccount;
+use aggregator_program::{AdminCall, FeedAccount};
 use support::chain::{Chain, GENESIS, PROGRAM};
 
 const STRANGER: [u8; 32] = [0x11; 32];
@@ -49,7 +49,7 @@ fn a_registration_writes_the_feed_a_submission_reads() {
     assert_eq!(config.threshold(), 3);
     let at = feed_account_id(&PROGRAM, &btc.feed_id);
     assert!(
-        chain.shard(&price_account_id(&PROGRAM, &at)).is_empty(),
+        chain.state(&price_account_id(&PROGRAM, &at)).is_empty(),
         "registration reads the price account and writes nothing to it"
     );
 }
@@ -98,7 +98,7 @@ fn only_the_authority_registers() {
 }
 
 #[test]
-fn an_unusable_feed_is_refused_in_plan() {
+fn an_unusable_feed_is_refused_before_anything_is_written() {
     let mut chain = Chain::administered(0);
     let unreachable = FeedAccount {
         threshold: 6,
@@ -112,83 +112,22 @@ fn an_unusable_feed_is_refused_in_plan() {
 }
 
 #[test]
-fn a_registration_to_the_wrong_accounts_is_refused() {
+fn a_registration_that_does_not_declare_the_feed_is_refused_by_the_chain() {
+    // On 0.4 a transaction names every public actor it touches. One that
+    // leaves out the feed and its price account reaches the admin config and
+    // then cannot be delivered on, so nothing is written.
     use aggregator_program::address::admin_config_id;
-    use aggregator_program::Instruction;
+    use aggregator_program::Message;
     use lee_core::account::AccountId;
+    use support::chain::EXECUTOR;
 
     let mut chain = Chain::administered(0);
     let btc = feed(b"BTC");
-    let at = feed_account_id(&PROGRAM, &btc.feed_id);
-    let instruction = || Instruction::RegisterFeed {
-        feed_id: btc.feed_id,
-        base_asset: btc.base_asset,
-        quote_asset: btc.quote_asset,
-        decimals: btc.decimals,
-        max_age_ms: btc.max_age_ms,
-        signers: btc.signers.clone(),
-        threshold: btc.threshold,
-    };
-    let price = Chain::meta(price_account_id(&PROGRAM, &at));
-    let config = Chain::meta(admin_config_id(&PROGRAM));
-    let admin = Chain::signer(AccountId::new(GENESIS));
-    let elsewhere = Chain::meta(AccountId::new([0xEE; 32]));
-    for (label, accounts, code) in [
-        (
-            "another feed account",
-            vec![
-                elsewhere.clone(),
-                price.clone(),
-                config.clone(),
-                admin.clone(),
-            ],
-            109,
-        ),
-        (
-            "another price account",
-            vec![
-                Chain::meta(at),
-                elsewhere.clone(),
-                config.clone(),
-                admin.clone(),
-            ],
-            110,
-        ),
-        (
-            "another admin config",
-            vec![Chain::meta(at), price.clone(), elsewhere, admin.clone()],
-            111,
-        ),
-        ("three accounts", vec![Chain::meta(at), price, config], 108),
-    ] {
-        assert_eq!(
-            chain.run(accounts, instruction(), &GENESIS),
-            Err(code),
-            "{label}"
-        );
-    }
-}
-
-#[test]
-fn an_admin_that_did_not_sign_is_refused() {
-    use aggregator_program::address::admin_config_id;
-    use aggregator_program::Instruction;
-    use lee_core::account::AccountId;
-
-    let mut chain = Chain::administered(0);
-    let btc = feed(b"BTC");
-    let at = feed_account_id(&PROGRAM, &btc.feed_id);
-    let mut unsigned = Chain::signer(AccountId::new(GENESIS));
-    unsigned.is_authorized = false;
+    let admin = AccountId::new(GENESIS);
     assert_eq!(
-        chain.run(
-            vec![
-                Chain::meta(at),
-                Chain::meta(price_account_id(&PROGRAM, &at)),
-                Chain::meta(admin_config_id(&PROGRAM)),
-                unsigned,
-            ],
-            Instruction::RegisterFeed {
+        chain.send(
+            admin,
+            &Message::Admin(AdminCall::RegisterFeed {
                 feed_id: btc.feed_id,
                 base_asset: btc.base_asset,
                 quote_asset: btc.quote_asset,
@@ -196,9 +135,16 @@ fn an_admin_that_did_not_sign_is_refused() {
                 max_age_ms: btc.max_age_ms,
                 signers: btc.signers.clone(),
                 threshold: btc.threshold,
-            },
-            &GENESIS,
+            }),
+            &[admin],
+            &[admin_config_id(&PROGRAM)],
         ),
-        Err(803)
+        Err(EXECUTOR)
+    );
+    assert!(
+        chain
+            .state(&feed_account_id(&PROGRAM, &btc.feed_id))
+            .is_empty(),
+        "nothing registered"
     );
 }

@@ -7,8 +7,8 @@
 //!
 //! # An order id is spent once
 //!
-//! A filled order's shard keeps the order, marked filled, and an open against
-//! a shard that holds anything is refused. An order has no reason to be
+//! A filled order's state keeps the order, marked filled, and an open against
+//! a state that holds anything is refused. An order has no reason to be
 //! reused, so the cost of a mistake is a fresh id.
 //!
 //! # What binds an order, and what does not
@@ -24,7 +24,6 @@ use borsh::{BorshDeserialize, BorshSerialize};
 use core::fmt;
 use serde::{Deserialize, Serialize};
 
-use crate::read::ReadError;
 use crate::source::{PriceSource, SourceError};
 
 /// One open order: whose it is, what it is against, and the price it fills at.
@@ -61,7 +60,8 @@ pub struct OrderAccount {
 
 /// Why an order could not be opened.
 ///
-/// 1303 and 1306 were v0.2's ownership refusals and are reserved.
+/// 1303 and 1306 were v0.2's ownership refusals and are reserved, and so is
+/// 1305, an order too large for an account, which 0.4 has no cap for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenError {
     /// The owner did not sign.
@@ -75,8 +75,6 @@ pub enum OpenError {
     /// BTC prices and fill an order whose owner believed it was trading ether.
     /// The owner is the only party that can catch it, and this is where.
     PairMismatch,
-    /// The order does not fit in an account's data.
-    OrderTooLarge,
     /// The feed's price source could not be read.
     Source(SourceError),
     /// The window the owner stated is not the registration's.
@@ -91,7 +89,6 @@ impl OpenError {
             Self::OwnerDidNotSign => 1301,
             Self::AlreadyOpen => 1302,
             Self::PairMismatch => 1304,
-            Self::OrderTooLarge => 1305,
             Self::TermsMismatch => 1307,
             Self::Source(err) => err.code(),
         }
@@ -109,7 +106,6 @@ impl fmt::Display for OpenError {
             Self::TermsMismatch => {
                 f.write_str("that is not the window this feed's source is registered with")
             }
-            Self::OrderTooLarge => f.write_str("the order does not fit in an account"),
             Self::Source(err) => write!(f, "{err}"),
         }
     }
@@ -122,6 +118,12 @@ impl From<SourceError> for OpenError {
 }
 
 /// Why an order was not filled.
+///
+/// Reserved: 1405 (an order too large for an account, which 0.4 has no cap
+/// for), 1406 (a price below the limit, which on 0.4 is the aggregator's
+/// refusal of this consumer's assertion -- the *aggregator's* 1104, logged as
+/// `kanon:1104`, not this program's own 1104, `read:1104`, a source change sent
+/// by anything but its config) and 1409 (v0.3's stale claimed order).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettleError {
     /// No order is open at this id's address.
@@ -132,18 +134,6 @@ pub enum SettleError {
     AlreadyFilled,
     /// The source offered is for a feed other than the order's.
     OrderIsForAnotherFeed,
-    /// The order no longer fits in an account's data.
-    OrderTooLarge,
-    /// The published price is below the order's limit.
-    ///
-    /// The only refusal here that is not a fault: the market has not reached
-    /// the limit, and the caller should try again later.
-    LimitNotReached {
-        /// What the aggregator published.
-        price: u128,
-        /// What the order asked for.
-        limit: u128,
-    },
     /// The source's window is no longer the one the order was priced under.
     WindowChanged {
         /// What the order recorded.
@@ -155,17 +145,13 @@ pub enum SettleError {
     PairChanged,
     /// The feed's price source could not be read.
     Source(SourceError),
-    /// The price account could not be read.
-    Read(ReadError),
-    /// The order the instruction carried is not the one stored.
-    OrderChanged,
 }
 
 impl SettleError {
     /// A stable number per leaf cause, in this program's 1400 block.
     ///
-    /// The two wrappers dispatch into their own layers rather than reporting a
-    /// layer as one number.
+    /// The wrapper dispatches into its own layer rather than reporting a layer
+    /// as one number.
     #[must_use]
     pub const fn code(&self) -> u32 {
         match self {
@@ -173,13 +159,9 @@ impl SettleError {
             Self::OrderUndecodable => 1402,
             Self::AlreadyFilled => 1403,
             Self::OrderIsForAnotherFeed => 1404,
-            Self::OrderTooLarge => 1405,
-            Self::LimitNotReached { .. } => 1406,
             Self::WindowChanged { .. } => 1407,
             Self::PairChanged => 1408,
-            Self::OrderChanged => 1409,
             Self::Source(err) => err.code(),
-            Self::Read(err) => err.code(),
         }
     }
 }
@@ -191,10 +173,6 @@ impl fmt::Display for SettleError {
             Self::OrderUndecodable => f.write_str("the account's bytes are not an order"),
             Self::AlreadyFilled => f.write_str("that order has already been filled"),
             Self::OrderIsForAnotherFeed => f.write_str("that order is against another feed"),
-            Self::OrderTooLarge => f.write_str("the order no longer fits in an account"),
-            Self::LimitNotReached { price, limit } => {
-                write!(f, "the published price {price} is below the limit {limit}")
-            }
             Self::WindowChanged { was, now } => write!(
                 f,
                 "the order was priced under a {was}ms window and the source now says {now}ms"
@@ -202,11 +180,7 @@ impl fmt::Display for SettleError {
             Self::PairChanged => {
                 f.write_str("the source no longer prices the pair this order was opened against")
             }
-            Self::OrderChanged => {
-                f.write_str("the order this instruction carried is not the one open")
-            }
             Self::Source(err) => write!(f, "{err}"),
-            Self::Read(err) => write!(f, "{err}"),
         }
     }
 }
@@ -214,12 +188,6 @@ impl fmt::Display for SettleError {
 impl From<SourceError> for SettleError {
     fn from(err: SourceError) -> Self {
         Self::Source(err)
-    }
-}
-
-impl From<ReadError> for SettleError {
-    fn from(err: ReadError) -> Self {
-        Self::Read(err)
     }
 }
 

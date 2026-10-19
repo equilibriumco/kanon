@@ -1,8 +1,7 @@
 //! Reading the canonical price account, and every way that read refuses.
 //!
-//! This is the whole of what push mode asks of a consumer. There is no payload,
-//! no signature and no transaction sent to the aggregator: a price account is an
-//! account, and reading one is a read.
+//! A price account's bytes are RFP-019's canonical layout, and reading them is
+//! a decode and four checks. There is no payload and no signature.
 //!
 //! What a consumer needs to do it is small enough to list, and listing it is the
 //! point of this module. Two seed strings and the rule that hashes them, one
@@ -16,26 +15,26 @@
 //! `kanon_idl::PRICE_ACCOUNT_FIELDS` is: the assertion is what has value, and it
 //! only has value if the two are written down separately.
 //!
-//! # How a read works on LEZ v0.3
+//! # Where a read happens on LEZ 0.4
 //!
-//! A program's `plan` reads no account, and each `apply` sees one. So the read
-//! is a guard: `plan` names the price account as the *aggregator's* shard
-//! (`Plan::inspect`), and this program's own `apply` runs against that shard,
-//! able to refuse and unable to write. [`read_published`] is that apply.
+//! Off chain. A program on 0.4 sees only its own state, so this consumer's
+//! settlement cannot read the price account: it has the aggregator assert the
+//! same things ([`crate::program`]), and the aggregator refuses with its own
+//! codes. [`read_published`] is the check for a reader that holds the bytes --
+//! a client, a dashboard, a test -- and the aggregator's assertion and this
+//! function are meant to agree on every cause they share.
 //!
-//! **The address and the owner are both structural now.** `plan` refuses unless
-//! the account is the one the source's aggregator derives, and names the
-//! aggregator's shard of it; a shard is written only by its program, so the
-//! bytes this guard reads are the aggregator's by construction. v0.2 had to
-//! check the owner because anybody could put balance on a derivable address;
-//! that refusal (2103) is reserved.
+//! **The address is structural.** A reader asks the sequencer for the
+//! aggregator's actor on the address the source's aggregator derives;
+//! [`price_account_address`] is that derivation. An actor's state is written
+//! only by its program, so the bytes are the aggregator's by construction.
+//! v0.2 had to check the owner because anybody could put balance on a
+//! derivable address; that refusal (2103) is reserved.
 //!
-//! **Freshness is the chain's.** The caller states when the price it read was
-//! observed, `plan` states the source's window around that moment as the
-//! transaction's timestamp window, and this guard refuses a stored price older
-//! than the caller said. A newer one is accepted: it can only be fresher, and
-//! refusing it would make every settlement race the next price submission.
-//! v0.2's stale and ahead-of-clock refusals (2107, 2108) are reserved.
+//! **Freshness is the reader's to judge against its own clock.** A reader
+//! states when the price it read was observed; this refuses a stored price
+//! older than that, and a newer one can only be fresher. v0.2's stale and
+//! ahead-of-clock refusals (2107, 2108) are reserved.
 //!
 //! # Refuse-on-unavailable
 //!
@@ -122,7 +121,7 @@ pub struct Price {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadError {
     /// The account offered is not the one this feed's source derives, or not
-    /// the source's aggregator's shard of it.
+    /// the source's aggregator's state of it.
     WrongAccount,
     /// Nothing has ever been published for this feed.
     ///
@@ -181,7 +180,7 @@ impl fmt::Display for ReadError {
     }
 }
 
-/// Reads the aggregator's shard of a price account, or refuses.
+/// Reads the aggregator's state of a price account, or refuses.
 ///
 /// `base` and `quote` are what this consumer's authority registered for the
 /// feed, and `observed_ms` what the caller said it read; the chain has already
@@ -192,16 +191,16 @@ impl fmt::Display for ReadError {
 /// [`ReadError`], one variant per cause. There is no branch that returns a
 /// price without having checked all of them.
 pub fn read_published(
-    shard: &[u8],
+    state: &[u8],
     base: &[u8; 32],
     quote: &[u8; 32],
     observed_ms: u64,
 ) -> Result<Price, ReadError> {
-    if shard.is_empty() {
+    if state.is_empty() {
         return Err(ReadError::Unavailable);
     }
     let published =
-        OraclePriceAccount::try_from_slice(shard).map_err(|_| ReadError::Undecodable)?;
+        OraclePriceAccount::try_from_slice(state).map_err(|_| ReadError::Undecodable)?;
     if published.source_id != REDSTONE_SOURCE_ID {
         return Err(ReadError::NotRedStone);
     }

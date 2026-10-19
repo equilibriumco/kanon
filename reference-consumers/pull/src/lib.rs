@@ -23,13 +23,11 @@
 //! wire would satisfy every signature in that crate and have handed its caller
 //! the right to speak for the feed.
 //!
-//! On LEZ v0.3 the roster *does* arrive on the wire, because a settlement's
-//! `plan` verifies and cannot read an account. What keeps SEC2 is the other
-//! half of the split in [`program`]: the trust account's own `apply` refuses
-//! the settlement unless the roster it carried is exactly the stored one
-//! ([`TrustError::TrustChanged`]). The caller can name any roster; only the
-//! consumer's is ever accepted. A v0.3 consumer that verified in `plan` and
-//! skipped that check would be the consumer this paragraph warns about.
+//! On LEZ 0.4 a settlement is verified by the trust account's own actor,
+//! against the roster it holds ([`program`]): the order asks its feed's trust
+//! to verify, and the trust fills the order. The caller names no roster at
+//! all. A consumer whose settlement carried the roster on the wire would be
+//! the consumer this paragraph warns about.
 //!
 //! **A consumer registers nothing with the aggregator, which is not the same as
 //! registering nothing.** F9 asks for a pull path with no dependency on the
@@ -42,11 +40,11 @@
 //! # 2. Freshness is stated to the chain
 //!
 //! On v0.2 a consumer read the LEZ clock account and had to bind the clock's
-//! bytes to the account they came from. v0.3 has no clock a `plan` can read,
-//! and a better mechanism: [`pull_lib::verify_price_as_signed`] verifies at
-//! the moment the packages were signed and hands back the chain times at which
-//! that verification is fresh under the consumer's own `max_age_ms`. `plan`
-//! states them as the transaction's timestamp window, and the chain refuses a
+//! bytes to the account they came from. Since v0.3 there is a better
+//! mechanism: [`pull_lib::verify_price_as_signed`] verifies at the moment the
+//! packages were signed and hands back the chain times at which that
+//! verification is fresh under the consumer's own `max_age_ms`. The trust's
+//! actor states them as the transaction's timestamp window, and the chain refuses a
 //! settlement outside it before any account is touched. A consumer that
 //! dropped the window would have no staleness check at all, which is why
 //! `pull-lib` returns the two together.
@@ -74,7 +72,7 @@
 //!
 //! | block | causes |
 //! |---|---|
-//! | 1100 | the accounts an instruction was given |
+//! | 1100 | which actor a message reached, and from whom |
 //! | 1200 | the authority gate |
 //! | 1300 | opening an order |
 //! | 1400 | settling one |
@@ -82,7 +80,7 @@
 //! | 1600 | a verification failure `VerifyError` names itself |
 //! | 1700 | the decoder |
 //! | 1800 | signature recovery |
-//! | 1900 | the clock (reserved: unreachable on v0.3) |
+//! | 1900 | the clock (reserved: unreachable since v0.3) |
 //! | 2000 | a feed's trust |
 //!
 //! # 4. Where the payload came from is not this program's business, and is
@@ -126,11 +124,13 @@ pub mod order;
 pub mod program;
 pub mod trust;
 
-pub use address::{config_address, order_address, trust_address};
+pub use address::{
+    config_address, config_seed, order_address, order_seed, trust_address, trust_seed,
+};
 pub use authority::{AuthorityError, ConfigAccount};
-pub use instruction::Instruction;
+pub use instruction::{AuthorityCall, Message, TrustCall};
 pub use order::{OpenError, OrderAccount, SettleError};
-pub use program::{exit_code, try_apply, try_plan, AccountsError, Effect, Refusal};
+pub use program::{exit_code, handle, Refusal, RouteError};
 pub use trust::{FeedTrust, TrustError, TrustState, RETIRED};
 
 /// The library this consumer's verification is: `verify_price`, the error types
@@ -250,7 +250,7 @@ pub const fn backend_code(err: BackendError) -> u32 {
 
 /// One number per clock fault, in the 1900 block.
 ///
-/// Unreachable on v0.3, where verification runs at the payload's own moment
+/// Unreachable since v0.3, where verification runs at the payload's own moment
 /// and never reads a clock. Kept so `verify_code` stays exhaustive and the
 /// numbers stay reserved.
 #[must_use]

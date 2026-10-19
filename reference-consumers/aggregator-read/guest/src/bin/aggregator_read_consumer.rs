@@ -1,13 +1,10 @@
-//! Reference consumer A's entry point, as LEZ v0.3 executes it.
+//! Reference consumer A's entry point, as LEZ 0.4 executes it.
 //!
-//! The program is `reference_consumer_aggregator_read`'s `plan` and `apply`;
-//! this file hands them to LEZ's `run_program`. The one thing decided here is
-//! the genesis authority, because it is a build input.
-
-#![cfg_attr(not(test), no_main)]
-
-#[cfg(not(test))]
-risc0_zkvm::guest::entry!(main);
+//! The program is `reference_consumer_aggregator_read::handle`; this file
+//! hands it to LEZ's `actor_entrypoint!`, in the `raw` form so the handler
+//! decodes the message and an undecodable one is a refusal with a code rather
+//! than a panic. The one thing decided here is the genesis authority, because
+//! it is a build input.
 
 /// This build's genesis authority: the only signer that may establish the config
 /// account, and nothing afterwards.
@@ -53,22 +50,19 @@ const fn nibble(character: u8) -> u8 {
     }
 }
 
-fn main() {
-    lee_core::program::run_program(
-        |input, instruction| {
-            reference_consumer_aggregator_read::try_plan(input, instruction, &GENESIS_AUTHORITY)
-                .unwrap_or_else(|refusal| refuse(refusal.code(), &refusal))
-        },
-        |effect: reference_consumer_aggregator_read::Effect, shard: &[u8]| {
-            reference_consumer_aggregator_read::try_apply(effect, shard)
-                .unwrap_or_else(|refusal| refuse(refusal.code(), &refusal))
-        },
-    );
+#[cfg(not(test))]
+lee_core::actor_entrypoint!(raw deliver);
+
+#[cfg_attr(test, allow(dead_code))]
+fn deliver(input: &lee_core::program::ReceiveInput) -> lee_core::program::Response {
+    reference_consumer_aggregator_read::handle(input, &GENESIS_AUTHORITY)
+        .unwrap_or_else(|refusal| refuse(refusal.code(), &refusal))
 }
 
 /// Ends the run on a refusal: the whole code in the log, its hundred as the
 /// exit code. An exit and not a panic, because LEZ charges a panic the
 /// transaction's whole gas limit (`reference_consumer_aggregator_read::exit_code`).
+#[cfg_attr(test, allow(dead_code))]
 fn refuse(code: u32, cause: &impl core::fmt::Display) -> ! {
     risc0_zkvm::guest::env::log(&format!("read:{code} {cause}"));
     risc0_zkvm::guest::env::exit(reference_consumer_aggregator_read::exit_code(code))
@@ -76,9 +70,9 @@ fn refuse(code: u32, cause: &impl core::fmt::Display) -> ! {
 
 #[cfg(test)]
 mod tests {
-    use lee_core::account::AccountId;
-    use lee_core::program::{AccountMeta, PlanInput};
-    use reference_consumer_aggregator_read::{config_address, try_plan, Instruction};
+    use lee_core::account::{AccountId, Actor};
+    use lee_core::program::ReceiveInput;
+    use reference_consumer_aggregator_read::{config_address, handle, AuthorityCall, Message};
 
     #[test]
     fn an_unconfigured_build_refuses_to_establish_an_authority() {
@@ -92,31 +86,17 @@ mod tests {
         );
 
         let program = AccountId::new([7; 32]);
-        let key = AccountId::new([0x61; 32]);
-        let input = PlanInput {
-            self_account_id: program,
-            caller_account_id: None,
-            accounts: vec![
-                AccountMeta {
-                    account_id: config_address(&program),
-                    is_authorized: false,
-                    program_account_id: program,
-                },
-                AccountMeta {
-                    account_id: key,
-                    is_authorized: true,
-                    program_account_id: key,
-                },
-            ],
-            instruction_data: borsh::to_vec(&Instruction::EstablishAuthority).expect("encodes"),
+        let input = ReceiveInput {
+            receiver: Actor::new(config_address(&program), program),
+            from: Some(Actor::new(AccountId::new([0x61; 32]), program)),
+            is_authorized: false,
+            pre_state: Vec::new().into(),
+            message: borsh::to_vec(&Message::Governed(AuthorityCall::EstablishAuthority))
+                .expect("encodes"),
         };
-        let refused = try_plan(
-            &input,
-            Instruction::EstablishAuthority,
-            &super::GENESIS_AUTHORITY,
-        )
-        .err()
-        .expect("a build with no genesis authority must refuse");
+        let refused = handle(&input, &super::GENESIS_AUTHORITY)
+            .err()
+            .expect("a build with no genesis authority must refuse");
         assert_eq!(refused.code(), 1205);
     }
 }

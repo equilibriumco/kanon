@@ -144,32 +144,38 @@ kanon query BTC          # the published price, its age and its pair
 kanon query BTC --json   # the same, for a script
 ```
 
-A consumer program reads the aggregator's shard of the feed's price account
-inside its own transaction. `reference-consumers/aggregator-read/` is the
-reference: it derives the account from the feed, reads it through
-`Plan::inspect`, refuses a stale or mismatched price, and states the freshness
-window as its transaction's timestamp window.
+On LEZ 0.4 a program cannot read another program's state, so a consumer
+program asks the aggregator instead: it sends the feed's price account an
+`AssertPrice` -- the pair it believes the feed prices, the least price it will
+act on, and how old a price it accepts -- and the aggregator refuses, failing
+the consumer's transaction, unless the published price meets all three, and
+states the consumer's window as the transaction's timestamp window.
+`reference-consumers/aggregator-read/` is the reference: its source names the
+aggregator and the pair, and a settlement asserts the price before it fills
+(ADR M5-00:02, decision 9).
 
 ### 7. Or verify inline: pull mode
 
 A pull consumer depends on `pull-lib` alone -- CI's `pull-independence` job
-holds it off every aggregator crate -- and verifies in its `plan`, against a
-roster it stores and governs itself. From `reference-consumers/pull/`, the
+holds it off every aggregator crate -- and verifies in the actor that holds
+the roster it stores and governs itself. From `reference-consumers/pull/`, the
 consumer of reference:
 
 ```rust
 let AsSigned { verified, fresh } = verify_price_as_signed(
-    &payload,
+    payload,
     &config,
-    &pull_lib::AssetPair::new(claimed.base_asset, claimed.quote_asset),
+    &pull_lib::AssetPair::new(order.base_asset, order.quote_asset),
     &InProgramBackend::new(),
 )
 .map_err(SettleError::Verify)?;
 // ... act on `verified.price` ...
-plan.timestamp_window(
-    TimestampValidityWindow::try_from(fresh)
-        .expect("max_age_ms > 0, which the configuration check above holds"),
-);
+Ok(Response::keep_state()
+    .send_sync(Actor::new(order_address(&program, &order_id), program), &Message::Fill)
+    .timestamp_window(
+        TimestampValidityWindow::try_from(fresh)
+            .expect("max_age_ms > 0, which the configuration check above holds"),
+    ))
 ```
 
 The chain enforces freshness: `fresh` is the window in which the payload is

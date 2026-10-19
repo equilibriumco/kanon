@@ -20,7 +20,7 @@
 #   doc:<path>   a delivered document, checked to exist
 #
 # notes
-#   what satisfies the requirement now, on LEZ v0.3, and what is still open.
+#   what satisfies the requirement now, on LEZ 0.4, and what is still open.
 #   How a row got here is in the ADRs and in git history, not in the note.
 #
 # M1-06 seeded this file and its checker. M5-06 is the task that has to leave
@@ -43,10 +43,11 @@ verified_by = [
   "test:a_captured_payload_creates_the_price_account_on_the_first_submission",
   "test:a_newer_round_updates_the_price_account",
   "test:the_push_path_verifies_and_publishes_across_a_real_sequencer",
-  "test:a_submission_to_the_wrong_accounts_is_refused_before_verification",
+  "test:a_price_written_by_anything_but_its_feed_is_refused",
+  "test:each_internal_message_is_accepted_from_its_one_sender_only",
   "test:a_paused_retired_or_unregistered_feed_publishes_nothing",
 ]
-note = "The push aggregator is `aggregator-program`, run by the guest in `methods/guest`. A submission's `plan` verifies the payload through `verifier-core` against the registration the instruction carries, and sets the transaction's timestamp window; the feed account's `apply` holds that claim to what is stored (107), and the price account's `apply` writes the price if it is newer (ADR M5-00:01, decisions 1 and 2). The signature path goes through the `VerifierBackend` trait, implemented by `InProgramBackend` -- k256 with recovery accelerated and keccak in software, M0's recommendation -- so a host precompile replaces one implementation of one trait. The five captured feeds publish on the host and across a v0.3 sequencer, and a paused, retired or unregistered feed, or the wrong accounts, are refused before any verification."
+note = "The push aggregator is `aggregator-program`, run by the guest in `methods/guest`. On LEZ 0.4 a submission goes to the feed's actor, which verifies the payload through `verifier-core` against the registration it holds and sets the transaction's timestamp window, then sends the price to the feed's price-account actor, which accepts it from that feed alone (110) and writes it if it is newer (ADR M5-00:02). The signature path goes through the `VerifierBackend` trait, implemented by `InProgramBackend` -- k256 with recovery accelerated and keccak in software, M0's recommendation -- so a host precompile replaces one implementation of one trait. The five captured feeds publish on the host through LEZ 0.4's own executor, and a paused, retired or unregistered feed is refused before any verification. The run across a sequencer (`the_push_path_verifies_and_publishes_across_a_real_sequencer`) is still the v0.3 one until `e2e/` is ported."
 
 [[row]]
 id = "F2"
@@ -120,7 +121,7 @@ verified_by = [
   "test:the_window_is_two_sided_both_edges_inclusive_and_the_chain_enforces_it",
   "test:freshness_is_the_registered_window_and_the_chain_enforces_it",
 ]
-note = "All four rejection classes are `verifier-core`'s. Wire format: the decoder is zero-copy and bounds-checks every length, so truncation at any offset is a rejection rather than a panic, which in a guest would abort the transaction. It conforms against payloads captured from RedStone's gateway, with RedStone's published signatures as the oracle (M1-21, ADR 19); the EVM connector is BUSL and is not read. Asset identity compares the registration's pair with the caller's expectation, because a package names a feed and nothing else (ADR 16). Value: zero, negative and unrepresentable values reject the payload even when quorum is met (M1-17). Staleness: on LEZ v0.3 a program cannot read the clock while planning, so verification runs at the packages' own moment and the `maxAge` rule becomes the transaction's timestamp window, which the chain enforces (ADR M5-00:01, decision 2). `kanon-clock` reads the every-block clock off chain, for `kanon dry-run` and the dashboard."
+note = "All four rejection classes are `verifier-core`'s. Wire format: the decoder is zero-copy and bounds-checks every length, so truncation at any offset is a rejection rather than a panic, which in a guest would abort the transaction. It conforms against payloads captured from RedStone's gateway, with RedStone's published signatures as the oracle (M1-21, ADR 19); the EVM connector is BUSL and is not read. Asset identity compares the registration's pair with the caller's expectation, because a package names a feed and nothing else (ADR 16). Value: zero, negative and unrepresentable values reject the payload even when quorum is met (M1-17). Staleness: since LEZ v0.3 a program does not read the clock, so verification runs at the packages' own moment and the `maxAge` rule becomes the transaction's timestamp window, which the chain enforces (ADR M5-00:01, decision 2). `kanon-clock` reads the every-block clock off chain, for `kanon dry-run` and the dashboard."
 
 [[row]]
 id = "F5"
@@ -156,7 +157,7 @@ verified_by = [
   "test:replaying_the_same_payload_cannot_move_the_price",
   "test:a_price_account_another_source_populated_is_refused",
 ]
-note = "`publish` fills RFP-019's `OraclePriceAccount`, re-exported rather than forked (M1-09): the pair from the registration, the median on the account's Q64.64 scale, the round's timestamp (the observation's, not the write's), `source_id` as `RedStone` ASCII right-padded (ADR 22), and a zero confidence interval because RedStone publishes none. On v0.3 the account is the aggregator's shard of an account derived from the program and the feed id, and only the aggregator writes its own shard. An update moves price and timestamp and nothing else; an older or identical observation, a price account for another pair (701) and one another source populated are refused. M1-26 conforms the layout in both directions."
+note = "`publish` fills RFP-019's `OraclePriceAccount`, re-exported rather than forked (M1-09): the pair from the registration, the median on the account's Q64.64 scale, the round's timestamp (the observation's, not the write's), `source_id` as `RedStone` ASCII right-padded (ADR 22), and a zero confidence interval because RedStone publishes none. On LEZ 0.4 the account is the aggregator's actor state on an account derived from the program and the feed id, and only the aggregator writes its own actors' state. An update moves price and timestamp and nothing else; an older or identical observation, a price account for another pair (701) and one another source populated are refused. M1-26 conforms the layout in both directions."
 
 [[row]]
 id = "F6"
@@ -171,16 +172,17 @@ verified_by = [
   "test:a_feed_id_may_not_change_its_pair_once_it_has_published",
   "test:the_same_pair_re_registers_after_a_retirement",
   "test:the_rotated_feed_verifies_against_the_new_set",
-  "test:a_registered_feed_cannot_be_rotated_under_another_id",
+  "test:a_rotation_reaches_only_the_feed_it_names",
   "test:only_the_authority_manages_a_feed",
   "test:a_feed_named_by_another_id_is_refused",
   "test:a_registration_writes_the_feed_a_submission_reads",
   "test:the_derived_addresses_have_not_moved",
-  "test:a_registration_to_the_wrong_accounts_is_refused",
+  "test:a_registration_that_does_not_declare_the_feed_is_refused_by_the_chain",
   "test:the_genesis_key_establishes_the_authority_once",
   "test:only_the_authority_registers",
-  "test:an_admin_instruction_to_another_config_account_is_refused",
-  "test:an_admin_that_did_not_sign_is_refused",
+  "test:an_authority_call_sent_by_a_transaction_is_refused",
+  "test:an_admin_call_the_account_did_not_sign_is_refused",
+  "test:an_admin_call_another_program_sends_in_a_transaction_the_admin_signed_is_refused",
   "test:a_revocation_leaves_nobody_able_to_administer_for_good",
   "test:a_build_without_a_genesis_key_cannot_initialise",
   "test:a_handover_lands_in_two_transactions_and_moves_the_authority_once",
@@ -189,7 +191,7 @@ verified_by = [
   "test:every_administrative_call_needs_its_signer",
   "test:an_unconfigured_build_refuses_to_establish_an_authority",
 ]
-note = "One admin authority, kept in the aggregator's config shard, gates every administrative instruction: `register_feed` (M2-07), `update_signer_set` (M2-08), `deregister_feed` (M2-09), and `pause_feed` and `unpause_feed` (M2-10). It is established once, by the genesis key the build carries (806 for any other key, 807 once established), handed over in two steps -- nominate, then accept with the nominee's signature -- and revocable for good, which also cancels a pending nomination (`[M2-06:01]`, which also records why the gate is Rust in the program rather than RFP-001's macro). An admin that did not sign is refused. A feed lives at the address its id derives (ADR 33) and every instruction names its feed as well as addressing it. On v0.3 a shard cannot be handed back, so retirement writes a `RETIRED` marker; the id can be registered again, under the same pair once it has published (ADR M5-00:01, decision 4)."
+note = "One admin authority, kept in the aggregator's admin config, gates every administrative call: `register_feed` (M2-07), `update_signer_set` (M2-08), `deregister_feed` (M2-09), and `pause_feed` and `unpause_feed` (M2-10). It is established once, by the genesis key the build carries (806 for any other key, 807 once established), handed over in two steps -- nominate, then accept with the nominee's signature -- and revocable for good, which also cancels a pending nomination (`[M2-06:01]`, which also records why the gate is Rust in the program rather than RFP-001's macro). On LEZ 0.4 an admin call goes to the program's actor on the signer's own account, which refuses it unless the signer signed (803) and the transaction itself sent it (112: a signature authorises the account for every delivery in the transaction, so another program running in it could otherwise speak for the admin), and forwards it to the admin config; the config accepts it only from the program itself (111), and a feed accepts a change only from the config (109) (ADR M5-00:02). A feed lives at the address its id derives (ADR 33) and every call names its feed as well as addressing it. An actor's state cannot be handed back, so retirement writes a `RETIRED` marker; the id can be registered again, under the same pair once it has published (ADR M5-00:01, decision 4)."
 
 [[row]]
 id = "F7"
@@ -331,7 +333,7 @@ implemented_in = ["kanon-sdk"]
 verified_by = [
   "test:one_payload_handling_path_serves_both_modes",
   "test:only_pull_can_say_how_many_signed",
-  "test:a_submission_names_the_feed_and_its_price_account_and_nobody_signs",
+  "test:a_submission_declares_the_feed_and_its_price_account_and_nobody_signs",
   "test:the_two_reads_agree_on_every_verdict_they_share",
   "test:the_cli_registers_submits_reads_and_retires",
 ]
@@ -471,7 +473,7 @@ verified_by = [
   "test:freshness_is_the_programs_refusal_in_pull_and_the_chains_in_push",
   "test:every_submit_cause_is_classified",
 ]
-note = "One error enum, `verifier-core`'s `VerifyError`, names every failure U6 lists, and `pull-lib` returns it unchanged, so the two modes report a shared cause as the same value (`every_shared_cause_is_the_same_value_in_both_modes`, M3-04). ADR 15 makes the package checks strict: an invalid signature, an unauthorised signer, a stale or future package, an unusable value or a split round returns before the threshold is evaluated, and `no_two_failure_modes_answer_with_the_same_variant` keeps the causes apart. Each program maps a variant to a number of its own with no wildcard arm, so a new variant does not compile until it is classified. One cause changed carrier on v0.3: freshness is the library's refusal off chain (605, 606) and the chain's timestamp window on chain (`freshness_is_the_programs_refusal_in_pull_and_the_chains_in_push`)."
+note = "One error enum, `verifier-core`'s `VerifyError`, names every failure U6 lists, and `pull-lib` returns it unchanged, so the two modes report a shared cause as the same value (`every_shared_cause_is_the_same_value_in_both_modes`, M3-04). ADR 15 makes the package checks strict: an invalid signature, an unauthorised signer, a stale or future package, an unusable value or a split round returns before the threshold is evaluated, and `no_two_failure_modes_answer_with_the_same_variant` keeps the causes apart. Each program maps a variant to a number of its own with no wildcard arm, so a new variant does not compile until it is classified. One cause changed carrier at v0.3: freshness is the library's refusal off chain (605, 606) and the chain's timestamp window on chain (`freshness_is_the_programs_refusal_in_pull_and_the_chains_in_push`)."
 
 [[row]]
 id = "U7"
@@ -485,7 +487,7 @@ implemented_in = [
 ]
 verified_by = [
   "test:a_captured_payload_fills_an_order_the_market_has_reached",
-  "test:the_claims_a_settlement_carries_are_held_to_what_is_stored",
+  "test:a_settlement_is_held_to_the_order_it_is_sent_to",
   "test:a_price_below_the_limit_leaves_the_order_open",
   "test:freshness_is_the_registered_window_and_the_chain_enforces_it",
   "test:bytes_that_are_not_a_payload_cannot_fill_an_order",
@@ -494,7 +496,7 @@ verified_by = [
   "test:no_two_causes_answer_with_the_same_number",
   "test:a_cause_keeps_its_number_by_every_route",
   "test:the_pull_path_verifies_and_settles_across_a_real_sequencer",
-  "test:a_settlement_to_the_wrong_accounts_is_refused",
+  "test:a_settlement_that_does_not_declare_what_it_touches_is_refused",
   "test:a_published_price_fills_an_order_the_market_has_reached",
   "test:a_price_account_the_caller_chose_cannot_fill_an_order",
   "test:a_price_account_pricing_another_pair_is_refused",
@@ -504,7 +506,7 @@ verified_by = [
   "test:a_feed_nothing_has_been_published_for_cannot_fill_an_order",
   "test:an_order_survives_the_aggregator_being_redeployed",
 ]
-note = "Two consumers holding the same limit order, so they differ only in where a price comes from. B (`reference-consumers/pull`) verifies a payload in `settle`'s `plan` against a `FeedTrust` it owns, registered and rotated behind its own authority. A (`reference-consumers/aggregator-read`) reads the aggregator's shard of the feed's price account through `Plan::inspect`; the shard, not an owner field, is what makes the bytes the aggregator's, and the guard takes the claimed observation or a newer one (2109). Both show the four things U7 names: the pair the order's owner signed for is held to the registration, and in A to the price account too; staleness is the registered window, enforced as the transaction's timestamp window; errors are typed, one number per cause and no wildcard arm; and every refusal fails the transaction -- a feed with nothing published cannot fill an order. What a settlement claims about stored state is held to it (1409, 2009, 2012). On a v0.3 sequencer B is rotated to a disjoint roster and settles against payloads only the new signers signed; A follows a redeployed aggregator through `UpdateAggregator` without abandoning its orders."
+note = "Two consumers holding the same limit order, so they differ only in where a price comes from. B (`reference-consumers/pull`) verifies a payload in its `FeedTrust`'s own actor, against the roster that trust holds, registered and rotated behind its own authority. A (`reference-consumers/aggregator-read`) cannot read another program's state on LEZ 0.4, so its source has the aggregator assert the published price -- RedStone's, for the pair A's authority wrote down, at or above the limit, within A's window -- and the aggregator refuses otherwise (ADR M5-00:02). Both show the four things U7 names: the pair the order's owner signed for is held to the registration, and in A to the price account too; staleness is the registered window, enforced as the transaction's timestamp window; errors are typed, one number per cause and no wildcard arm; and every refusal fails the transaction -- a feed with nothing published cannot fill an order. A settlement carries nothing about stored state, so there is nothing to claim: each internal message is accepted only from its one sender. Through LEZ 0.4's executor B is rotated to a disjoint roster and settles against payloads only the new signers signed, and A follows a redeployed aggregator through `UpdateAggregator` without abandoning its orders; the run across a sequencer is still the v0.3 one until `e2e/` is ported."
 
 # -------------------------------------------------------------------- Reliability
 
@@ -523,7 +525,7 @@ verified_by = [
   "test:an_update_moves_price_and_timestamp_and_nothing_else",
   "test:a_price_account_the_caller_chose_cannot_fill_an_order",
 ]
-note = "A push-mode read sends the aggregator no transaction: a consumer reads the aggregator's shard of the price account. On v0.3 a program writes only its own shard, so a consumer cannot change adaptor state even by trying, and aggregator-read's access is an `inspect`, which can read and refuse and whose write would be `ForeignShardWrite` (`a_price_account_the_caller_chose_cannot_fill_an_order`). On the aggregator's side, a submission reads the feed account, writes only its own feed's price account, and an update moves only the price and the timestamp. A pull read is a function over slices and writes nothing."
+note = "A push-mode read writes no adaptor state: on LEZ 0.4 a program writes only its own actors' state, so a consumer cannot change the aggregator's even by trying. Its read is an `AssertPrice` to the aggregator's price actor, which writes nothing and only refuses or states a window, and the price account it asks is the one its own source names (`a_price_account_the_caller_chose_cannot_fill_an_order`). On the aggregator's side, a submission reads the feed account, writes only its own feed's price account, and an update moves only the price and the timestamp. A pull read is a function over slices and writes nothing."
 
 [[row]]
 id = "R2"
@@ -534,7 +536,7 @@ verified_by = [
   "test:registering_the_same_feed_id_twice_is_refused",
   "test:a_registration_writes_the_feed_a_submission_reads",
 ]
-note = "A refused transaction changes no account state on LEZ -- on v0.3 it is still charged its fee and bumps its signers' nonces -- so no registration can be left half-written. Uniqueness comes from the address: a feed lives at the address its id derives (ADR 33), and a second registration of a live id is refused before anything is written. On v0.3 a shard is written only by its own program, so the v0.2 concern that anyone could squat a derived address no longer reaches the aggregator's shard."
+note = "A refused transaction changes no account state on LEZ -- it is still charged its fee and bumps its signers' nonces -- so no registration can be left half-written. Uniqueness comes from the address: a feed lives at the address its id derives (ADR 33), and a second registration of a live id is refused before anything is written. An actor's state is written only by its own program, so the v0.2 concern that anyone could squat a derived address no longer reaches the aggregator's."
 
 [[row]]
 id = "R3"
@@ -592,7 +594,7 @@ verified_by = [
   "test:a_package_from_outside_the_roster_is_left_out_and_named",
   "test:a_roster_short_of_its_threshold_once_strangers_are_left_out_sends_nothing",
 ]
-note = "Push: `submit_price` verifies and publishes in one transaction. Pull: `settle` verifies and fills in one. On v0.3 a transaction may spend at most 10,000,000 gas, one per cycle, and the same figure caps a block, so the relayer and the CLI declare what the feed's roster needs (`kanon_sdk::call::submission_gas`, held above every measured roster size by `the_submission_gas_covers_every_roster_a_feed_may_register`). The phase table (`methods/tests/phases.rs`, `COSTS.md`) puts a five-signer update at 3,091,165 and a five-signer pull settlement at 3,103,500, and `every_operation_fits_one_transaction_with_room_to_spare` holds every measured operation under half the cap; both run across a v0.3 sequencer. The ceiling is the roster: every registered signer can send a package and each costs a recovery, so the largest honest submission is a full roster. `MAX_SIGNERS` and `MAX_RECOVERIES` are twelve (ADR M5-00:01, decision 10), and a full roster measures 7,317,659, or 7,470,126 padded to the 32 KiB payload limit, both asserted under the 8,120,000 a full roster's submission declares. At milestone4's 32 it measured 19,417,652 and could not have been submitted. A service signing with more than twelve is served by a roster of twelve of them: the relayer, `kanon submit` and `kanon dry-run` send only the roster's packages (`kanon_sdk::payload::on_roster`) and name each signer left out, because the program refuses a whole payload over one stranger and v0.3 charges for the refusal. The budget in force at delivery is LEZ v0.3.0's, the version `lee_core` is pinned to and the CI sequencer is built from, so the suites across that sequencer are the measurement against it."
+note = "Push: `submit_price` verifies and publishes in one transaction. Pull: `settle` verifies and fills in one. On LEZ 0.4 a transaction may spend at most 10,000,000 gas, one per cycle, and the same figure caps a block, so the relayer and the CLI declare what the feed's roster needs (`kanon_sdk::call::submission_gas`, held above every measured roster size by `the_submission_gas_covers_every_roster_a_feed_may_register`). The delivery table (`methods/tests/phases.rs`, `COSTS.md`) puts a five-signer update at 3,076,126 and a five-signer pull settlement at 3,102,566, each a transaction run through LEZ's executor with every delivery on the product guest, and `every_operation_fits_one_transaction_with_room_to_spare` holds every measured operation under half the cap. The ceiling is the roster: every registered signer can send a package and each costs a recovery, so the largest honest submission is a full roster. `MAX_SIGNERS` and `MAX_RECOVERIES` are twelve (ADR M5-00:01, decision 10), and a full roster measures 7,299,356, or 7,475,606 padded to the 32 KiB payload limit, both asserted under the 8,120,000 a full roster's submission declares. At milestone4's 32 it measured 19,417,652 and could not have been submitted. A service signing with more than twelve is served by a roster of twelve of them: the relayer, `kanon submit` and `kanon dry-run` send only the roster's packages (`kanon_sdk::payload::on_roster`) and name each signer left out, because the program refuses a whole payload over one stranger and LEZ charges for the refusal. The budget is LEZ 0.4's (`dev` at the revision `lee_core` is pinned to), measured by running each transaction through that revision's executor."
 
 [[row]]
 id = "P2"
@@ -601,7 +603,7 @@ tasks = ["M1-25", "M2-18", "M3-08", "M3-09", "M3-10", "M5-07"]
 implemented_in = ["m0/cost-baseline", "m0/lez-probe", "methods/tests/cost.rs", "COSTS.md", "methods/tests/phases.rs"]
 verified_by = [
   "test:the_cost_summary_is_reproducible",
-  "test:the_phase_table_is_reproducible",
+  "test:the_delivery_table_is_reproducible",
   "test:each_operation_costs_what_costs_md_publishes",
   "test:recovery_cycles_are_unchanged",
   "test:keccak_cycles_per_hash_are_unchanged",
@@ -619,7 +621,7 @@ verified_by = [
   "doc:m0/M0-report.pdf",
   "doc:COSTS.md",
 ]
-note = "Every published figure is asserted by exact equality in CI. Two tables. The component table (`methods/tests/cost.rs`) splits a verification into decode, keccak256, recovery, the signer-set check and a named remainder, over payloads RedStone published; recovery is 95.97% of a three-signer update, and the code that asserts the table prints it, share table included. It moved by tens of cycles a row at M5-00, when `MAX_SIGNERS` fell to twelve and the buffers it sizes shrank. The phase table (`methods/tests/phases.rs`) is what v0.3 bills: each operation's plan and applies, run in the zkVM with the call frames LEZ writes -- a submission's first write and update, a registration, and a settlement in each mode -- pinned to `COSTS.md` by `each_operation_costs_what_costs_md_publishes` and `the_phase_table_is_reproducible`. The v0.2 per-transaction figures (M2-18, M3-08, M3-10) stay in `COSTS.md` as the milestone4 record. M5-07 consolidates it: `COSTS.md` opens with a summary -- what each operation costs, the ceiling, what a day of relaying costs at the minimum base fee, and the precompile delta -- computed and pinned by `the_cost_summary_is_reproducible` rather than typed."
+note = "Every published figure is asserted by exact equality in CI. Two tables. The component table (`methods/tests/cost.rs`) splits a verification into decode, keccak256, recovery, the signer-set check and a named remainder, over payloads RedStone published; recovery is 95.97% of a three-signer update, and the code that asserts the table prints it, share table included. It moved by tens of cycles a row at M5-00, when `MAX_SIGNERS` fell to twelve and the buffers it sizes shrank. The delivery table (`methods/tests/phases.rs`) is what LEZ 0.4 bills: each transaction run through LEZ's own executor, every delivery executed on the product guest in the zkVM -- a submission's first write and update, a registration, and a settlement in each mode -- pinned to `COSTS.md` by `each_operation_costs_what_costs_md_publishes` and `the_delivery_table_is_reproducible`. The v0.2 per-transaction figures (M2-18, M3-08, M3-10) stay in `COSTS.md` as the milestone4 record. M5-07 consolidates it: `COSTS.md` opens with a summary -- what each operation costs, the ceiling, what a day of relaying costs at the minimum base fee, and the precompile delta -- computed and pinned by `the_cost_summary_is_reproducible` rather than typed."
 
 [[row]]
 id = "P3"
@@ -632,7 +634,7 @@ verified_by = [
   "test:a_precompile_addresses_almost_all_of_verification",
   "doc:m0/M0-report.pdf",
 ]
-note = "`COSTS.md` publishes the delta per mode as a function of `c`, the unmeasured cost of one call into a precompile, at zero and at both ends of M0's 1,000 to 10,000 band, because a single figure would rest on a parameter nobody has measured (`[M3-09:01]`). A precompile removes signature recovery and keccak256, 3,010,240 cycles per five-package verification in either mode; what differs is frequency. A pull consumer verifies on every read and collects the saving per read; a push consumer never verifies, so the saving lands on the aggregator's update instead. For payloads shaped like the captured ones, recovery is 97.10% of what is removed, so ECDSA is the primitive worth building first. `a_precompile_addresses_almost_all_of_verification` asserts the shares against the current component table; the band is M0's. M5-07 redoes the transaction-level delta against the v0.3 phase table -- a push update 3,091,165 falls to 90,925 at c = 1,000 (33.9x), a pull settlement 3,103,500 to 103,260 (30.0x), a push read is untouched -- computed and pinned by `the_cost_summary_is_reproducible`, and sets them against Ethereum's cited `ecrecover` (3,000 gas) and RedStone's EVM path (50,000 to 100,000): five recoveries alone are 30% of the shorter path and 15% of the longer, against 97.38% of a submission here for recovery and keccak256 together."
+note = "`COSTS.md` publishes the delta per mode as a function of `c`, the unmeasured cost of one call into a precompile, at zero and at both ends of M0's 1,000 to 10,000 band, because a single figure would rest on a parameter nobody has measured (`[M3-09:01]`). A precompile removes signature recovery and keccak256, 3,010,240 cycles per five-package verification in either mode; what differs is frequency. A pull consumer verifies on every read and collects the saving per read; a push consumer never verifies, so the saving lands on the aggregator's update instead. For payloads shaped like the captured ones, recovery is 97.10% of what is removed, so ECDSA is the primitive worth building first. `a_precompile_addresses_almost_all_of_verification` asserts the shares against the current component table; the band is M0's. M5-07 redoes the transaction-level delta against the 0.4 delivery table -- a push update 3,076,126 falls to 75,886 at c = 1,000 (40.5x), a pull settlement 3,102,566 to 102,326 (30.3x), a push read is untouched -- computed and pinned by `the_cost_summary_is_reproducible`, and sets them against Ethereum's cited `ecrecover` (3,000 gas) and RedStone's EVM path (50,000 to 100,000): five recoveries alone are 30% of the shorter path and 15% of the longer, against 97.85% of a submission here for recovery and keccak256 together."
 
 # ------------------------------------------------------------------ Supportability
 
@@ -662,7 +664,7 @@ verified_by = [
   "test:the_push_path_verifies_and_publishes_across_a_real_sequencer",
   "test:the_pull_path_verifies_and_settles_across_a_real_sequencer",
 ]
-note = "CI's `standalone LEZ sequencer` job boots Bedrock and a sequencer built from the LEZ revision `lee_core` resolves to, v0.3.0, and runs both suites across it. The push suite deploys the aggregator through the program loader, establishes the authority, registers F7's five feeds and publishes each, publishes an update, sends the relayer's own wire submission and runs the CLI's six commands; the pull suite deploys reference consumer B and settles an order. Every assertion is on state read back from the chain, because an accepted transaction need not execute, and on v0.3 a failed one is still included and charged. The suites live in `e2e/` and reach the chain through `kanon-chain`, the product's own transport. Partial for M1-03: CI has to be green on the default branch, and the milestones are integration branches."
+note = "CI's `standalone LEZ sequencer` job boots Bedrock and a sequencer built from the LEZ revision `lee_core` resolves to, and runs both suites across it. That revision is now LEZ 0.4 on `dev` (`f6afdd28`) and the suites in `e2e/` are still v0.3's, so the job fails until `e2e/` and the transport are ported; what follows describes the run as it stood on v0.3.0. The push suite deploys the aggregator through the program loader, establishes the authority, registers F7's five feeds and publishes each, publishes an update, sends the relayer's own wire submission and runs the CLI's six commands; the pull suite deploys reference consumer B and settles an order. Every assertion is on state read back from the chain, because an accepted transaction need not execute, and on v0.3 a failed one is still included and charged. The suites live in `e2e/` and reach the chain through `kanon-chain`, the product's own transport. Partial for M1-03: CI has to be green on the default branch, and the milestones are integration branches."
 
 [[row]]
 id = "S3"
@@ -704,7 +706,7 @@ status = "partial"
 tasks = ["M5-04"]
 implemented_in = ["doc-packets/sdk.md", "examples/read-a-price"]
 verified_by = ["doc:doc-packets/sdk.md", "ci:build-test", "test:one_payload_handling_path_serves_both_modes", "test:each_operation_costs_what_costs_md_publishes", "test:the_sdk_packet_quotes_the_figures_costs_md_publishes", "test:the_sdk_packets_derived_figures_follow_from_costs_md"]
-note = "`doc-packets/sdk.md` is on logos-docs' template, with the two sections S5 adds. *Recommended consumer pattern* gives four rules, each quoted from the reference consumer that applies it. *Push or pull* compares the measured v0.3 costs -- a push settlement 71,112 gas, a pull settlement 3,103,500, a push update 3,091,165 -- and works out where pull stops paying: under about one read per update. Its happy path is `examples/read-a-price`, which reads one feed through `kanon_sdk::push::read_price` and verifies the gateway's current payload through `kanon_sdk::pull::verify`, on one `Feed`, captured against a v0.3 sequencer; CI builds it. The guide closes with M5-07's comparison against a chain with the primitives: recovery and keccak256 together are 97.38% of a push update here, against recovery alone at 30% to 15% of RedStone's 50,000-to-100,000-gas EVM path, and what a precompile does to the break-even. Every figure the guide quotes or derives is read from `COSTS.md` by `traceability/tests/cost_quotes.rs`, so none is typed. Partial until it is filed with logos-docs."
+note = "`doc-packets/sdk.md` is on logos-docs' template, with the two sections S5 adds. *Recommended consumer pattern* gives four rules, each quoted from the reference consumer that applies it. *Push or pull* compares the measured 0.4 costs -- a push settlement 67,031 gas, a pull settlement 3,102,566, a push update 3,076,126 -- and works out where pull stops paying: under about one read per update. Its happy path is `examples/read-a-price`, which reads one feed through `kanon_sdk::push::read_price` and verifies the gateway's current payload through `kanon_sdk::pull::verify`, on one `Feed`, captured against a v0.3 sequencer; CI builds it. The guide closes with M5-07's comparison against a chain with the primitives: recovery and keccak256 together are 97.85% of a push update here, against recovery alone at 30% to 15% of RedStone's 50,000-to-100,000-gas EVM path, and what a precompile does to the break-even. Every figure the guide quotes or derives is read from `COSTS.md` by `traceability/tests/cost_quotes.rs`, so none is typed. Partial until it is filed with logos-docs."
 
 [[row]]
 id = "S6"
@@ -755,7 +757,7 @@ implemented_in = [
 verified_by = [
   "test:the_rotated_feed_verifies_against_the_new_set",
   "test:a_feed_named_by_another_id_is_refused",
-  "test:a_registered_feed_cannot_be_rotated_under_another_id",
+  "test:a_rotation_reaches_only_the_feed_it_names",
   "test:only_the_authority_manages_a_feed",
   "test:a_roster_narrower_than_the_payload_refuses_rather_than_narrowing",
   "test:a_roster_a_consumer_cannot_use_is_refused_when_it_builds_one",
@@ -766,12 +768,12 @@ verified_by = [
   "test:only_the_authority_changes_a_feeds_trust",
   "test:a_rotation_replaces_the_set_and_the_threshold_and_nothing_else",
   "test:a_trust_instruction_names_its_account_by_the_feed",
-  "test:a_shard_that_does_not_decode_is_reported_as_such",
+  "test:a_state_that_does_not_decode_is_reported_as_such",
   "test:a_handover_takes_two_transactions_and_two_signers",
   "test:the_genesis_key_establishes_the_authority_once",
   "test:a_rotation_changes_which_payloads_verify_without_a_redeployment",
 ]
-note = "Push: a feed's signer set and threshold move together, only through `update_signer_set` behind the admin authority, which names its feed as well as addressing it and refuses a set its threshold cannot meet; `only_the_authority_manages_a_feed` asserts the gate. Pull: `pull-lib` takes the roster as an argument separate from the payload, and a recovered signer is only a lookup key into it, never an addition. The reference consumer keeps the roster in its own per-feed `FeedTrust`, written only behind its authority. On v0.3 `plan` cannot read that account, so a settlement carries the trust it claims and the trust account's `apply` refuses anything but what is stored (2009): `only_the_consumers_own_roster_is_ever_verified_against` shows a roster the payload satisfies but the consumer does not store is refused. A rotation changes which payloads verify without a redeployment (`[M3-06:02]`)."
+note = "Push: a feed's signer set and threshold move together, only through `update_signer_set` behind the admin authority, which names its feed as well as addressing it and refuses a set its threshold cannot meet; `only_the_authority_manages_a_feed` asserts the gate. Pull: `pull-lib` takes the roster as an argument separate from the payload, and a recovered signer is only a lookup key into it, never an addition. The reference consumer keeps the roster in its own per-feed `FeedTrust`, written only behind its authority. On LEZ 0.4 the trust account's own actor does the verifying, against the roster it holds, so a settlement names no roster at all: `only_the_consumers_own_roster_is_ever_verified_against` shows a payload refused by the stored roster stays refused. A rotation changes which payloads verify without a redeployment (`[M3-06:02]`)."
 
 [[row]]
 id = "SEC3"

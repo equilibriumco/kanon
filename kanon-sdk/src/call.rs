@@ -1,102 +1,84 @@
-//! A call to the aggregator: what to send, and which accounts to send with it.
+//! A call to the aggregator: which actor to send it to, the message, and the
+//! public actors the transaction must declare.
 //!
-//! LEZ v0.3 hands a program its accounts as a positional list of shard
-//! selectors — an account, and the program whose shard of it is meant — and the
-//! aggregator's `plan` refuses a list that is not the one its instruction
-//! derives (codes 108-111). So the order is part of the program's contract, and
-//! `aggregator_program::Instruction`'s variant docs are where it is written.
-//!
-//! Getting it wrong is not always loud. Two accounts of the same shape swapped
-//! between positions can satisfy both constraints and mean something else, which
-//! is the same class of defect `[M3-06:02]` records for the pull consumer's
-//! `settle`: an account identified by what it decodes as rather than by where it
-//! lives. Publishing the order once is how a caller stops guessing.
+//! On LEZ 0.4 a transaction delivers one message to one actor, and names every
+//! public actor its execution touches. The aggregator then reaches its other
+//! accounts by messages to its own actors there (`aggregator_program::program`
+//! draws the chains), so a transaction that leaves one of them out is refused
+//! by the chain before anything is written. Which actors each call touches is
+//! the program's contract, and this module is where a caller reads it.
 //!
 //! # What is here
 //!
-//! All ten instructions the program declares: the submission, the five
-//! feed-scoped admin ones, and the four that move the admin authority itself.
-//! `tests/call_accounts.rs` runs every one through the aggregator's own `plan`,
-//! so a call this module builds wrong is a failing test rather than a
-//! transaction the chain refuses.
+//! All ten operations the program accepts: the submission, the five
+//! feed-scoped admin calls, and the four that move the admin authority itself.
+//! `tests/call_accounts.rs` runs every one through LEZ's own executor with the
+//! aggregator's handler, declaring exactly the actors built here, so a call
+//! this module builds wrong is a failing test rather than a transaction the
+//! chain refuses.
 //!
-//! An account that only signs is named by its native-balance shard, the one
-//! the LEZ wallet selects for a signer. The aggregator reads only whether it
-//! signed and its id.
+//! An admin call is addressed to the aggregator's actor on the signer's own
+//! account: that delivery is authorised because the signer signed, and it is
+//! what the program reads the signer's identity from.
 //!
 //! # What this is not
 //!
 //! It is not a transport. Nothing here signs, sends, or waits, and `kanon-sdk`
 //! takes no dependency on the sequencer's RPC client — that pulls the whole
 //! Bedrock node and git sources the licence gate does not allow a deliverable
-//! (`[M2-19:01]`). Nor does it pay: v0.3 requires every transaction to carry a
-//! fee declaration, and who pays is the submitter's. A [`Call`] is the two things this
-//! program defines; carrying it to a chain is the caller's, and the caller's
-//! choice of client is not ours to make.
+//! (`[M2-19:01]`). Nor does it pay: every user transaction carries a fee
+//! declaration, and who pays is the submitter's. A [`Call`] is the three things
+//! this program defines; carrying it to a chain is the caller's, and the
+//! caller's choice of client is not ours to make.
 //!
 //! What a call costs to run is the program's, though, so the gas to declare for
 //! it is here: [`submission_gas`] for a submission, sized to the feed's roster,
 //! and [`ADMIN_GAS`] for everything else.
 
 use crate::feed::Feed;
-use aggregator_program::{
-    admin_config_id, feed_account_id, price_account_id, FeedAccount, Instruction,
-};
-use lee_core::account::{AccountId, ProgramShardSelector};
+use aggregator_program::{admin_config_id, feed_account_id, price_account_id, AdminCall, Message};
+use lee_core::account::{AccountId, Actor};
 use verifier_core::SignerAddress;
 
-/// An instruction and the accounts it must be given, in the program's order.
-///
-/// `accounts` is positional and complete: pass it as the message's shard
-/// selectors as it stands. The signer, where one is required, is named in each
-/// constructor's documentation; the fee payer is the caller's to add.
+/// A message, the actor it is sent to, and every public actor it touches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Call {
-    /// The instruction to encode into the transaction's instruction data.
-    pub instruction: Instruction,
-    /// The accounts, in the order the instruction declares them.
-    pub accounts: Vec<ProgramShardSelector>,
+    /// The actor the transaction delivers [`Call::message`] to.
+    pub to: Actor,
+    /// The message, to borsh-encode as the transaction's root message.
+    pub message: Message,
+    /// Every public actor the execution touches, [`Call::to`] included: declare
+    /// them all. The signer, where one is required, is named in each
+    /// constructor's documentation; the fee payer is the caller's to add.
+    pub actors: Vec<Actor>,
 }
 
-/// The aggregator's own shard of `account`.
-fn ours(program: &AccountId, account: AccountId) -> ProgramShardSelector {
-    ProgramShardSelector::new(account, *program)
+/// The aggregator's actor on `account`.
+fn ours(program: &AccountId, account: AccountId) -> Actor {
+    Actor::new(account, *program)
 }
 
-/// An account that signs and is otherwise not the aggregator's business.
-fn signer(account: AccountId) -> ProgramShardSelector {
-    ProgramShardSelector::native_balance(account)
-}
-
-/// Submit a signed RedStone payload against `registration`.
+/// Submit a signed RedStone payload to `feed_id`'s feed.
 ///
-/// Accounts: the feed, its price account. Permissionless — the sender attests
-/// to nothing, so nobody signs for the program; authenticity comes from the
-/// signatures inside `payload`. The fee payer signs the transaction without
-/// joining the accounts.
-///
-/// `registration` is the feed as stored, which the caller reads first
-/// ([`crate::push::registration`]). The program verifies against it and refuses
-/// the submission (107) if it is not what is stored.
+/// Sent to the feed's actor, which verifies the payload against the
+/// registration it holds and writes the feed's price account. Permissionless —
+/// the sender attests to nothing, so nobody signs for the program;
+/// authenticity comes from the signatures inside `payload`. The fee payer
+/// signs the transaction.
 #[must_use]
-pub fn submit_price(program: &AccountId, registration: &FeedAccount, payload: Vec<u8>) -> Call {
-    let feed = feed_account_id(program, &registration.feed_id);
+pub fn submit_price(program: &AccountId, feed_id: &[u8; 32], payload: Vec<u8>) -> Call {
+    let feed = ours(program, feed_account_id(program, feed_id));
     Call {
-        instruction: Instruction::SubmitPrice {
-            registration: registration.clone(),
-            payload,
-        },
-        accounts: vec![
-            ours(program, feed),
-            ours(program, price_account_id(program, &feed)),
+        to: feed,
+        message: Message::SubmitPrice { payload },
+        actors: vec![
+            feed,
+            ours(program, price_account_id(program, &feed.account_id)),
         ],
     }
 }
 
-/// Register a feed.
-///
-/// Accounts: the feed, its price account, the admin config, the admin. **The
-/// admin must sign**, and is the account `config` names.
+/// Register a feed. **The admin must sign.**
 ///
 /// Takes the [`Feed`] this crate already centres on rather than its seven fields
 /// spread out, which is the same configuration a caller later reads and verifies
@@ -104,9 +86,10 @@ pub fn submit_price(program: &AccountId, registration: &FeedAccount, payload: Ve
 /// identically typed, and swapping the last two compiles.
 #[must_use]
 pub fn register_feed(program: &AccountId, admin: AccountId, feed: &Feed<'_>) -> Call {
-    let account = feed_account_id(program, feed.feed_id);
-    Call {
-        instruction: Instruction::RegisterFeed {
+    admin_call(
+        program,
+        admin,
+        AdminCall::RegisterFeed {
             feed_id: *feed.feed_id,
             base_asset: feed.assets.base,
             quote_asset: feed.assets.quote,
@@ -115,18 +98,10 @@ pub fn register_feed(program: &AccountId, admin: AccountId, feed: &Feed<'_>) -> 
             signers: feed.signers.iter().map(|signer| signer.0).collect(),
             threshold: feed.threshold,
         },
-        accounts: vec![
-            ours(program, account),
-            ours(program, price_account_id(program, &account)),
-            ours(program, admin_config_id(program)),
-            signer(admin),
-        ],
-    }
+    )
 }
 
-/// Replace a feed's signer set and threshold.
-///
-/// Accounts: the feed, the admin config, the admin. **The admin must sign.**
+/// Replace a feed's signer set and threshold. **The admin must sign.**
 #[must_use]
 pub fn update_signer_set(
     program: &AccountId,
@@ -135,120 +110,93 @@ pub fn update_signer_set(
     signers: Vec<[u8; SignerAddress::LEN]>,
     threshold: u8,
 ) -> Call {
-    Call {
-        instruction: Instruction::UpdateSignerSet {
+    admin_call(
+        program,
+        admin,
+        AdminCall::UpdateSignerSet {
             feed_id,
             signers,
             threshold,
         },
-        accounts: admin_accounts(program, admin, &feed_id),
-    }
+    )
 }
 
-/// Retire a feed.
-///
-/// Accounts: the feed, the admin config, the admin. **The admin must sign.**
+/// Retire a feed. **The admin must sign.**
 #[must_use]
 pub fn deregister_feed(program: &AccountId, admin: AccountId, feed_id: [u8; 32]) -> Call {
-    Call {
-        instruction: Instruction::DeregisterFeed { feed_id },
-        accounts: admin_accounts(program, admin, &feed_id),
-    }
+    admin_call(program, admin, AdminCall::DeregisterFeed { feed_id })
 }
 
-/// Stop a feed accepting submissions, reversibly.
-///
-/// Accounts: the feed, the admin config, the admin. **The admin must sign.**
+/// Stop a feed accepting submissions, reversibly. **The admin must sign.**
 #[must_use]
 pub fn pause_feed(program: &AccountId, admin: AccountId, feed_id: [u8; 32]) -> Call {
-    Call {
-        instruction: Instruction::PauseFeed { feed_id },
-        accounts: admin_accounts(program, admin, &feed_id),
-    }
+    admin_call(program, admin, AdminCall::PauseFeed { feed_id })
 }
 
-/// Let a paused feed accept submissions again.
-///
-/// Accounts: the feed, the admin config, the admin. **The admin must sign.**
+/// Let a paused feed accept submissions again. **The admin must sign.**
 #[must_use]
 pub fn unpause_feed(program: &AccountId, admin: AccountId, feed_id: [u8; 32]) -> Call {
-    Call {
-        instruction: Instruction::UnpauseFeed { feed_id },
-        accounts: admin_accounts(program, admin, &feed_id),
-    }
+    admin_call(program, admin, AdminCall::UnpauseFeed { feed_id })
 }
 
 /// Establish this deployment's admin authority, once.
 ///
-/// Accounts: the config, the admin. **The admin must sign**, and must be the
-/// genesis authority compiled into the guest — `[M2-06:01]` records why that is a
-/// build input rather than a stored key, and what an unconfigured build refuses.
+/// **The admin must sign**, and must be the genesis authority compiled into
+/// the guest — `[M2-06:01]` records why that is a build input rather than a
+/// stored key, and what an unconfigured build refuses.
 #[must_use]
 pub fn initialise_admin(program: &AccountId, admin: AccountId) -> Call {
-    Call {
-        instruction: Instruction::InitialiseAdmin,
-        accounts: config_accounts(program, admin),
-    }
+    admin_call(program, admin, AdminCall::InitialiseAdmin)
 }
 
 /// Nominate a successor. The nomination takes effect when they accept.
-///
-/// Accounts: the config, the admin. **The current admin must sign.**
+/// **The current admin must sign.**
 #[must_use]
 pub fn nominate_admin(program: &AccountId, admin: AccountId, new_admin: [u8; 32]) -> Call {
-    Call {
-        instruction: Instruction::NominateAdmin { new_admin },
-        accounts: config_accounts(program, admin),
-    }
+    admin_call(program, admin, AdminCall::NominateAdmin { new_admin })
 }
 
-/// Accept a nomination.
-///
-/// Accounts: the config, the nominee. **The nominee must sign**, which is what
-/// makes the handover two-sided: a key nobody holds cannot accept.
+/// Accept a nomination. **The nominee must sign**, which is what makes the
+/// handover two-sided: a key nobody holds cannot accept.
 #[must_use]
 pub fn accept_admin(program: &AccountId, nominee: AccountId) -> Call {
-    Call {
-        instruction: Instruction::AcceptAdmin,
-        accounts: config_accounts(program, nominee),
-    }
+    admin_call(program, nominee, AdminCall::AcceptAdmin)
 }
 
-/// Give the authority up for good.
-///
-/// Accounts: the config, the admin. **The current admin must sign.**
+/// Give the authority up for good. **The current admin must sign.**
 #[must_use]
 pub fn revoke_admin(program: &AccountId, admin: AccountId) -> Call {
+    admin_call(program, admin, AdminCall::RevokeAdmin)
+}
+
+/// `call`, sent to the aggregator's actor on `signer`'s account, declaring
+/// the admin config, the feed a feed-scoped call changes, and -- for a
+/// registration, which checks the pair a re-registered feed published -- its
+/// price account.
+fn admin_call(program: &AccountId, signer: AccountId, call: AdminCall) -> Call {
+    let to = ours(program, signer);
+    let mut actors = vec![to, ours(program, admin_config_id(program))];
+    if let Some(feed_id) = call.feed_id() {
+        let feed = feed_account_id(program, feed_id);
+        actors.push(ours(program, feed));
+        if matches!(call, AdminCall::RegisterFeed { .. }) {
+            actors.push(ours(program, price_account_id(program, &feed)));
+        }
+    }
     Call {
-        instruction: Instruction::RevokeAdmin,
-        accounts: config_accounts(program, admin),
+        to,
+        message: Message::Admin(call),
+        actors,
     }
 }
 
-/// The two accounts every admin-lifecycle instruction takes, in order.
-fn config_accounts(program: &AccountId, admin: AccountId) -> Vec<ProgramShardSelector> {
-    vec![ours(program, admin_config_id(program)), signer(admin)]
-}
-
-/// The three accounts every feed-scoped admin instruction takes, in order.
-fn admin_accounts(
-    program: &AccountId,
-    admin: AccountId,
-    feed_id: &[u8; 32],
-) -> Vec<ProgramShardSelector> {
-    vec![
-        ours(program, feed_account_id(program, feed_id)),
-        ours(program, admin_config_id(program)),
-        signer(admin),
-    ]
-}
-
-/// The most execution gas one LEZ v0.3 transaction may declare
+/// The most execution gas one LEZ transaction may declare
 /// (`fee_core::market::MAX_GAS_EXEC`).
 pub const MAX_GAS: u64 = 10_000_000;
 
 /// Gas a submission declares for what does not grow with the roster: the
-/// zkVM's floor, the decode, the median, both applies, and reading a payload as
+/// zkVM's floor for both deliveries, the decode, the median, the price write,
+/// and reading a payload as
 /// long as the decoder accepts.
 ///
 /// The last is the payload's to choose, not the roster's. Unsigned metadata
@@ -264,7 +212,7 @@ pub const SUBMISSION_GAS_PER_SIGNER: u64 = 650_000;
 /// The gas a submission declares against a feed registered with `signers`
 /// signers.
 ///
-/// Sized to the roster rather than fixed, because on LEZ v0.3 the declared
+/// Sized to the roster rather than fixed, because on LEZ the declared
 /// limit is spent twice over. It is a cap per block -- a block admits a
 /// transaction only while the gas it has already charged plus that
 /// transaction's limit fits [`MAX_GAS`] -- so declaring more than a submission
@@ -287,5 +235,5 @@ pub fn submission_gas(signers: usize) -> u64 {
 
 /// The gas every other call declares: registering, rotating, pausing or
 /// retiring a feed, and moving the admin authority. None of them verifies a
-/// signature; a registration measures about 56,000.
+/// signature; a registration measures 68,912 on LEZ 0.4 (`COSTS.md`).
 pub const ADMIN_GAS: u64 = 1_000_000;

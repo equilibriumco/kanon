@@ -7,9 +7,10 @@
 //!
 //! # What is here
 //!
-//! [`call`] builds a call to the aggregator: the instruction, and the accounts it
-//! needs in the order the program declares them. It is not a transport, and the
-//! module header says why that is a decision rather than an omission.
+//! [`call`] builds a call to the aggregator: the actor to send it to, the
+//! message, and the public actors the transaction must declare. It is not a
+//! transport, and the module header says why that is a decision rather than an
+//! omission.
 //!
 //! [`feed`] is what makes that a switch rather than two APIs: one configuration
 //! and one price, so moving between modes changes which function a caller calls
@@ -35,12 +36,12 @@ pub mod push;
 
 pub use call::Call;
 
-/// Where the chain's time lives: the clock program's shard of the every-block
+/// Where the chain's time lives: the clock program's actor on the every-block
 /// clock account, as a caller asks the sequencer for it and hands the bytes to
 /// [`LezClock::from_account`].
 #[must_use]
-pub fn clock_selector() -> lee_core::account::ProgramShardSelector {
-    lee_core::account::ProgramShardSelector::new(
+pub fn clock_actor() -> lee_core::account::Actor {
+    lee_core::account::Actor::new(
         lee_core::account::AccountId::new(kanon_clock::CLOCK_ACCOUNT_ID),
         lee_core::account::AccountId::new(kanon_clock::CLOCK_PROGRAM_ACCOUNT_ID),
     )
@@ -51,7 +52,7 @@ pub use feed::{Feed, Price};
 /// dependency to name what a function here asks for.
 pub use kanon_clock::LezClock;
 
-/// LEZ's account types, as the selectors and ids in this crate's signatures
+/// LEZ's account types, as the actors and ids in this crate's signatures
 /// use them. Re-exported so a caller names them through one dependency.
 pub use lee_core;
 

@@ -10,7 +10,7 @@
 //! constant `"RedStone"` on every Kanon feed, so it names where the numbers came
 //! from and not which program published them. What binds a price account to a
 //! particular aggregator is its *address*, which hashes the aggregator's
-//! program account, and on LEZ v0.3 the shard it lives in, which only that
+//! program account, and on LEZ the actor state it lives in, which only that
 //! program can write.
 //!
 //! That account changes with every new aggregator deployment. Storing it is
@@ -56,7 +56,7 @@ pub const MAX_MAX_AGE_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// What a retired feed's source account holds.
 ///
-/// A shard cannot be handed back, so a retirement writes this, and it is what
+/// A state cannot be handed back, so a retirement writes this, and it is what
 /// tells a retired source from one never registered. Shorter than an encoded
 /// [`PriceSource`], so neither can be read as the other.
 pub const RETIRED: &[u8] = b"KANON_READ_SOURCE_RETIRED";
@@ -67,7 +67,7 @@ pub struct PriceSource {
     /// The RedStone feed id this source is for, zero-padded to 32 bytes.
     pub feed_id: [u8; 32],
     /// The aggregator program whose price account is believed for this feed:
-    /// its program account, which is what its addresses hash and whose shard
+    /// its program account, which is what its addresses hash and whose state
     /// the price lives in.
     pub aggregator: AccountId,
     /// What the authority says this feed prices.
@@ -78,7 +78,7 @@ pub struct PriceSource {
     pub max_age_ms: u64,
 }
 
-/// What a source account's shard holds.
+/// What a source account's state holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceState {
     /// Nothing: no source was ever registered here.
@@ -90,19 +90,19 @@ pub enum SourceState {
 }
 
 impl SourceState {
-    /// Reads a source account's shard.
+    /// Reads a source account's state.
     ///
     /// # Errors
     ///
     /// [`SourceError::Undecodable`] for bytes that are none of the three.
-    pub fn read(shard: &[u8]) -> Result<Self, SourceError> {
-        if shard.is_empty() {
+    pub fn read(state: &[u8]) -> Result<Self, SourceError> {
+        if state.is_empty() {
             return Ok(Self::Unregistered);
         }
-        if shard == RETIRED {
+        if state == RETIRED {
             return Ok(Self::Retired);
         }
-        PriceSource::try_from_slice(shard)
+        PriceSource::try_from_slice(state)
             .map(Self::Registered)
             .map_err(|_| SourceError::Undecodable)
     }
@@ -110,7 +110,9 @@ impl SourceState {
 
 /// Why an instruction over a feed's price source was refused.
 ///
-/// 2005 was v0.2's refusal of a squatted address and is reserved.
+/// 2005 was v0.2's refusal of a squatted address and is reserved, as are 2011
+/// (a source too large for an account, which 0.4 has no cap for) and 2012
+/// (v0.3's stale claimed source).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceError {
     /// No source was ever registered for this feed.
@@ -131,14 +133,6 @@ pub enum SourceError {
     WindowIsZero,
     /// The staleness window is wider than [`MAX_MAX_AGE_MS`].
     WindowTooWide,
-    /// The serialised source does not fit an account's data. Unreachable while
-    /// [`PriceSource`] is fixed-size.
-    SourceTooLarge,
-    /// The source an instruction carried is not the one stored.
-    ///
-    /// New on v0.3, where a settlement's `plan` reads the source the
-    /// instruction carries. This is what holds it to the stored one.
-    SourceChanged,
 }
 
 impl SourceError {
@@ -155,8 +149,6 @@ impl SourceError {
             Self::AggregatorIsZero => 2008,
             Self::WindowIsZero => 2009,
             Self::WindowTooWide => 2010,
-            Self::SourceTooLarge => 2011,
-            Self::SourceChanged => 2012,
         }
     }
 }
@@ -173,13 +165,11 @@ impl fmt::Display for SourceError {
             Self::AggregatorIsZero => "the zero account is no aggregator",
             Self::WindowIsZero => "a zero staleness window admits nothing",
             Self::WindowTooWide => "that staleness window is wider than a day",
-            Self::SourceTooLarge => "the price source does not fit the account",
-            Self::SourceChanged => "the source this instruction carried is not the one registered",
         })
     }
 }
 
-/// The parameters a registration has to have, checked in `plan`.
+/// The parameters a registration has to have, checked before anything is written.
 ///
 /// # Errors
 ///
@@ -206,8 +196,8 @@ pub fn check(source: &PriceSource) -> Result<(), SourceError> {
 ///
 /// [`SourceError::Unregistered`], [`SourceError::Retired`],
 /// [`SourceError::Undecodable`], or [`SourceError::FeedMismatch`].
-pub fn live(shard: &[u8], feed_id: &[u8; 32]) -> Result<PriceSource, SourceError> {
-    match SourceState::read(shard)? {
+pub fn live(state: &[u8], feed_id: &[u8; 32]) -> Result<PriceSource, SourceError> {
+    match SourceState::read(state)? {
         SourceState::Unregistered => Err(SourceError::Unregistered),
         SourceState::Retired => Err(SourceError::Retired),
         SourceState::Registered(stored) if stored.feed_id != *feed_id => {

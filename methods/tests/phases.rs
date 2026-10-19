@@ -1,11 +1,14 @@
-//! What each product program costs on LEZ v0.3, phase by phase (M5-00).
+//! What each product program costs on LEZ 0.4, delivery by delivery (M5-00).
 //!
-//! v0.3 runs a program as a `plan`, then one `apply` per account the plan
-//! named, and bills gas as the cycles those runs take, one for one, up to the
-//! transaction's declared limit (10M at most). So the figure that matters is
-//! the sum over the phases, and this measures exactly that: each product guest
-//! as `COSTS.md` publishes it, executed in the zkVM with the call frames LEZ
-//! writes, fed the effects the program's own `plan` produced.
+//! 0.4 runs a transaction as a chain of deliveries: the root message to one
+//! actor, then every sync message a handler sends, depth first, each a run of
+//! the receiving program's guest. Gas is the cycles those runs take, one for
+//! one, up to the transaction's declared limit (10M at most). So the figure
+//! that matters is the sum over the deliveries, and this measures exactly
+//! that: each transaction runs through LEZ's own executor (`lee_core`'s
+//! `WholeExecution`), and every delivery executes the product guest as
+//! `COSTS.md` publishes it, in the zkVM, with the input frame LEZ writes and
+//! the transition it commits read back from its journal.
 //!
 //! What is not in these figures: the fee program's reserve and refund runs and
 //! the per-block tail, which the chain runs unmetered, and storage gas, which is
@@ -16,11 +19,16 @@
 //! it, or one nobody meant, which is what this is here to catch. Measured with
 //! `cargo test --release`; cycle counts do not depend on the host build mode.
 
-use borsh::BorshSerialize;
-use lee_core::account::AccountId;
-use lee_core::program::{AccountMeta, ApplyInput, CallKind, Plan, PlanInput};
-use lee_core::to_borsh_frame;
-use risc0_zkvm::{default_executor, ExecutorEnv};
+use std::collections::{BTreeMap, BTreeSet};
+
+use lee_core::account::{AccountId, Actor, ActorState};
+use lee_core::execution_state::{
+    ExecutionEnvironment, ExecutionError, PublicExecutionContext, TransactionEntry, TransitionView,
+    WholeExecution,
+};
+use lee_core::program::{ReceiveInput, Transition};
+use lee_core::{from_frame, to_borsh_frame, RootCall};
+use risc0_zkvm::{default_executor, ExecutorEnv, ExitCode};
 use verifier_core::decode::{EMPTY_ENVELOPE_BYTES, REDSTONE_MARKER};
 
 #[path = "../../verifier-core/tests/support/vectors.rs"]
@@ -33,101 +41,121 @@ use lez::MAX_GAS;
 
 use vectors::Vector;
 
-const PROGRAM: AccountId = AccountId::new([7; 32]);
+/// The aggregator's program account in every measurement.
 const AGGREGATOR: AccountId = AccountId::new([11; 32]);
+/// Either reference consumer's.
+const CONSUMER: AccountId = AccountId::new([7; 32]);
 const ADMIN: [u8; 32] = [0xAD; 32];
 
-/// One guest run, in the frames LEZ writes: the call kind, then its input.
-fn run(elf: &[u8], kind: CallKind, input: &impl BorshSerialize) -> u64 {
-    let mut bytes = to_borsh_frame(&kind);
-    bytes.extend(to_borsh_frame(input));
-    let env = ExecutorEnv::builder()
-        .write_slice(&bytes)
-        .build()
-        .expect("an executor environment");
-    default_executor()
-        .execute(env, elf)
-        .expect("the guest runs to completion")
-        .cycles()
-}
-
-/// What an operation costs: the plan, and each apply in the order the plan
-/// named its accounts.
+/// What one transaction cost: each delivery's cycles, in the order LEZ ran
+/// them.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Phases {
-    plan: u64,
-    applies: Vec<u64>,
-}
+struct Deliveries(Vec<u64>);
 
-impl Phases {
+impl Deliveries {
     fn total(&self) -> u64 {
-        self.plan + self.applies.iter().sum::<u64>()
+        self.0.iter().sum()
     }
 }
 
-/// Runs `instruction` through `elf` as the chain would, with each account's
-/// shard taken from `shard`.
-fn measure(
-    elf: &[u8],
-    input: &PlanInput,
-    plan: &Plan,
-    shard: impl Fn(&AccountMeta) -> Vec<u8>,
-) -> Phases {
-    let planned = run(elf, CallKind::Plan, input);
-    let applies = plan
-        .output()
-        .effects
-        .iter()
-        .map(|effect| {
-            let meta = input
-                .accounts
-                .iter()
-                .find(|meta| {
-                    lee_core::account::ProgramShardSelector::from(*meta) == effect.selector
-                })
-                .expect("an effect names an account the plan was given");
-            run(
-                elf,
-                CallKind::Apply,
-                &ApplyInput {
-                    self_account_id: input.self_account_id,
-                    selector: effect.selector,
-                    pre_data: lee_core::account::ShardData::try_from(shard(meta))
-                        .expect("a shard fits"),
-                    effect_data: effect.data.clone(),
-                },
-            )
-        })
-        .collect();
-    Phases {
-        plan: planned,
-        applies,
+/// A delivery that did not complete: a refusal's non-zero exit, with the
+/// cycles it ran, or the executor's own refusal.
+#[derive(Debug)]
+enum Failed {
+    Exited {
+        code: u32,
+        cycles: u64,
+    },
+    #[expect(dead_code, reason = "read through `Debug`, when a measurement fails")]
+    Executor(ExecutionError),
+}
+
+impl From<ExecutionError> for Failed {
+    fn from(err: ExecutionError) -> Self {
+        Self::Executor(err)
     }
 }
 
-fn meta(program: AccountId, account: AccountId) -> AccountMeta {
-    AccountMeta {
-        account_id: account,
-        is_authorized: false,
-        program_account_id: program,
+/// The programs deployed, the state they hold, and what each delivery cost.
+struct Runtime {
+    programs: BTreeMap<AccountId, &'static [u8]>,
+    states: BTreeMap<(AccountId, AccountId), Vec<u8>>,
+    admitted: BTreeSet<AccountId>,
+    deliveries: Vec<u64>,
+}
+
+impl ExecutionEnvironment for Runtime {
+    type Error = Failed;
+
+    fn handle_message(
+        &mut self,
+        input: &ReceiveInput,
+        _view: &TransitionView<'_>,
+    ) -> Result<Transition, Failed> {
+        let elf = self.programs[&input.receiver.program_account_id];
+        // The frame LEZ writes (`Program::write_receive_input`).
+        let env = ExecutorEnv::builder()
+            .write_slice(&to_borsh_frame(input))
+            .build()
+            .expect("an executor environment");
+        let session = default_executor()
+            .execute(env, elf)
+            .expect("a refusal is an exit, not a panic the executor reports as an error");
+        let cycles = session.cycles();
+        match session.exit_code {
+            ExitCode::Halted(0) => {}
+            ExitCode::Halted(code) => return Err(Failed::Exited { code, cycles }),
+            other => panic!("unexpected exit {other:?}"),
+        }
+        self.deliveries.push(cycles);
+        let payload = from_frame(&session.journal.bytes).expect("a framed transition");
+        Ok(borsh::from_slice(payload).expect("a transition"))
+    }
+
+    fn public_actor_state(&mut self, actor: Actor) -> Result<ActorState, Failed> {
+        Ok(self
+            .states
+            .get(&(actor.program_account_id, actor.account_id))
+            .cloned()
+            .unwrap_or_default()
+            .into())
+    }
+
+    fn admits(&mut self, account_id: AccountId) -> Result<bool, Failed> {
+        Ok(self.admitted.contains(&account_id)
+            || self
+                .states
+                .keys()
+                .any(|(_, account)| *account == account_id))
     }
 }
 
-fn signer(key: [u8; 32]) -> AccountMeta {
-    AccountMeta {
-        account_id: AccountId::new(key),
-        is_authorized: true,
-        program_account_id: lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID,
-    }
-}
-
-fn plan_input(program: AccountId, accounts: Vec<AccountMeta>, data: Vec<u8>) -> PlanInput {
-    PlanInput {
-        self_account_id: program,
-        caller_account_id: None,
-        accounts,
-        instruction_data: data,
-    }
+/// Runs `message` to `to`, signed by `signers`, declaring `actors` (and `to`),
+/// with `states` as each program's state: what LEZ would charge for it.
+fn transact(
+    programs: &[(AccountId, &'static [u8])],
+    states: Vec<((AccountId, AccountId), Vec<u8>)>,
+    to: Actor,
+    message: Vec<u8>,
+    signers: &[AccountId],
+    actors: &[Actor],
+) -> Result<Deliveries, Failed> {
+    let mut runtime = Runtime {
+        programs: programs.iter().copied().collect(),
+        states: states.into_iter().collect(),
+        admitted: signers.iter().copied().collect(),
+        deliveries: Vec::new(),
+    };
+    let context =
+        PublicExecutionContext::new(actors.iter().copied().chain([to]), signers.iter().copied());
+    WholeExecution::new(
+        context,
+        TransactionEntry::Sync(RootCall { to, message }),
+        &[],
+    )
+    .expect("the executor starts")
+    .execute(&mut runtime)?;
+    Ok(Deliveries(runtime.deliveries))
 }
 
 /// The payload cut to its first `n` packages, the envelope rewritten to match.
@@ -144,6 +172,10 @@ fn feed_id(v: &Vector) -> [u8; 32] {
     let mut id = [0u8; 32];
     id[..v.feed_id.len()].copy_from_slice(v.feed_id.as_bytes());
     id
+}
+
+fn encoded(value: &impl borsh::BorshSerialize) -> Vec<u8> {
+    borsh::to_vec(value).expect("encodes")
 }
 
 // ---------------------------------------------------------------------------
@@ -163,9 +195,21 @@ fn registration(v: &Vector) -> aggregator_program::FeedAccount {
     }
 }
 
-/// A submission of `payload`; `published` is what the price account held.
-fn submission(v: &Vector, payload: Vec<u8>, published: Option<u64>) -> Phases {
-    submission_against(&registration(v), payload, published)
+fn a_price(stored: &aggregator_program::FeedAccount, timestamp: u64) -> Vec<u8> {
+    encoded(&aggregator_program::kanon_idl::OraclePriceAccount {
+        base_asset: AccountId::new(stored.base_asset),
+        quote_asset: AccountId::new(stored.quote_asset),
+        price: 1,
+        timestamp,
+        source_id: aggregator_program::publish::REDSTONE_SOURCE_ID,
+        confidence_interval: 0,
+    })
+}
+
+/// A submission of `payload`; `published` is when the price account's price
+/// was observed, if it holds one.
+fn submission(v: &Vector, payload: Vec<u8>, published: Option<u64>) -> Deliveries {
+    submission_against(&registration(v), payload, published).expect("the submission publishes")
 }
 
 /// A submission of `payload` to the feed `stored` registers.
@@ -173,93 +217,69 @@ fn submission_against(
     stored: &aggregator_program::FeedAccount,
     payload: Vec<u8>,
     published: Option<u64>,
-) -> Phases {
-    use aggregator_program::{feed_account_id, price_account_id, try_plan, Instruction};
+) -> Result<Deliveries, Failed> {
+    use aggregator_program::{feed_account_id, price_account_id, Message};
 
-    let feed = feed_account_id(&PROGRAM, &stored.feed_id);
-    let price = price_account_id(&PROGRAM, &feed);
-    let instruction = Instruction::SubmitPrice {
-        registration: stored.clone(),
-        payload,
-    };
-    let input = plan_input(
-        PROGRAM,
-        vec![meta(PROGRAM, feed), meta(PROGRAM, price)],
-        borsh::to_vec(&instruction).expect("encodes"),
-    );
-    let plan = try_plan(&input, instruction.clone(), &[0; 32]).expect("the program plans it");
-    let stored_bytes = borsh::to_vec(&stored).expect("encodes");
-    let price_bytes = published.map(|timestamp| {
-        borsh::to_vec(&aggregator_program::kanon_idl::OraclePriceAccount {
-            base_asset: AccountId::new(stored.base_asset),
-            quote_asset: AccountId::new(stored.quote_asset),
-            price: 1,
-            timestamp,
-            source_id: aggregator_program::publish::REDSTONE_SOURCE_ID,
-            confidence_interval: 0,
-        })
-        .expect("encodes")
-    });
-    measure(kanon_methods::AGGREGATOR_ELF, &input, &plan, |account| {
-        if account.account_id == feed {
-            stored_bytes.clone()
-        } else {
-            price_bytes.clone().unwrap_or_default()
-        }
-    })
+    let feed = feed_account_id(&AGGREGATOR, &stored.feed_id);
+    let price = price_account_id(&AGGREGATOR, &feed);
+    let mut states = vec![((AGGREGATOR, feed), encoded(stored))];
+    if let Some(timestamp) = published {
+        states.push(((AGGREGATOR, price), a_price(stored, timestamp)));
+    }
+    transact(
+        &[(AGGREGATOR, kanon_methods::AGGREGATOR_ELF)],
+        states,
+        Actor::new(feed, AGGREGATOR),
+        encoded(&Message::SubmitPrice { payload }),
+        &[],
+        &[Actor::new(price, AGGREGATOR)],
+    )
 }
 
-fn registering(v: &Vector) -> Phases {
+fn registering(v: &Vector) -> Deliveries {
     use aggregator_program::{
-        admin::AdminAccount, admin_config_id, feed_account_id, price_account_id, try_plan,
-        Instruction,
+        admin::AdminAccount, admin_config_id, feed_account_id, price_account_id, AdminCall, Message,
     };
 
     let stored = registration(v);
-    let feed = feed_account_id(&PROGRAM, &stored.feed_id);
-    let instruction = Instruction::RegisterFeed {
-        feed_id: stored.feed_id,
-        base_asset: stored.base_asset,
-        quote_asset: stored.quote_asset,
-        decimals: stored.decimals,
-        max_age_ms: stored.max_age_ms,
-        signers: stored.signers.clone(),
-        threshold: stored.threshold,
-    };
-    let config = admin_config_id(&PROGRAM);
-    let input = plan_input(
-        PROGRAM,
-        vec![
-            meta(PROGRAM, feed),
-            meta(PROGRAM, price_account_id(&PROGRAM, &feed)),
-            meta(PROGRAM, config),
-            signer(ADMIN),
+    let feed = feed_account_id(&AGGREGATOR, &stored.feed_id);
+    let config = admin_config_id(&AGGREGATOR);
+    let admin = AccountId::new(ADMIN);
+    transact(
+        &[(AGGREGATOR, kanon_methods::AGGREGATOR_ELF)],
+        vec![(
+            (AGGREGATOR, config),
+            encoded(&AdminAccount {
+                admin: Some(ADMIN),
+                pending: None,
+            }),
+        )],
+        Actor::new(admin, AGGREGATOR),
+        encoded(&Message::Admin(AdminCall::RegisterFeed {
+            feed_id: stored.feed_id,
+            base_asset: stored.base_asset,
+            quote_asset: stored.quote_asset,
+            decimals: stored.decimals,
+            max_age_ms: stored.max_age_ms,
+            signers: stored.signers.clone(),
+            threshold: stored.threshold,
+        })),
+        &[admin],
+        &[
+            Actor::new(config, AGGREGATOR),
+            Actor::new(feed, AGGREGATOR),
+            Actor::new(price_account_id(&AGGREGATOR, &feed), AGGREGATOR),
         ],
-        borsh::to_vec(&instruction).expect("encodes"),
-    );
-    let plan = try_plan(&input, instruction.clone(), &[0; 32]).expect("the program plans it");
-    let authority = borsh::to_vec(&AdminAccount {
-        admin: Some(ADMIN),
-        pending: None,
-    })
-    .expect("encodes");
-    measure(kanon_methods::AGGREGATOR_ELF, &input, &plan, |account| {
-        if account.account_id == config {
-            authority.clone()
-        } else {
-            Vec::new()
-        }
-    })
+    )
+    .expect("the registration lands")
 }
 
 // ---------------------------------------------------------------------------
 // The two reference consumers.
 // ---------------------------------------------------------------------------
 
-fn pull_settlement(v: &Vector) -> Phases {
-    use reference_consumer_pull::{
-        order_address, trust_address, try_plan, FeedTrust, Instruction, OrderAccount,
-    };
+fn pull_settlement(v: &Vector) -> Deliveries {
+    use reference_consumer_pull::{order_address, trust_address, FeedTrust, Message, OrderAccount};
 
     let order_id = [0x0D; 32];
     let trust = FeedTrust {
@@ -282,39 +302,28 @@ fn pull_settlement(v: &Vector) -> Phases {
         limit_price_q64: 1,
         filled: false,
     };
-    let order_at = order_address(&PROGRAM, &order_id);
-    let instruction = Instruction::Settle {
-        order_id,
-        order: order.clone(),
-        trust: trust.clone(),
-        payload: v.payload.clone(),
-    };
-    let input = plan_input(
-        PROGRAM,
+    let order_at = order_address(&CONSUMER, &order_id);
+    let trust_at = trust_address(&CONSUMER, &trust.feed_id);
+    transact(
+        &[(CONSUMER, kanon_methods::PULL_CONSUMER_ELF)],
         vec![
-            meta(PROGRAM, order_at),
-            meta(PROGRAM, trust_address(&PROGRAM, &trust.feed_id)),
+            ((CONSUMER, order_at), encoded(&order)),
+            ((CONSUMER, trust_at), encoded(&trust)),
         ],
-        borsh::to_vec(&instruction).expect("encodes"),
-    );
-    let plan = try_plan(&input, instruction.clone(), &[0; 32]).expect("the consumer plans it");
-    let (order_bytes, trust_bytes) = (
-        borsh::to_vec(&order).expect("encodes"),
-        borsh::to_vec(&trust).expect("encodes"),
-    );
-    measure(kanon_methods::PULL_CONSUMER_ELF, &input, &plan, |account| {
-        if account.account_id == order_at {
-            order_bytes.clone()
-        } else {
-            trust_bytes.clone()
-        }
-    })
+        Actor::new(order_at, CONSUMER),
+        encoded(&Message::Settle {
+            order_id,
+            payload: v.payload.clone(),
+        }),
+        &[],
+        &[Actor::new(trust_at, CONSUMER)],
+    )
+    .expect("the settlement fills")
 }
 
-fn read_settlement(v: &Vector) -> Phases {
+fn read_settlement(v: &Vector) -> Deliveries {
     use reference_consumer_aggregator_read::{
-        order_address, price_account_address, source_address, try_plan, Instruction, OrderAccount,
-        PriceSource,
+        order_address, price_account_address, source_address, Message, OrderAccount, PriceSource,
     };
 
     let order_id = [0x0D; 32];
@@ -334,54 +343,36 @@ fn read_settlement(v: &Vector) -> Phases {
         limit_price_q64: 1,
         filled: false,
     };
-    let order_at = order_address(&PROGRAM, &order_id);
-    let source_at = source_address(&PROGRAM, &source.feed_id);
-    let instruction = Instruction::Settle {
-        order_id,
-        order: order.clone(),
-        source: source.clone(),
-        observed_ms: v.timestamp_ms,
-    };
-    let input = plan_input(
-        PROGRAM,
-        vec![
-            meta(PROGRAM, order_at),
-            meta(PROGRAM, source_at),
-            meta(
-                AGGREGATOR,
-                price_account_address(&AGGREGATOR, &source.feed_id),
-            ),
-        ],
-        borsh::to_vec(&instruction).expect("encodes"),
-    );
-    let plan = try_plan(&input, instruction.clone(), &[0; 32]).expect("the consumer plans it");
-    let published = borsh::to_vec(&aggregator_program::kanon_idl::OraclePriceAccount {
+    let order_at = order_address(&CONSUMER, &order_id);
+    let source_at = source_address(&CONSUMER, &source.feed_id);
+    let price_at = price_account_address(&AGGREGATOR, &source.feed_id);
+    let published = encoded(&aggregator_program::kanon_idl::OraclePriceAccount {
         base_asset: AccountId::new(source.base_asset),
         quote_asset: AccountId::new(source.quote_asset),
         price: 1 << 64,
         timestamp: v.timestamp_ms,
         source_id: aggregator_program::publish::REDSTONE_SOURCE_ID,
         confidence_interval: 0,
-    })
-    .expect("encodes");
-    let (order_bytes, source_bytes) = (
-        borsh::to_vec(&order).expect("encodes"),
-        borsh::to_vec(&source).expect("encodes"),
-    );
-    measure(
-        kanon_methods::AGGREGATOR_READ_CONSUMER_ELF,
-        &input,
-        &plan,
-        |account| {
-            if account.account_id == order_at {
-                order_bytes.clone()
-            } else if account.account_id == source_at {
-                source_bytes.clone()
-            } else {
-                published.clone()
-            }
-        },
+    });
+    transact(
+        &[
+            (CONSUMER, kanon_methods::AGGREGATOR_READ_CONSUMER_ELF),
+            (AGGREGATOR, kanon_methods::AGGREGATOR_ELF),
+        ],
+        vec![
+            ((CONSUMER, order_at), encoded(&order)),
+            ((CONSUMER, source_at), encoded(&source)),
+            ((AGGREGATOR, price_at), published),
+        ],
+        Actor::new(order_at, CONSUMER),
+        encoded(&Message::Settle { order_id }),
+        &[],
+        &[
+            Actor::new(source_at, CONSUMER),
+            Actor::new(price_at, AGGREGATOR),
+        ],
     )
+    .expect("the settlement fills")
 }
 
 // ---------------------------------------------------------------------------
@@ -389,7 +380,7 @@ fn read_settlement(v: &Vector) -> Phases {
 // ---------------------------------------------------------------------------
 
 /// Every operation `COSTS.md` publishes, measured now.
-fn measured() -> Vec<(&'static str, Phases)> {
+fn measured() -> Vec<(&'static str, Deliveries)> {
     let v = vectors::named("BTC");
     vec![
         (
@@ -410,57 +401,49 @@ fn measured() -> Vec<(&'static str, Phases)> {
     ]
 }
 
-/// What `COSTS.md` publishes, per operation: the plan, then each apply.
-const PUBLISHED: [(&str, u64, &[u64]); 6] = [
-    (
-        "submit, first write, 5 signers",
-        3_063_441,
-        &[15_652, 8_951],
-    ),
-    ("submit, update, 5 signers", 3_063_441, &[15_652, 12_072]),
-    ("submit, update, 3 signers", 1_854_579, &[15_652, 12_072]),
-    ("register a feed", 28_709, &[8_522, 11_696, 7_282]),
-    ("pull settle, 5 signers", 3_071_346, &[14_509, 17_645]),
-    ("aggregator-read settle", 32_860, &[14_492, 13_311, 10_449]),
+/// What `COSTS.md` publishes, per operation: each delivery's cycles, in the
+/// order LEZ runs them.
+const PUBLISHED: [(&str, &[u64]); 6] = [
+    ("submit, first write, 5 signers", &[3_059_609, 12_802]),
+    ("submit, update, 5 signers", &[3_059_609, 16_517]),
+    ("submit, update, 3 signers", &[1_849_595, 16_517]),
+    ("register a feed", &[16_072, 22_161, 19_996, 10_683]),
+    ("pull settle, 5 signers", &[22_464, 3_065_900, 14_202]),
+    ("aggregator-read settle", &[16_260, 24_396, 12_314, 14_061]),
 ];
 
 #[test]
 fn each_operation_costs_what_costs_md_publishes() {
-    for ((name, phases), (published, plan, applies)) in measured().into_iter().zip(PUBLISHED) {
+    for ((name, deliveries), (published, figures)) in measured().into_iter().zip(PUBLISHED) {
         assert_eq!(name, published);
         assert_eq!(
-            (phases.plan, phases.applies.as_slice()),
-            (plan, applies),
-            "{name}: the phases moved; COSTS.md publishes plan {plan} and applies {applies:?}"
+            deliveries.0.as_slice(),
+            figures,
+            "{name}: the deliveries moved; COSTS.md publishes {figures:?}"
         );
     }
 }
 
 #[test]
 fn every_operation_fits_one_transaction_with_room_to_spare() {
-    for (name, phases) in measured() {
+    for (name, deliveries) in measured() {
         assert!(
-            phases.total() < MAX_GAS / 2,
+            deliveries.total() < MAX_GAS / 2,
             "{name} costs {}, more than half of what a transaction may declare",
-            phases.total()
+            deliveries.total()
         );
     }
 }
 
 /// Prints `COSTS.md`'s table: `cargo test --release -p kanon-methods --test
-/// phases -- --nocapture the_phase_table`.
+/// phases -- --nocapture the_delivery_table`.
 #[test]
-fn the_phase_table_is_reproducible() {
-    println!("\n| operation | plan | applies | total |");
-    println!("| --- | ---: | --- | ---: |");
-    for (name, phases) in measured() {
-        let applies: Vec<String> = phases.applies.iter().map(u64::to_string).collect();
-        println!(
-            "| {name} | {} | {} | {} |",
-            phases.plan,
-            applies.join(" + "),
-            phases.total()
-        );
+fn the_delivery_table_is_reproducible() {
+    println!("\n| operation | deliveries | total |");
+    println!("| --- | --- | ---: |");
+    for (name, deliveries) in measured() {
+        let each: Vec<String> = deliveries.0.iter().map(u64::to_string).collect();
+        println!("| {name} | {} | {} |", each.join(" + "), deliveries.total());
     }
 }
 
@@ -472,20 +455,20 @@ fn full_roster_gas() -> u64 {
 
 /// A payload from the largest roster a feed may register, every signer
 /// signing, against a feed registered with that roster.
-fn a_full_roster_submission() -> Phases {
+fn a_full_roster_submission() -> Deliveries {
     a_full_roster_submission_padded_to(0)
 }
 
 /// The same, with unsigned metadata making the payload `len` bytes long, or
 /// none when `len` is 0.
-fn a_full_roster_submission_padded_to(len: usize) -> Phases {
+fn a_full_roster_submission_padded_to(len: usize) -> Deliveries {
     a_roster_submission(verifier_core::feed::MAX_SIGNERS, len)
 }
 
 /// A submission from a roster of `signers`, every one of them signing, with
 /// unsigned metadata making the payload `len` bytes long, or none when `len`
 /// is 0.
-fn a_roster_submission(signers: usize, len: usize) -> Phases {
+fn a_roster_submission(signers: usize, len: usize) -> Deliveries {
     use verifier_core::test_support::{address_of, signing_key, PayloadBuilder};
 
     let timestamp_ms = 1_750_000_000_000;
@@ -522,24 +505,23 @@ fn a_roster_submission(signers: usize, len: usize) -> Phases {
         threshold: u8::try_from(signers.min(3)).expect("fits"),
         paused: false,
     };
-    submission_against(&stored, payload, Some(timestamp_ms - 1))
+    submission_against(&stored, payload, Some(timestamp_ms - 1)).expect("the submission publishes")
 }
 
 #[test]
 fn the_largest_roster_a_feed_may_register_fits_the_gas_a_submission_declares() {
-    let phases = a_full_roster_submission();
+    let deliveries = a_full_roster_submission();
     println!(
-        "full roster ({} signers): plan {}, applies {:?}, total {}",
+        "full roster ({} signers): deliveries {:?}, total {}",
         verifier_core::feed::MAX_SIGNERS,
-        phases.plan,
-        phases.applies,
-        phases.total()
+        deliveries.0,
+        deliveries.total()
     );
     assert!(
-        phases.total() < full_roster_gas() && full_roster_gas() <= MAX_GAS,
+        deliveries.total() < full_roster_gas() && full_roster_gas() <= MAX_GAS,
         "a submission from every signer a feed may register costs {}, against the {} it \
          declares and the {} a transaction may declare at most",
-        phases.total(),
+        deliveries.total(),
         full_roster_gas(),
         MAX_GAS
     );
@@ -549,17 +531,16 @@ fn the_largest_roster_a_feed_may_register_fits_the_gas_a_submission_declares() {
 /// unsigned metadata: the most a submission that verifies can cost.
 #[test]
 fn the_longest_payload_a_full_roster_may_send_fits_as_well() {
-    let phases = a_full_roster_submission_padded_to(verifier_core::decode::MAX_PAYLOAD_BYTES);
+    let deliveries = a_full_roster_submission_padded_to(verifier_core::decode::MAX_PAYLOAD_BYTES);
     println!(
-        "full roster padded to MAX_PAYLOAD_BYTES: plan {}, applies {:?}, total {}",
-        phases.plan,
-        phases.applies,
-        phases.total()
+        "full roster padded to MAX_PAYLOAD_BYTES: deliveries {:?}, total {}",
+        deliveries.0,
+        deliveries.total()
     );
     assert!(
-        phases.total() < full_roster_gas(),
+        deliveries.total() < full_roster_gas(),
         "a full roster padded to MAX_PAYLOAD_BYTES costs {}, over the {} it declares",
-        phases.total(),
+        deliveries.total(),
         full_roster_gas()
     );
 }
@@ -567,54 +548,29 @@ fn the_longest_payload_a_full_roster_may_send_fits_as_well() {
 /// A refusal halts the guest with a non-zero exit rather than panicking, so
 /// LEZ charges it the cycles it ran and not the whole declared limit.
 ///
-/// A roster that leaves out one of the payload's five signers: the plan
-/// recovers packages until it meets the stranger and refuses with
+/// A roster that leaves out one of the payload's five signers: the feed's
+/// actor recovers packages until it meets the stranger and refuses with
 /// `UnauthorisedSigner`. Executed on the product ELF, the run must end in
-/// `Halted(exit_code(code))` -- a panic is an `Err` from the executor, which is
+/// `Halted(exit_code(601))` -- a panic is an `Err` from the executor, which is
 /// what LEZ charges in full.
 #[test]
 fn a_refused_submission_exits_with_its_code_and_pays_for_what_it_ran() {
-    use aggregator_program::{feed_account_id, price_account_id, try_plan, Instruction};
-    use risc0_zkvm::ExitCode;
-
     let v = vectors::named("BTC");
     let mut stored = registration(&v);
     stored.signers.pop();
-    let feed = feed_account_id(&PROGRAM, &stored.feed_id);
-    let price = price_account_id(&PROGRAM, &feed);
-    let instruction = Instruction::SubmitPrice {
-        registration: stored,
-        payload: v.payload.clone(),
+    let Err(Failed::Exited { code, cycles }) = submission_against(&stored, v.payload.clone(), None)
+    else {
+        panic!("a roster missing one of the payload's signers is refused with an exit");
     };
-    let input = plan_input(
-        PROGRAM,
-        vec![meta(PROGRAM, feed), meta(PROGRAM, price)],
-        borsh::to_vec(&instruction).expect("encodes"),
-    );
-    let Err(refusal) = try_plan(&input, instruction, &[0; 32]) else {
-        panic!("a roster missing one of the payload's signers is refused");
-    };
-    let code = refusal.code();
-
-    let mut bytes = to_borsh_frame(&CallKind::Plan);
-    bytes.extend(to_borsh_frame(&input));
-    let env = ExecutorEnv::builder()
-        .write_slice(&bytes)
-        .build()
-        .expect("an executor environment");
-    let session = default_executor()
-        .execute(env, kanon_methods::AGGREGATOR_ELF)
-        .expect("a refusal is an exit, not a panic the executor reports as an error");
-
     assert_eq!(
-        session.exit_code,
-        ExitCode::Halted(u32::from(aggregator_program::exit_code(code))),
-        "refused with {code}"
+        code,
+        u32::from(aggregator_program::exit_code(601)),
+        "refused with UnauthorisedSigner"
     );
+    println!("refused with exit {code} after {cycles} cycles");
     assert!(
-        session.cycles() < kanon_sdk::call::submission_gas(5) / 4,
-        "the refusal ran {} cycles",
-        session.cycles()
+        cycles < kanon_sdk::call::submission_gas(5) / 4,
+        "the refusal ran {cycles} cycles"
     );
 }
 
@@ -657,7 +613,7 @@ fn the_submission_gas_covers_every_roster_a_feed_may_register() {
     );
 }
 
-/// The base fee per unit of gas, execution and storage alike, at a fresh v0.3
+/// The base fee per unit of gas, execution and storage alike, at a fresh
 /// chain: `fee_core::market::BASE_FEE_EXEC_MIN`. It moves by up to an eighth a
 /// block with demand and never falls below this, so a figure at this fee is a
 /// floor, not an estimate.
@@ -685,7 +641,7 @@ const SUBMISSIONS_PER_DAY: u64 = submissions_per_day(HEARTBEAT_MS);
 /// recovery each.
 const PRECOMPILE_CALL_COSTS: [u64; 3] = [0, 1_000, 10_000];
 
-/// `COSTS.md`'s summary, computed here from the measured phase table and
+/// `COSTS.md`'s summary, computed here from the measured delivery table and
 /// printed, so no figure in it is typed by hand: `cargo test --release -p
 /// kanon-methods --test phases -- --nocapture the_cost_summary`. Pinned, so a
 /// figure that moves fails here as well as in the table it comes from.
@@ -704,11 +660,10 @@ fn the_cost_summary_is_reproducible() {
     let pull = total("pull settle, 5 signers");
     let read = total("aggregator-read settle");
 
-    // Storage gas is the transaction's bytes; the instruction is most of them
-    // and the whole of what grows, so it is the floor stated.
+    // Storage gas is the transaction's bytes; the message is most of them and
+    // the whole of what grows, so it is the floor stated.
     let calldata = u64::try_from(
-        borsh::to_vec(&aggregator_program::Instruction::SubmitPrice {
-            registration: registration(&v),
+        borsh::to_vec(&aggregator_program::Message::SubmitPrice {
             payload: v.payload.clone(),
         })
         .expect("encodes")
@@ -765,12 +720,12 @@ fn the_cost_summary_is_reproducible() {
         share_bps % 100
     );
 
-    assert_eq!(share_bps, 9_738);
-    assert_eq!(calldata, 940);
-    assert_eq!(per_submission, 24_736_840);
+    assert_eq!(share_bps, 9_785);
+    assert_eq!(calldata, 729);
+    assert_eq!(per_submission, 24_614_840);
     assert_eq!(SUBMISSIONS_PER_DAY, 514);
-    assert_eq!(per_day, 12_714_735_760);
-    assert_eq!(short_per_day, 71_242_099_200);
+    assert_eq!(per_day, 12_652_027_760);
+    assert_eq!(short_per_day, 70_890_739_200);
     assert_eq!(times_tenths, 56);
-    assert_eq!(ratios, [381, 339, 170, 332, 300, 160]);
+    assert_eq!(ratios, [466, 405, 185, 336, 303, 161]);
 }

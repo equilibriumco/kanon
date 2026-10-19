@@ -105,8 +105,10 @@ which to do.
 
 3. After the next block, `kanon dry-run BTC --gateway ...` says `verified yes`.
 
-A submission in flight during the rotation is refused with 107 and charged what
-it ran; the relayer reads the new registration next round.
+A submission in flight during the rotation is verified against the new roster
+when it executes: it lands if its packages satisfy that roster, and is otherwise
+refused (601 or 602) and charged what it ran. The relayer reads the new
+registration next round.
 
 ### Pause and resume a feed
 
@@ -247,7 +249,6 @@ sequencer's log, as `kanon:<code> <cause>`:
 | --- | --- | --- |
 | 103 | the feed is paused | nothing, or unpause |
 | 106 | the feed is retired | remove it from the relayer, or register it again |
-| 107 | the registration changed between read and execution | nothing: the next round reads the new one |
 | 601 | a package from a signer the feed does not know | rotate the roster |
 | 602 | fewer signers than the threshold | RedStone published too few this round; it recovers |
 | 703 | not newer than the published price | nothing: another submission landed first |

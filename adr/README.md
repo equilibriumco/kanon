@@ -63,6 +63,7 @@ they describe the design being proposed for acceptance.
 | [M3-09:01](unnumbered-M3-09-the-precompile-delta-is-a-function-not-a-figure.md) | The precompile delta is a function, not a figure | accepted, unnumbered |
 | [M3-10:01](unnumbered-M3-10-a-transaction-is-not-its-body.md) | A transaction is not its body, and the difference is measured | accepted, unnumbered |
 | [M5-00:01](unnumbered-M5-00-kanon-on-lez-v0-3.md) | Kanon on LEZ v0.3 | accepted, unnumbered |
+| [M5-00:02](unnumbered-M5-00-kanon-on-lez-0-4.md) | Kanon on LEZ 0.4 | accepted, unnumbered |
 
 ## How they fit together
 

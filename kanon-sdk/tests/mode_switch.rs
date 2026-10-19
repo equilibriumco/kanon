@@ -33,7 +33,7 @@ const DATA_SERVICE: &str = "redstone-primary-prod";
 enum Mode<'a> {
     /// Verify the payload now.
     Pull,
-    /// Read what the aggregator published: its shard of the price account.
+    /// Read what the aggregator published: its state on the price account.
     Push(&'a [u8]),
 }
 
@@ -56,7 +56,7 @@ fn price_for(feed: &Feed<'_>, payload: &[u8], clock_data: &[u8], mode: Mode<'_>)
             push::read_price(
                 &OURS,
                 feed,
-                &push::price_selector(&OURS, feed.feed_id),
+                &push::price_actor(&OURS, feed.feed_id),
                 shard,
                 &clock,
             )

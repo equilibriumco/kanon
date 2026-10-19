@@ -1,14 +1,14 @@
 //! Push mode: submit a payload, and read what the aggregator published.
 //!
-//! Submitting is [`crate::call::submit_price`], which builds the call from the
-//! feed's stored registration ([`registration`] reads it). This module is the
-//! other half too — turning the shard the chain hands back into a [`Price`],
-//! with every check a consumer owes before believing it.
+//! Submitting is [`crate::call::submit_price`]. This module is the other half
+//! — turning the state the chain hands back into a [`Price`], with every check
+//! a consumer owes before believing it — and reads a feed's registration
+//! ([`registration`]), which a submitter sizes its gas from.
 //!
-//! On LEZ v0.3 an account holds one shard per program, and a caller asks the
-//! sequencer for one (`getAccountView` with a shard selector). The price is the
-//! aggregator's shard of the price account, which only the aggregator can have
-//! written, so v0.2's owner check is the selector check here.
+//! On LEZ 0.4 an account holds one state per program, its actors, and a caller
+//! asks the sequencer for one (`getAccountView` with an [`Actor`]). The price
+//! is the aggregator's actor state on the price account, which only the
+//! aggregator can have written, so v0.2's owner check is the actor check here.
 //!
 //! # Why this exists when reference consumer A already reads a price
 //!
@@ -18,8 +18,8 @@
 //! sequence for a caller off-chain, holding what an RPC returns.
 //!
 //! The two are checked against each other rather than trusted to agree:
-//! `tests/agrees_with_the_reference_consumer.rs` drives both over one shard and
-//! requires the same answer on every cause they share. They share fewer on
+//! `tests/agrees_with_the_reference_consumer.rs` drives both over one state and
+//! requires the same answer on every cause they share. They share fewer since
 //! v0.3: a program never sees a clock, so staleness is the chain's to refuse
 //! there and this crate's to report here.
 
@@ -28,7 +28,7 @@ use aggregator_program::publish::REDSTONE_SOURCE_ID;
 use aggregator_program::{feed_account_id, price_account_id_for_feed, FeedAccount, FeedState};
 use borsh::BorshDeserialize;
 use kanon_clock::LezClock;
-use lee_core::account::{AccountId, ProgramShardSelector};
+use lee_core::account::{AccountId, Actor};
 use verifier_core::feed::MAX_AHEAD_MS;
 
 use crate::feed::{Feed, Price};
@@ -39,13 +39,13 @@ use crate::feed::{Feed, Price};
 /// the end of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadError {
-    /// Not the aggregator's shard of the address this feed's price account
+    /// Not the aggregator's actor on the address this feed's price account
     /// derives to.
     ///
     /// Checked first, and it is the check that matters most: everything below
-    /// says what a shard *contains*, and this says it is the right one.
+    /// says what a state *contains*, and this says it is the right one.
     WrongAccount,
-    /// The shard is empty, so this feed has never published.
+    /// The state is empty, so this feed has never published.
     Unavailable,
     /// The bytes are not a canonical price account.
     Undecodable,
@@ -69,20 +69,21 @@ pub enum ReadError {
     },
 }
 
-/// Where a feed's price lives: the aggregator's shard of its price account, as
+/// Where a feed's price lives: the aggregator's actor on its price account, as
 /// a caller asks the sequencer for it.
 #[must_use]
-pub fn price_selector(program: &AccountId, feed_id: &[u8; 32]) -> ProgramShardSelector {
-    ProgramShardSelector::new(price_account_id_for_feed(program, feed_id), *program)
+pub fn price_actor(program: &AccountId, feed_id: &[u8; 32]) -> Actor {
+    Actor::new(price_account_id_for_feed(program, feed_id), *program)
 }
 
-/// Where a feed's registration lives: the aggregator's shard of its feed account.
+/// Where a feed's registration lives: the aggregator's actor on its feed
+/// account.
 #[must_use]
-pub fn feed_selector(program: &AccountId, feed_id: &[u8; 32]) -> ProgramShardSelector {
-    ProgramShardSelector::new(feed_account_id(program, feed_id), *program)
+pub fn feed_actor(program: &AccountId, feed_id: &[u8; 32]) -> Actor {
+    Actor::new(feed_account_id(program, feed_id), *program)
 }
 
-/// Why a feed account's shard is not a registration a submission can carry.
+/// Why a feed's state is not a live registration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegistrationError {
     /// Nothing is registered.
@@ -93,23 +94,23 @@ pub enum RegistrationError {
     Undecodable,
 }
 
-/// The registration a submission has to carry, from the shard
-/// [`feed_selector`] names.
+/// A feed's live registration, from the state [`feed_actor`] names: what a
+/// submitter sizes its gas from, and what a reader checks a price against.
 ///
 /// # Errors
 ///
-/// [`RegistrationError`] when the shard holds no live registration.
-pub fn registration(shard: &[u8]) -> Result<FeedAccount, RegistrationError> {
-    match FeedState::read(shard).map_err(|_| RegistrationError::Undecodable)? {
+/// [`RegistrationError`] when the state holds no live registration.
+pub fn registration(state: &[u8]) -> Result<FeedAccount, RegistrationError> {
+    match FeedState::read(state).map_err(|_| RegistrationError::Undecodable)? {
         FeedState::Unregistered => Err(RegistrationError::Unregistered),
         FeedState::Retired => Err(RegistrationError::Retired),
         FeedState::Registered(feed) => Ok(feed),
     }
 }
 
-/// Turns the shard the chain returned into a price.
+/// Turns the state the chain returned into a price.
 ///
-/// `selector` and `shard` are what the caller asked for and got back; `clock`
+/// `actor` and `state` are what the caller asked for and got back; `clock`
 /// is the chain's time, which a caller reads from the pinned clock account
 /// (ADR 13) rather than from its own machine.
 ///
@@ -119,19 +120,19 @@ pub fn registration(shard: &[u8]) -> Result<FeedAccount, RegistrationError> {
 pub fn read_price(
     program: &AccountId,
     feed: &Feed<'_>,
-    selector: &ProgramShardSelector,
-    shard: &[u8],
+    actor: &Actor,
+    state: &[u8],
     clock: &LezClock,
 ) -> Result<Price, ReadError> {
-    if *selector != price_selector(program, feed.feed_id) {
+    if *actor != price_actor(program, feed.feed_id) {
         return Err(ReadError::WrongAccount);
     }
-    if shard.is_empty() {
+    if state.is_empty() {
         return Err(ReadError::Unavailable);
     }
 
     let published =
-        OraclePriceAccount::try_from_slice(shard).map_err(|_| ReadError::Undecodable)?;
+        OraclePriceAccount::try_from_slice(state).map_err(|_| ReadError::Undecodable)?;
 
     if published.source_id != REDSTONE_SOURCE_ID {
         return Err(ReadError::NotRedStone);

@@ -53,7 +53,7 @@ feeds with consecutive nonces, 30 submissions in all, and held every feed on
 the 16 polls in between; nothing was dropped, warned about or refused, and the signing
 account's nonce moved from 7 to 37. Its balance watch read the account every
 poll, and each round cost between 129,275,948 and 129,616,739 base units: about
-25.9 million a submission, against `COSTS.md`'s 24,736,840 for BTC at the
+25.9 million a submission, against the 24,736,840 `COSTS.md` published on v0.3 for BTC at the
 minimum base fee. Afterwards `kanon freshness BTC ETH SOL XMR ZEC` reported all
 five fresh; `kanon dry-run BTC` had verified the live payload against the
 registered roster with 5 of 5 signers before it started.

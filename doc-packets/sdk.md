@@ -147,19 +147,19 @@ takes them from an account it owns and governs itself, never from the payload.
    sending.
 
 Out of scope: rosters over twelve signers, and the SPEL extensions that add
-either mode's instructions to a program. Those wait for SPEL to support LEZ
-v0.3.
+either mode's instructions to a program. SPEL does not support LEZ 0.4 yet.
 
 ### 7. Additional context
 
 - **Existing docs or specs:** `README.md` (*Using Kanon*, step 7),
   `reference-consumers/*/src/program.rs`, `COSTS.md`,
-  `MANIPULATION-ANALYSIS.md`, ADR M5-00:01.
+  `MANIPULATION-ANALYSIS.md`, ADR M5-00:02.
 - **Estimated time to complete:** minutes once `cli.md`'s chain is up.
 - **Security notes:** a consumer that takes its roster or its pair from the
   transaction rather than from state it controls verifies nothing: the payload
-  would vouch for itself. Both reference consumers hold the claim in the
-  instruction to the state they store, and refuse anything else.
+  would vouch for itself. Neither reference consumer takes either from a
+  transaction: each reads them from its own state, and accepts each internal
+  message only from the actor that sends it.
 
 ## Recommended consumer pattern
 
@@ -174,60 +174,68 @@ holds a limit order and fills it only on a price it can vouch for.
    the program acts on it.
 3. **Refuse on unavailable.** No published price, an undecodable account, or a
    payload that does not verify are errors, never a zero price or a no-op.
-4. **Bind what you read to where it came from.** In push, the aggregator's
-   *shard* of the price account the feed derives, read with `Plan::inspect`:
-   the shard is what makes the bytes the aggregator's. In pull, the consumer's
-   own trust account, with the roster the transaction claims held to it.
+4. **Bind what you read to where it came from.** In push, ask the aggregator's
+   actor on the price account the feed derives, under the aggregator your own
+   state names: on LEZ 0.4 a program cannot read another's state, so the
+   aggregator asserts the price for you (`AssertPrice`), and only its actor
+   could have written what it asserts about. In pull, verify against your own
+   trust account's roster, in that account's own actor.
 
 Push, from `reference-consumers/aggregator-read/src/program.rs`:
 
 ```rust
-// The address and the shard together: the account the source's aggregator
-// derives for the feed, in that aggregator's shard, which nobody but the
-// aggregator can have written.
-is(&price, &registered.aggregator,
-   price_account_address(&registered.aggregator, &claimed.feed_id),
-   SettleError::Read(ReadError::WrongAccount))?;
-plan.inspect(&price, registered.aggregator, &Effect::PriceReaches {
-    base_asset: registered.base_asset,
-    quote_asset: registered.quote_asset,
-    observed_ms,
-    limit: claimed.limit_price_q64,
-});
-plan.timestamp_window(
-    TimestampValidityWindow::try_from(fresh_while(observed_ms, registered.max_age_ms))
-        .expect("a registered window is nonzero"),
+let aggregator = Actor::new(
+    price_account_address(&registered.aggregator, &order.feed_id),
+    registered.aggregator,
 );
+Ok(Response::keep_state()
+    .send_sync(
+        aggregator,
+        &AssertPrice {
+            variant: ASSERT_PRICE,
+            base_asset: registered.base_asset,  // the pair your authority wrote down
+            quote_asset: registered.quote_asset,
+            at_least_q64: order.limit_price_q64,
+            max_age_ms: registered.max_age_ms,  // your window; the aggregator states it
+        },
+    )
+    .send_sync(
+        Actor::new(order_address(&program, &order_id), program),
+        &Message::Fill,
+    ))
 ```
 
 Pull, from `reference-consumers/pull/src/program.rs`:
 
 ```rust
 let AsSigned { verified, fresh } = verify_price_as_signed(
-    &payload,
-    &config,          // from the consumer's own FeedTrust, held to what is stored
-    &pull_lib::AssetPair::new(claimed.base_asset, claimed.quote_asset),
+    payload,
+    &config,          // from this trust account's own state
+    &pull_lib::AssetPair::new(order.base_asset, order.quote_asset),
     &InProgramBackend::new(),
 )
 .map_err(SettleError::Verify)?;
-plan.timestamp_window(
-    TimestampValidityWindow::try_from(fresh)
-        .expect("max_age_ms > 0, which the configuration check above holds"),
-);
+// ... then, once the price reaches the limit:
+Ok(Response::keep_state()
+    .send_sync(Actor::new(order_address(&program, &order_id), program), &Message::Fill)
+    .timestamp_window(
+        TimestampValidityWindow::try_from(fresh)
+            .expect("max_age_ms > 0, which the configuration check above holds"),
+    ))
 ```
 
 ## Push or pull: what each costs
 
-Gas on LEZ v0.3 is cycles, one for one. Measured, five signers, the BTC capture
+Gas on LEZ 0.4 is cycles, one for one. Measured, five signers, the BTC capture
 (`COSTS.md`):
 
 | operation | gas | who pays |
 | --- | ---: | --- |
-| a push consumer's settlement (aggregator-read) | 71,112 | the consumer, per read |
-| a pull consumer's settlement (verifies five signatures) | 3,103,500 | the consumer, per read |
-| a push update (the aggregator, five signers) | 3,091,165 | the relayer, per update |
+| a push consumer's settlement (aggregator-read) | 67,031 | the consumer, per read |
+| a pull consumer's settlement (verifies five signatures) | 3,102,566 | the consumer, per read |
+| a push update (the aggregator, five signers) | 3,076,126 | the relayer, per update |
 
-A push read costs about 1/44 of a pull read, because it verifies nothing: the
+A push read costs about 1/46 of a pull read, because it verifies nothing: the
 aggregator verified once, when it published. Most of a pull read is signature
 recovery, about 605,000 gas per signer the payload carries.
 
@@ -242,18 +250,18 @@ there is no aggregator to depend on. Each read pays its own verification,
 about 3.1M gas at five signers, so it suits occasional, high-value actions:
 settling an order, not reading every block.
 
-For a feed read R times per update, push costs the readers R × 71,112 and the
-relayer 3,091,165; pull costs the readers R × 3,103,500. Pull is cheaper in
-total only while R < 1.02 -- a feed read about once per update or less. The
+For a feed read R times per update, push costs the readers R × 67,031 and the
+relayer 3,076,126; pull costs the readers R × 3,102,566. Pull is cheaper in
+total only while R < 1.01 -- a feed read about once per update or less. The
 case for pull is freshness and independence, not cost.
 
 **Against a chain with the primitives** (`COSTS.md`, M5-07). Signature recovery
-and keccak256 are 97.38% of a push update on LEZ, because LEZ has no host
+and keccak256 are 97.85% of a push update on LEZ, because LEZ has no host
 primitive for either and the program computes both. On Ethereum, `ecrecover` is
 a 3,000-gas precompile, and RFP-020 puts RedStone's EVM verification at 50,000
 to 100,000 gas, so five recoveries alone are 30% of a 50,000-gas verification and
 15% of a 100,000-gas one, keccak256 left out on that side -- cited, not measured
 here. Gas on the two chains is not the same unit; only the shares compare. A
 native primitive would change the choice above: at 1,000 gas a call, a pull
-read falls from 3,103,500 to 103,260 (30.0x), and pull stays the cheaper mode
-while R < 2.83.
+read falls from 3,102,566 to 102,326 (30.3x), and pull stays the cheaper mode
+while R < 2.15.
