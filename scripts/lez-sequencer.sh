@@ -72,8 +72,10 @@ readonly RUNTIME="${KANON_SEQUENCER_RUNTIME:-container}"
 # than carrying a second copy to keep in step.
 # 3: libpcsclite1 joined the apt list, after a format-2 image that could not
 # start was left in the runners' local docker. 4: the binary is built with
-# `prove`, so a format-3 image's payload is not one to reuse.
-readonly IMAGE_FORMAT=4
+# `prove`, so a format-3 image's payload is not one to reuse. 5: a format-4
+# image went out with the old binary before the forced rebuild replaced it,
+# and a runner that pulled it would keep it at 4.
+readonly IMAGE_FORMAT=5
 # The label it is stamped as, on both sides.
 readonly FORMAT_LABEL=co.equilibrium.kanon.image-format
 # Marks a container this script started, so a name collision with something
