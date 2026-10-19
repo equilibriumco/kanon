@@ -10,7 +10,10 @@
 //! that reads every one. @diogofriggo on #126.
 //!
 //! The scope is the script's: every committed `Cargo.lock` but `m0/`'s, which
-//! pins the LEZ its published figures were measured against on purpose.
+//! pins the LEZ its published figures were measured against on purpose. The
+//! nix flakes pin LEZ a third time, for the module's build, and are held to the
+//! same revision: the move to `f6afdd28` missed them, and CI only said so from
+//! inside a nix evaluation in two jobs.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
@@ -84,6 +87,39 @@ fn scaffold_toml_pins_the_revision_the_lockfiles_resolve() {
         .and_then(|rest| rest.strip_suffix('"'))
         .expect("a LEZ pin");
     assert_eq!(resolved, BTreeSet::from([pin.to_owned()]));
+}
+
+#[test]
+fn every_flake_pins_the_revision_the_lockfiles_resolve() {
+    let root = std::fs::read_to_string(repo_root().join("Cargo.lock")).expect("the root lockfile");
+    let resolved = lez_revisions(&root);
+    let out = Command::new("git")
+        .args(["ls-files", "--", "*flake.lock"])
+        .current_dir(repo_root())
+        .output()
+        .expect("git runs");
+    let flakes = String::from_utf8(out.stdout).expect("utf-8 paths");
+    let mut seen = 0;
+    for path in flakes.lines().filter(|path| !path.starts_with("m0/")) {
+        let lock: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(repo_root().join(path)).expect("readable"),
+        )
+        .expect("a flake lock is JSON");
+        for (name, node) in lock["nodes"].as_object().expect("nodes") {
+            for half in ["locked", "original"] {
+                let pin = &node[half];
+                if pin["repo"] == "logos-execution-zone" {
+                    seen += 1;
+                    let rev = pin["rev"].as_str().unwrap_or("<none>").to_owned();
+                    assert!(
+                        resolved.contains(&rev),
+                        "{path}'s {name} ({half}) pins LEZ {rev}; the lockfiles resolve {resolved:?}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(seen > 0, "no flake pins LEZ, so this checks nothing");
 }
 
 #[test]

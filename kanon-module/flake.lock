@@ -595,17 +595,17 @@
     "lez-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1790727166,
-        "narHash": "sha256-TdYNTXr7tLwq0j7eac8shLcrkDUO7L4TOebhSbbg+p0=",
+        "lastModified": 1792282430,
+        "narHash": "sha256-6CgUqVM+xQYVI4ZTx7nYJtZIc7MRj5fZ5hSEpXSADTs=",
         "owner": "logos-blockchain",
         "repo": "logos-execution-zone",
-        "rev": "db66590ab821a4e142c211017a3866d007f6fa77",
+        "rev": "f6afdd285d274b3406b93877b16d85fd849c2df3",
         "type": "github"
       },
       "original": {
         "owner": "logos-blockchain",
         "repo": "logos-execution-zone",
-        "rev": "db66590ab821a4e142c211017a3866d007f6fa77",
+        "rev": "f6afdd285d274b3406b93877b16d85fd849c2df3",
         "type": "github"
       }
     },
