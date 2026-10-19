@@ -121,8 +121,9 @@ impl From<SourceError> for OpenError {
 ///
 /// Reserved: 1405 (an order too large for an account, which 0.4 has no cap
 /// for), 1406 (a price below the limit, which on 0.4 is the aggregator's
-/// refusal of this consumer's assertion, 1104) and 1409 (v0.3's stale claimed
-/// order).
+/// refusal of this consumer's assertion -- the *aggregator's* 1104, logged as
+/// `kanon:1104`, not this program's own 1104, `read:1104`, a source change sent
+/// by anything but its config) and 1409 (v0.3's stale claimed order).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettleError {
     /// No order is open at this id's address.
