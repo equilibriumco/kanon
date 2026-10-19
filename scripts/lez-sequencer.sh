@@ -71,8 +71,9 @@ readonly RUNTIME="${KANON_SEQUENCER_RUNTIME:-container}"
 # revision, so `lez-sequencer-image.yml` stamps what this file asks for rather
 # than carrying a second copy to keep in step.
 # 3: libpcsclite1 joined the apt list, after a format-2 image that could not
-# start was left in the runners' local docker.
-readonly IMAGE_FORMAT=3
+# start was left in the runners' local docker. 4: the binary is built with
+# `prove`, so a format-3 image's payload is not one to reuse.
+readonly IMAGE_FORMAT=4
 # The label it is stamped as, on both sides.
 readonly FORMAT_LABEL=co.equilibrium.kanon.image-format
 # Marks a container this script started, so a name collision with something
@@ -224,8 +225,13 @@ cmd_build() {
   log "building sequencer_service (first build takes minutes)"
   # `standalone` replaces the Bedrock connection with LEZ's own mock, which is
   # what "a sequencer in standalone mode" means from LEZ 0.4 on: no Bedrock
-  # node to start, resolve or wait for.
-  ( cd "$dir" && cargo build --release --features standalone -p sequencer_service --bin sequencer_service )
+  # node to start, resolve or wait for. `prove` links risc0's executor in
+  # process, as LEZ's own Dockerfile builds it; without it every execution,
+  # genesis included, spawns an `r0vm` the image does not carry, and the
+  # sequencer dies at genesis with "No such file or directory". The image
+  # workflow reuses a published binary across format bumps, so a change to
+  # these features needs that workflow dispatched with `force`.
+  ( cd "$dir" && cargo build --release --features standalone,prove -p sequencer_service --bin sequencer_service )
   log "built $dir/target/release/sequencer_service"
 }
 
