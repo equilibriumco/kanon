@@ -41,9 +41,9 @@
 #[path = "support/chain.rs"]
 mod chain;
 use chain::{account_of, chain_now_ms, decode, deploy, fresh_key, fund, send, shard_when};
-use lee_core::account::{AccountId, ProgramShardSelector};
+use lee_core::account::{AccountId, Actor};
 use reference_consumer_pull::{
-    config_address, order_address, trust_address, ConfigAccount, FeedTrust, Instruction,
+    config_address, order_address, trust_address, AuthorityCall, ConfigAccount, FeedTrust, Message,
     OrderAccount,
 };
 use verifier_core::test_support::{address_of, signing_key, PayloadBuilder};
@@ -134,38 +134,29 @@ fn addresses_of(roster: [u8; 3]) -> Vec<[u8; 20]> {
         .collect()
 }
 
-fn ours(program: AccountId, account: AccountId) -> ProgramShardSelector {
-    ProgramShardSelector::new(account, program)
+fn ours(program: AccountId, account: AccountId) -> Actor {
+    Actor::new(account, program)
 }
 
-fn signer(key: &[u8; 32]) -> ProgramShardSelector {
-    ProgramShardSelector::native_balance(account_of(key))
-}
-
-async fn send_instruction(
-    program: AccountId,
-    accounts: Vec<ProgramShardSelector>,
-    instruction: &Instruction,
-    key: &[u8; 32],
-) {
+/// An authority call, through the authority's own actor, the authority
+/// signing and paying, declaring the config and the feed's trust it reaches.
+async fn govern(program: AccountId, call: AuthorityCall) {
+    let mut actors = vec![ours(program, config_address(&program))];
+    if let Some(feed_id) = call.feed_id() {
+        actors.push(ours(program, trust_address(&program, feed_id)));
+    }
     send(
-        program,
-        accounts,
-        borsh::to_vec(instruction).expect("the instruction encodes"),
-        &[*key],
+        ours(program, account_of(&TEST_AUTHORITY_KEY)),
+        borsh::to_vec(&Message::Authority(call)).expect("the message encodes"),
+        actors,
+        &[TEST_AUTHORITY_KEY],
     )
     .await;
 }
 
 async fn establish_the_authority(program: AccountId) {
     let config = config_address(&program);
-    send_instruction(
-        program,
-        vec![ours(program, config), signer(&TEST_AUTHORITY_KEY)],
-        &Instruction::EstablishAuthority,
-        &TEST_AUTHORITY_KEY,
-    )
-    .await;
+    govern(program, AuthorityCall::EstablishAuthority).await;
     let held: ConfigAccount =
         shard_when(program, config, "the authority is established", decode).await;
     assert_eq!(
@@ -176,15 +167,6 @@ async fn establish_the_authority(program: AccountId) {
         },
         "the config account holds an authority other than the genesis key this build carries"
     );
-}
-
-/// The trust accounts the three trust instructions take, the authority signing.
-fn trust_accounts(program: AccountId) -> Vec<ProgramShardSelector> {
-    vec![
-        ours(program, trust_address(&program, &feed_id())),
-        signer(&TEST_AUTHORITY_KEY),
-        ours(program, config_address(&program)),
-    ]
 }
 
 /// Waits for the feed's trust to hold `roster`, and returns it as stored.
@@ -205,14 +187,9 @@ async fn trust_holding(program: AccountId, roster: [u8; 3]) -> FeedTrust {
 /// Opens an order at `limit`, and returns it as stored.
 async fn open_an_order(program: AccountId, order_id: [u8; 32], limit: u128) -> OrderAccount {
     let address = order_address(&program, &order_id);
-    send_instruction(
-        program,
-        vec![
-            ours(program, address),
-            signer(&TEST_OWNER_KEY),
-            ours(program, trust_address(&program, &feed_id())),
-        ],
-        &Instruction::OpenOrder {
+    send(
+        ours(program, account_of(&TEST_OWNER_KEY)),
+        borsh::to_vec(&Message::OpenOrder {
             order_id,
             feed_id: feed_id(),
             base_asset: BASE_ASSET,
@@ -220,8 +197,13 @@ async fn open_an_order(program: AccountId, order_id: [u8; 32], limit: u128) -> O
             decimals: DECIMALS,
             max_age_ms: MAX_AGE_MS,
             limit_price_q64: limit,
-        },
-        &TEST_OWNER_KEY,
+        })
+        .expect("the message encodes"),
+        vec![
+            ours(program, trust_address(&program, &feed_id())),
+            ours(program, address),
+        ],
+        &[TEST_OWNER_KEY],
     )
     .await;
     let opened: OrderAccount = shard_when(program, address, "the order is open", decode).await;
@@ -233,31 +215,21 @@ async fn open_an_order(program: AccountId, order_id: [u8; 32], limit: u128) -> O
     opened
 }
 
-/// Settles `order` with a payload `roster` signed now, carrying the order and
-/// the trust as stored, and returns the order once it has filled.
-async fn settle(
-    program: AccountId,
-    order_id: [u8; 32],
-    order: &OrderAccount,
-    trust: &FeedTrust,
-    roster: [u8; 3],
-) -> OrderAccount {
+/// Settles the order at `order_id` with a payload `roster` signed now, and
+/// returns the order once it has filled.
+async fn settle(program: AccountId, order_id: [u8; 32], roster: [u8; 3]) -> OrderAccount {
     let address = order_address(&program, &order_id);
     let round = chain_now_ms().await;
-    // Permissionless: the owner pays, and co-signs without joining the accounts.
-    send_instruction(
-        program,
-        vec![
-            ours(program, address),
-            ours(program, trust_address(&program, &feed_id())),
-        ],
-        &Instruction::Settle {
+    // Permissionless: the owner pays, and is not otherwise involved.
+    send(
+        ours(program, address),
+        borsh::to_vec(&Message::Settle {
             order_id,
-            order: order.clone(),
-            trust: trust.clone(),
             payload: signed_payload(roster, round, MARKET_VALUE),
-        },
-        &TEST_OWNER_KEY,
+        })
+        .expect("the message encodes"),
+        vec![ours(program, trust_address(&program, &feed_id()))],
+        &[TEST_OWNER_KEY],
     )
     .await;
     shard_when(program, address, "the order is filled", |shard| {
@@ -274,19 +246,13 @@ async fn settle(
 async fn the_pull_path_verifies_and_settles_across_a_real_sequencer() {
     require_a_configured_build();
     let program = deploy(kanon_methods::PULL_CONSUMER_ELF, &fresh_key()).await;
-    fund(
-        &chain::GENESIS_PAYER,
-        account_of(&TEST_AUTHORITY_KEY),
-        FUNDING,
-    )
-    .await;
-    fund(&chain::GENESIS_PAYER, account_of(&TEST_OWNER_KEY), FUNDING).await;
+    fund(&chain::GENESIS_PAYER, &TEST_AUTHORITY_KEY, FUNDING).await;
+    fund(&chain::GENESIS_PAYER, &TEST_OWNER_KEY, FUNDING).await;
 
     establish_the_authority(program).await;
-    send_instruction(
+    govern(
         program,
-        trust_accounts(program),
-        &Instruction::RegisterFeedTrust {
+        AuthorityCall::RegisterFeedTrust {
             trust: FeedTrust {
                 data_service_id: DATA_SERVICE_ID.to_owned(),
                 feed_id: feed_id(),
@@ -298,10 +264,9 @@ async fn the_pull_path_verifies_and_settles_across_a_real_sequencer() {
                 threshold: THRESHOLD,
             },
         },
-        &TEST_AUTHORITY_KEY,
     )
     .await;
-    let first_trust = trust_holding(program, FIRST_ROSTER).await;
+    trust_holding(program, FIRST_ROSTER).await;
 
     let mut first_id = [0u8; 32];
     first_id[0] = 1;
@@ -311,7 +276,7 @@ async fn the_pull_path_verifies_and_settles_across_a_real_sequencer() {
     // registered, timestamped at the chain's own clock. Nothing the aggregator
     // wrote is read, and no account of the aggregator's is named.
     let first = open_an_order(program, first_id, q64(MARKET_VALUE)).await;
-    let filled = settle(program, first_id, &first, &first_trust, FIRST_ROSTER).await;
+    let filled = settle(program, first_id, FIRST_ROSTER).await;
     assert_eq!(
         filled,
         OrderAccount {
@@ -324,18 +289,16 @@ async fn the_pull_path_verifies_and_settles_across_a_real_sequencer() {
     // The roster is the consumer's own and it moves. A disjoint set means a
     // payload the first roster signed can no longer meet the threshold, so an
     // order settled after this could only have been filled under the new one.
-    send_instruction(
+    govern(
         program,
-        trust_accounts(program),
-        &Instruction::RotateSigners {
+        AuthorityCall::RotateSigners {
             feed_id: feed_id(),
             signers: addresses_of(SECOND_ROSTER),
             threshold: THRESHOLD,
         },
-        &TEST_AUTHORITY_KEY,
     )
     .await;
-    let second_trust = trust_holding(program, SECOND_ROSTER).await;
-    let second = open_an_order(program, second_id, q64(MARKET_VALUE)).await;
-    settle(program, second_id, &second, &second_trust, SECOND_ROSTER).await;
+    trust_holding(program, SECOND_ROSTER).await;
+    open_an_order(program, second_id, q64(MARKET_VALUE)).await;
+    settle(program, second_id, SECOND_ROSTER).await;
 }

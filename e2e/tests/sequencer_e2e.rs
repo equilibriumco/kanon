@@ -63,7 +63,7 @@ mod chain;
 #[path = "support/gateway.rs"]
 mod gateway;
 use chain::{
-    account_of, chain_now_ms, chain_now_past, decode, deploy, fresh_key, fund, send, shard_now,
+    account_of, chain_now_ms, chain_now_past, decode, deploy, fresh_key, fund, shard_now,
     shard_when, GENESIS_PAYER,
 };
 use lee_core::account::AccountId;
@@ -268,7 +268,7 @@ struct Deployment {
 async fn deploy_the_aggregator() -> Deployment {
     let program = deploy(kanon_methods::AGGREGATOR_ELF, &fresh_key()).await;
     let admin = test_admin();
-    fund(&GENESIS_PAYER, admin, ADMIN_FUNDING).await;
+    fund(&GENESIS_PAYER, &TEST_ADMIN_KEY, ADMIN_FUNDING).await;
 
     // Through `kanon init` rather than the SDK, so the command an operator
     // runs is the one this chain is established with. @diogofriggo on #100.
@@ -317,15 +317,9 @@ async fn deploy_the_aggregator() -> Deployment {
     Deployment { program, admin }
 }
 
-/// Sends an SDK call to `program`, signed and paid for by the admin.
-async fn send_call(program: AccountId, call: &kanon_sdk::Call) {
-    send(
-        program,
-        call.accounts.clone(),
-        borsh::to_vec(&call.instruction).expect("the instruction encodes"),
-        &[TEST_ADMIN_KEY],
-    )
-    .await;
+/// Sends an SDK call, signed and paid for by the admin.
+async fn send_call(_program: AccountId, call: &kanon_sdk::Call) {
+    chain::send_call(call, &[TEST_ADMIN_KEY]).await;
 }
 
 /// The registration this test asks for.
@@ -401,7 +395,7 @@ async fn submit_and_read_back(
 ) -> OraclePriceAccount {
     let call = kanon_sdk::call::submit_price(
         &chain.program,
-        registered,
+        &registered.feed_id,
         signed_payload(feed, round, value_scaled),
     );
     send_call(chain.program, &call).await;
@@ -532,14 +526,13 @@ async fn the_push_path_verifies_and_publishes_across_a_real_sequencer() {
     let relayer_round = chain_now_past(next_round).await;
     let call = kanon_sdk::call::submit_price(
         &chain.program,
-        btc_registered,
+        &btc_registered.feed_id,
         signed_payload(btc, relayer_round, BTC_SECOND_VALUE),
     );
-    let nonces = chain::nonces(&[chain.admin]).await;
+    let nonce = chain::nonces(&[chain.admin]).await[0];
     let wire = kanon_relayer::submit::signed(
-        chain.program,
         &call,
-        nonces,
+        nonce,
         &TEST_ADMIN_KEY,
         kanon_relayer::submit::Fees::for_gas(chain::GAS_LIMIT),
     )
@@ -557,17 +550,21 @@ async fn the_push_path_verifies_and_publishes_across_a_real_sequencer() {
     assert_eq!(by_the_relayer.price, expected_price(BTC_SECOND_VALUE));
 
     // A refusal pays for what it ran, not for what it declared (ADR M5-00:01,
-    // decision 11). The submission names its accounts the wrong way round,
-    // which `plan` refuses before verifying anything, at a few hundred thousand
-    // cycles at most. Had the program panicked, LEZ would have charged the
-    // whole declared limit; a tenth of it is the line between the two, and the
-    // base fee cannot move tenfold in the blocks between.
-    let mut misordered = kanon_sdk::call::submit_price(
-        &chain.program,
-        btc_registered,
-        signed_payload(btc, chain_now_past(relayer_round).await, BTC_SECOND_VALUE),
-    );
-    misordered.accounts.reverse();
+    // decision 11). A price written straight to the price account, by the
+    // transaction rather than by its feed, is refused before anything else
+    // runs (110), at a few tens of thousands of cycles. Had the program
+    // panicked, LEZ would have charged the whole declared limit; a tenth of it
+    // is the line between the two, and the base fee cannot move tenfold in the
+    // blocks between.
+    let price_actor = kanon_sdk::push::price_actor(&chain.program, &btc_registered.feed_id);
+    let misordered = kanon_sdk::Call {
+        to: price_actor,
+        message: aggregator_program::Message::Publish(OraclePriceAccount {
+            timestamp: by_the_relayer.timestamp + 1,
+            ..by_the_relayer
+        }),
+        actors: vec![price_actor],
+    };
     let base_fee = chain::base_fee_exec().await;
     let nonce_before = chain::nonces(&[chain.admin]).await;
     let balance_before = chain::balance(chain.admin).await;
@@ -601,17 +598,17 @@ async fn the_push_path_verifies_and_publishes_across_a_real_sequencer() {
     the_authority_hands_over_in_two_steps_and_back(&chain).await;
 }
 
-/// A refusal in a later apply undoes what an earlier apply wrote (ADR
+/// A refusal in a later delivery undoes what an earlier one wrote (ADR
 /// M5-00:01, decision 11).
 ///
-/// A registration's applies run in the order its plan names them: the admin
-/// config, then the feed account -- which writes the new registration -- then
-/// the price account, which refuses a pair other than the one it has already
+/// A registration's deliveries run in a chain: the admin's actor, the admin
+/// config, then the feed -- which writes the new registration -- then the
+/// price account, which refuses a pair other than the one it has already
 /// published (`PairChanged`, 903). `CLITEST` is retired and its price account
 /// holds `aa..`/`bb..`, so registering it again under `bb..`/`aa..` writes in
-/// the second apply and exits in the third. If LEZ kept an earlier apply's
-/// write when a later one exits, the feed would read as registered afterwards;
-/// it must still read as retired. @diogofriggo on #99.
+/// the third delivery and exits in the fourth. If LEZ kept an earlier
+/// delivery's write when a later one exits, the feed would read as registered
+/// afterwards; it must still read as retired. @diogofriggo on #99.
 async fn a_refusal_in_a_later_apply_discards_an_earlier_write(chain: &Deployment) {
     let mut feed_id = [0_u8; 32];
     feed_id[..CLI_FEED.len()].copy_from_slice(CLI_FEED.as_bytes());
@@ -675,7 +672,7 @@ async fn the_authority_hands_over_in_two_steps_and_back(chain: &Deployment) {
     let (url, program) = (chain::sequencer_url(), program_hex(chain.program));
     let successor_key = fresh_key();
     let successor = account_of(&successor_key);
-    fund(&GENESIS_PAYER, successor, ADMIN_FUNDING).await;
+    fund(&GENESIS_PAYER, &successor_key, ADMIN_FUNDING).await;
     let keys = [
         (chain.admin, admin_key_file()),
         (successor, key_file("successor.key", &successor_key)),
