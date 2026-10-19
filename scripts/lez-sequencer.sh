@@ -70,7 +70,9 @@ readonly RUNTIME="${KANON_SEQUENCER_RUNTIME:-container}"
 # The script owns the number and `format` prints it, the way `pin` prints the
 # revision, so `lez-sequencer-image.yml` stamps what this file asks for rather
 # than carrying a second copy to keep in step.
-readonly IMAGE_FORMAT=2
+# 3: libpcsclite1 joined the apt list, after a format-2 image that could not
+# start was left in the runners' local docker.
+readonly IMAGE_FORMAT=3
 # The label it is stamped as, on both sides.
 readonly FORMAT_LABEL=co.equilibrium.kanon.image-format
 # Marks a container this script started, so a name collision with something
@@ -245,11 +247,14 @@ image_ref() { printf '%s:%s' "$IMAGE" "$(lez_rev)"; }
 #
 # An image already present is used as-is, which makes both callers idempotent and
 # lets the container path be exercised locally against a hand-built image rather
-# than only against the registry.
+# than only against the registry -- unless it is of another format, which a
+# republish at the same revision replaces: a runner that kept the old one would
+# otherwise refuse it for ever rather than fetch the new.
 ensure_image() {
   local ref
   ref="$(image_ref)"
-  if docker image inspect "$ref" >/dev/null 2>&1; then
+  if docker image inspect "$ref" >/dev/null 2>&1 \
+    && [ "$(image_format "$ref")" = "$IMAGE_FORMAT" ]; then
     log "using local image $ref"
   else
     log "pulling $ref"
