@@ -1,13 +1,13 @@
 # M5-00:02. Kanon on LEZ 0.4
 
 - **Status**: accepted. Supersedes decisions 1 and 3 of
-  [M5-00:01](unnumbered-M5-00-kanon-on-lez-v0-3.md) for the aggregator; the
-  rest of M5-00:01 stands.
+  [M5-00:01](unnumbered-M5-00-kanon-on-lez-v0-3.md); the rest of M5-00:01
+  stands.
 - **Milestone**: M5, task M5-00
-- **Requirements**: F1, F5, F6, F8, SEC1, SEC2, U6
-- **Artefacts**: `aggregator-program/src/program.rs`,
-  `aggregator-program/src/instruction.rs`, `methods/guest/src/bin/aggregator.rs`,
-  `kanon-sdk/src/call.rs`, `aggregator-program/tests/support/chain.rs`
+- **Requirements**: F1, F5, F6, F8, F9, SEC1, SEC2, U6, U7, P1–P3
+- **Artefacts**: `aggregator-program/src/program.rs`, `aggregator-program/src/read.rs`,
+  `reference-consumers/*/src/program.rs`, the three guests, `kanon-sdk/src/call.rs`,
+  each crate's `tests/support/chain.rs`, `methods/tests/phases.rs`
 
 ## Context
 
@@ -81,31 +81,67 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
    which would be charged the whole gas limit. Refusals still exit non-zero
    (M5-00:01, decision 11).
 
-8. **Codes.** 108–111 are redefined for routing. 107, 902 and 1002 are
-   reserved: the stale claim, and a feed too large for an account, which 0.4
-   has no cap for. The rest keep their numbers.
+8. **Codes.** 108–111 are redefined for routing, and 1101–1105 are new: the
+   aggregator's answers to a consumer's assertion (decision 9). 107, 902 and
+   1002 are reserved: the stale claim, and a feed too large for an account,
+   which 0.4 has no cap for. The rest keep their numbers.
 
-9. **The host tests run LEZ's own executor.** `tests/support/chain.rs` drives
+9. **A consumer reads a price by having the aggregator assert it.** On 0.4 a
+   program sees only its own state, so reference consumer A cannot read the
+   price account as v0.3's `Plan::inspect` let it. Of the two patterns 0.4
+   offers -- ask the owner to assert, or ask it to reply and resume in a later
+   message -- A asserts, as LEZ's clock does (`AssertTimestamp`): its source
+   sends the aggregator's price actor `AssertPrice { base_asset, quote_asset,
+   at_least_q64, max_age_ms }`, and the aggregator refuses (its 1100 block)
+   unless the published price is RedStone's, for that pair, at or above the
+   limit, and states the consumer's window, through `verifier_core`'s own
+   `fresh_while`, as the transaction's timestamp window. The pair and the
+   window are the consumer's -- what its authority wrote down -- so the pair
+   is still checked against a record the account did not write. No pending
+   state, no reply to route. A links no aggregator crate, so it encodes the
+   message itself and `tests/derivation.rs` holds the bytes to the
+   aggregator's.
+
+10. **Both consumers follow decisions 2, 3, 5 and 7.** Each keeps a config, a
+    per-feed record (B's trust, A's source) and orders on PDAs; operations are
+    chains between its own actors, each accepted from one sender (1102–1107);
+    an authority call goes through the signer's own actor; an order is opened
+    through its owner's. A settlement carries only the order id, which the
+    order checks derives to itself (1107), so the claim-and-check refusals of
+    v0.3 are reserved: B's 1409 and 2009, A's 1409 and 2012. Codes for
+    account-size limits 0.4 does not have are reserved too (B's 1305, 1405,
+    2006; A's 1305, 1405, 2011), and A's 1406: a price below the limit is the
+    aggregator's 1104 now.
+
+11. **The host tests run LEZ's own executor.** `tests/support/chain.rs` drives
    `lee_core`'s `WholeExecution` with the aggregator's handler in place of a
    guest, so sender, authorisation, admission and the order of deliveries are
    LEZ's, not a model of them. `kanon-sdk`'s `call_accounts.rs` runs every
    call it builds through the same executor, declaring exactly the actors the
    call names, and checks that leaving any one out is refused.
 
+12. **Costs are measured per delivery.** A 0.4 transaction is a chain of
+    guest runs, so `methods/tests/phases.rs` runs each transaction through
+    the executor with every delivery executed on the product ELF in the zkVM,
+    and pins each delivery's cycles. A five-signer update is 3,076,126 (v0.3:
+    3,091,165), a pull settlement 3,102,559, an aggregator-read settlement
+    67,036 across four deliveries, a registration 68,910 across four. The
+    gas a submission declares (M5-00:01, decision 12) still covers every
+    roster size within a quarter.
+
 ## Consequences
 
 - A transaction must declare every actor it touches. `kanon_sdk::call` builds
-  the lists; a registration also declares the price account, which it checks.
+  the lists; a registration also declares the price account, which it checks,
+  and an aggregator-read settlement the aggregator's price actor.
 - A submission to a feed that was never registered is not delivered at all
   (the account does not exist, so it is not admitted), rather than refused
   with 101.
-- **Not done yet.** No events are emitted. The consumers, the transport
-  (`kanon-chain`), the CLI, the relayer, the module and `e2e/` are still on
-  v0.3. The gas constants in `kanon_sdk::call` are v0.3's measurements; a
-  submission is now two guest deliveries, and `methods/tests/phases.rs`
-  re-measures once the guest is rebuilt.
+- **Not done yet.** No events are emitted. The transport (`kanon-chain`), the
+  CLI, the relayer, the module and `e2e/` are still on v0.3, so the runs
+  across a sequencer are v0.3's until they follow.
 - **Awkward, for Logos.** 0.4's guidance is "ask the owner, don't read its
-  data", but RFP-019's price account is defined as bytes a consumer reads.
-  Reference consumer A (`aggregator-read`) can no longer read the price
-  account; it will need the aggregator to answer a read message, which makes
-  the canonical layout an off-chain contract only.
+  data", but RFP-019's price account is defined as bytes a consumer reads. On
+  0.4 the bytes are an off-chain contract only; on chain a consumer depends on
+  the aggregator's `AssertPrice`, a message interface the RFP does not
+  describe, and every consumer of every oracle on 0.4 will need one like it.

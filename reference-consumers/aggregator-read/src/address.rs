@@ -1,6 +1,6 @@
 //! Where this consumer's accounts live: public PDAs of the program's account.
 //!
-//! The same scheme the aggregator uses: LEZ v0.3 derives a public PDA from the
+//! The same scheme the aggregator uses: LEZ derives a public PDA from the
 //! owning program's account id and one 32-byte seed, and each seed here is
 //! `SHA-256(len(name) as u32 LE || name || value)`, so the kinds of account stay
 //! in separate namespaces. [`crate::read::price_account_address`] uses the same
@@ -29,20 +29,40 @@ pub(crate) fn seed(name: &[u8], value: &[u8]) -> PdaSeed {
     PdaSeed::new(hasher.finalize().into())
 }
 
+/// The config account's seed. Public, like the others, because on 0.4 a
+/// message to a PDA nobody has written yet carries its seed, which is what
+/// admits the account.
+#[must_use]
+pub fn config_seed() -> PdaSeed {
+    seed(CONFIG_ACCOUNT_SEED, &[])
+}
+
+/// The seed of the source account for `feed_id`.
+#[must_use]
+pub fn source_seed(feed_id: &[u8; 32]) -> PdaSeed {
+    seed(SOURCE_ACCOUNT_SEED, feed_id)
+}
+
+/// The seed of the order account for `order_id`.
+#[must_use]
+pub fn order_seed(order_id: &[u8; 32]) -> PdaSeed {
+    seed(ORDER_ACCOUNT_SEED, order_id)
+}
+
 /// Where this program's config account lives. One per deployment.
 #[must_use]
 pub fn config_address(program: &AccountId) -> AccountId {
-    AccountId::for_public_pda(program, &seed(CONFIG_ACCOUNT_SEED, &[]))
+    AccountId::for_public_pda(program, &config_seed())
 }
 
 /// Where the price source for `feed_id` lives.
 #[must_use]
 pub fn source_address(program: &AccountId, feed_id: &[u8; 32]) -> AccountId {
-    AccountId::for_public_pda(program, &seed(SOURCE_ACCOUNT_SEED, feed_id))
+    AccountId::for_public_pda(program, &source_seed(feed_id))
 }
 
 /// Where the order opened under `order_id` lives.
 #[must_use]
 pub fn order_address(program: &AccountId, order_id: &[u8; 32]) -> AccountId {
-    AccountId::for_public_pda(program, &seed(ORDER_ACCOUNT_SEED, order_id))
+    AccountId::for_public_pda(program, &order_seed(order_id))
 }

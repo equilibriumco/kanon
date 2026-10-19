@@ -13,6 +13,7 @@
 //! ```text
 //! SubmitPrice  -> feed       --Publish-->  price
 //! Admin        -> signer's   --Authority-> admin config --Feed--> feed --PairIs--> price
+//! AssertPrice  -> price      (from anyone: another program reading a price)
 //! ```
 //!
 //! A refusal anywhere fails the whole transaction, which is what lets each step
@@ -43,6 +44,7 @@ use crate::feed_account::{FeedState, RETIRED};
 use crate::instruction::{AdminCall, FeedCall, Message};
 use crate::manage::ManageError;
 use crate::publish;
+use crate::read::AssertError;
 use crate::register::RegisterError;
 use crate::submit::SubmitError;
 use crate::FeedAccount;
@@ -96,6 +98,7 @@ pub enum Refusal {
     Register(RegisterError),
     Manage(ManageError),
     Admin(AdminError),
+    Assert(AssertError),
 }
 
 impl Refusal {
@@ -108,6 +111,7 @@ impl Refusal {
             Self::Register(err) => err.code(),
             Self::Manage(err) => err.code(),
             Self::Admin(err) => err.code(),
+            Self::Assert(err) => err.code(),
         }
     }
 }
@@ -120,6 +124,7 @@ impl fmt::Display for Refusal {
             Self::Register(err) => write!(f, "{err}"),
             Self::Manage(err) => write!(f, "{err}"),
             Self::Admin(err) => write!(f, "{err}"),
+            Self::Assert(err) => write!(f, "{err}"),
         }
     }
 }
@@ -147,6 +152,11 @@ impl From<ManageError> for Refusal {
 impl From<AdminError> for Refusal {
     fn from(err: AdminError) -> Self {
         Self::Admin(err)
+    }
+}
+impl From<AssertError> for Refusal {
+    fn from(err: AssertError) -> Self {
+        Self::Assert(err)
     }
 }
 
@@ -216,7 +226,61 @@ pub fn handle(input: &ReceiveInput, genesis: &[u8; 32]) -> Result<Response, Refu
             }
             Ok(Response::keep_state())
         }
+        Message::AssertPrice {
+            base_asset,
+            quote_asset,
+            at_least_q64,
+            max_age_ms,
+        } => assert_price(
+            &input.pre_state,
+            base_asset,
+            quote_asset,
+            at_least_q64,
+            max_age_ms,
+        ),
     }
+}
+
+/// A price account answers what another program asked of it ([`crate::read`]).
+fn assert_price(
+    state: &[u8],
+    base_asset: [u8; 32],
+    quote_asset: [u8; 32],
+    at_least_q64: u128,
+    max_age_ms: u64,
+) -> Result<Response, Refusal> {
+    if max_age_ms == 0 {
+        return Err(AssertError::MaxAgeZero.into());
+    }
+    if state.is_empty() {
+        return Err(AssertError::Unpublished.into());
+    }
+    let published = OraclePriceAccount::try_from_slice(state)
+        .map_err(|_| SubmitError::PriceAccountUndecodable)?;
+    if published.source_id != publish::REDSTONE_SOURCE_ID {
+        return Err(AssertError::NotRedStone.into());
+    }
+    if *published.base_asset.value() != base_asset || *published.quote_asset.value() != quote_asset
+    {
+        return Err(AssertError::PairMismatch.into());
+    }
+    if published.price < at_least_q64 {
+        return Err(AssertError::BelowLimit {
+            price: published.price,
+            at_least: at_least_q64,
+        }
+        .into());
+    }
+    // The rule verification applies to a payload, applied to the published
+    // observation: no further ahead of the chain than RedStone tolerates, no
+    // older than the consumer's own window.
+    Ok(Response::keep_state().timestamp_window(
+        TimestampValidityWindow::try_from(verifier_core::feed::fresh_while(
+            published.timestamp,
+            max_age_ms,
+        ))
+        .expect("a nonzero max_age_ms gives a nonempty window"),
+    ))
 }
 
 /// The feed actor verifies a payload against the registration it holds, and

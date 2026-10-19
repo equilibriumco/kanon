@@ -1,4 +1,4 @@
-//! The consumer end to end on LEZ v0.3, over a price account the aggregator
+//! The consumer end to end on LEZ 0.4, over a price account the aggregator
 //! really wrote.
 //!
 //! What this file owns is the seam. Whether a published price is correct
@@ -6,18 +6,21 @@
 //! consumer can answer: given an account somebody else wrote, does this program
 //! act on it when it should and refuse when it should not?
 //!
-//! The price account is produced by running the aggregator's own `plan` and
-//! `apply` over a payload from the committed RedStone capture, into the
-//! aggregator's shard of the chain in `support::chain`.
+//! The price account is produced by running the aggregator's own handler over
+//! a payload from the committed RedStone capture, into the aggregator's actor
+//! state on the chain in `support::chain`, and a settlement has that same
+//! handler assert the price on this consumer's behalf.
 
 mod support;
 
 use aggregator_program::FeedAccount;
 use reference_consumer_aggregator_read::kanon_idl::OraclePriceAccount;
 use reference_consumer_aggregator_read::{
-    price_account_address, Instruction, OrderAccount, PriceSource,
+    price_account_address, AuthorityCall, OrderAccount, PriceSource,
 };
-use support::chain::{Chain, AGGREGATOR, GENESIS, OTHER_AGGREGATOR, OUTSIDE_WINDOW, PROGRAM};
+use support::chain::{
+    Chain, AGGREGATOR, EXECUTOR, GENESIS, OTHER_AGGREGATOR, OUTSIDE_WINDOW, PROGRAM,
+};
 
 #[path = "../../../verifier-core/tests/support/vectors.rs"]
 mod vectors;
@@ -82,7 +85,7 @@ fn published(
     aggregator: lee_core::account::AccountId,
     v: &Vector,
 ) -> OraclePriceAccount {
-    borsh::from_slice(&chain.shard_of(
+    borsh::from_slice(&chain.state_of(
         &aggregator,
         &price_account_address(&aggregator, &padded(&v.feed_id)),
     ))
@@ -115,7 +118,7 @@ fn a_published_price_fills_an_order_the_market_has_reached() {
         };
         let (mut chain, registered, opened) = open(&v, price);
         chain
-            .settle(ORDER_ID, &opened, &registered, v.timestamp_ms)
+            .settle(ORDER_ID)
             .unwrap_or_else(|code| panic!("{} should fill, got {code}", v.feed_id));
         assert_eq!(
             chain.order(&ORDER_ID),
@@ -148,8 +151,9 @@ fn a_price_below_the_limit_leaves_the_order_open() {
     let id = [0x0E; 32];
     chain.open(id, &above).expect("opens");
     assert_eq!(
-        chain.settle(id, &above, &registered, v.timestamp_ms),
-        Err(1406)
+        chain.settle(id),
+        Err(1104),
+        "the aggregator refuses the assertion: the price is below the limit"
     );
     assert!(!chain.order(&id).filled);
 }
@@ -157,14 +161,9 @@ fn a_price_below_the_limit_leaves_the_order_open() {
 #[test]
 fn an_order_fills_once() {
     let v = vectors::named("BTC");
-    let (mut chain, registered, opened) = open(&v, 1);
-    chain
-        .settle(ORDER_ID, &opened, &registered, v.timestamp_ms)
-        .expect("the first fill");
-    assert_eq!(
-        chain.settle(ORDER_ID, &opened, &registered, v.timestamp_ms),
-        Err(1403)
-    );
+    let (mut chain, _registered, _opened) = open(&v, 1);
+    chain.settle(ORDER_ID).expect("the first fill");
+    assert_eq!(chain.settle(ORDER_ID), Err(1403));
 }
 
 #[test]
@@ -182,31 +181,15 @@ fn freshness_is_the_sources_window_and_the_chain_enforces_it() {
             false,
         ),
     ] {
-        let (mut chain, registered, opened) = open(&v, 1);
+        let (mut chain, _registered, _opened) = open(&v, 1);
         chain.now_ms = now;
-        let outcome = chain.settle(ORDER_ID, &opened, &registered, v.timestamp_ms);
+        let outcome = chain.settle(ORDER_ID);
         if fills {
             outcome.unwrap_or_else(|code| panic!("{label} has to fill, got {code}"));
         } else {
             assert_eq!(outcome, Err(OUTSIDE_WINDOW), "{label}");
         }
     }
-}
-
-#[test]
-fn the_observation_a_settlement_claims_bounds_the_price_it_accepts() {
-    let v = vectors::named("BTC");
-    let (mut chain, registered, opened) = open(&v, 1);
-    assert_eq!(
-        chain.settle(ORDER_ID, &opened, &registered, v.timestamp_ms + 1),
-        Err(2109),
-        "a claim newer than what is stored"
-    );
-    // A claim older than what is stored is accepted: the price is only fresher,
-    // and the window the claim implies is only stricter.
-    chain
-        .settle(ORDER_ID, &opened, &registered, v.timestamp_ms - 1)
-        .expect("a newer stored price fills");
 }
 
 #[test]
@@ -217,54 +200,58 @@ fn a_feed_nothing_has_been_published_for_cannot_fill_an_order() {
     chain.register(&registered).expect("registers");
     let opened = order(&registered, 1);
     chain.open(ORDER_ID, &opened).expect("opens");
-    assert_eq!(
-        chain.settle(ORDER_ID, &opened, &registered, v.timestamp_ms),
-        Err(2102)
-    );
+    // The price account does not exist, so LEZ does not admit it and the
+    // assertion is never delivered.
+    assert_eq!(chain.settle(ORDER_ID), Err(EXECUTOR));
+    assert!(!chain.order(&ORDER_ID).filled);
 }
 
 #[test]
 fn a_price_account_the_caller_chose_cannot_fill_an_order() {
+    // The source names the price account: the aggregator it believes, at the
+    // address that aggregator derives for the order's feed. A caller that
+    // declares any other in its place has the transaction refused.
+    use lee_core::account::Actor;
+
     let v = vectors::named("BTC");
-    let (mut chain, registered, opened) = open(&v, 1);
+    let (mut chain, registered, _) = open(&v, 1);
     let at = price_account_address(&AGGREGATOR, &registered.feed_id);
-    let instruction = || Instruction::Settle {
-        order_id: ORDER_ID,
-        order: opened.clone(),
-        source: registered.clone(),
-        observed_ms: v.timestamp_ms,
-    };
-    let mut accounts = Chain::settle_accounts(&ORDER_ID, &opened, &registered);
+    let genuine = chain.settle_actors(&ORDER_ID);
+    let settle =
+        borsh::to_vec(&reference_consumer_aggregator_read::Message::Settle { order_id: ORDER_ID })
+            .expect("encodes");
     for (label, price) in [
         (
-            "the right address in this consumer's own shard, which a caller could fill",
-            Chain::meta_of(PROGRAM, at),
+            "the right address in this consumer's own state, which a caller could fill",
+            Actor::new(at, PROGRAM),
         ),
         (
-            "the right address in another aggregator's shard",
-            Chain::meta_of(OTHER_AGGREGATOR, at),
+            "the right address under another aggregator",
+            Actor::new(at, OTHER_AGGREGATOR),
         ),
         (
             "another feed's price account",
-            Chain::meta_of(
-                AGGREGATOR,
+            Actor::new(
                 price_account_address(&AGGREGATOR, &padded("ETH")),
+                AGGREGATOR,
             ),
         ),
     ] {
-        accounts[2] = price;
+        let mut actors = genuine.clone();
+        actors[2] = price;
         assert_eq!(
-            chain.run(accounts.clone(), instruction()),
-            Err(2101),
+            chain.deliver(genuine[0], &settle, &[], &actors),
+            Err(EXECUTOR),
             "{label}"
         );
+        assert!(!chain.order(&ORDER_ID).filled, "{label}");
     }
 }
 
 #[test]
 fn a_price_account_that_is_not_redstones_or_prices_another_pair_is_refused() {
     let v = vectors::named("BTC");
-    let (mut chain, registered, opened) = open(&v, 1);
+    let (mut chain, registered, _opened) = open(&v, 1);
     let at = price_account_address(&AGGREGATOR, &registered.feed_id);
     let genuine = published(&chain, AGGREGATOR, &v);
     for (label, stored, code) in [
@@ -274,7 +261,7 @@ fn a_price_account_that_is_not_redstones_or_prices_another_pair_is_refused() {
                 source_id: lee_core::account::AccountId::new([0x5A; 32]),
                 ..genuine.clone()
             },
-            2105,
+            1102,
         ),
         (
             "another pair",
@@ -282,34 +269,29 @@ fn a_price_account_that_is_not_redstones_or_prices_another_pair_is_refused() {
                 base_asset: lee_core::account::AccountId::new([0xEE; 32]),
                 ..genuine.clone()
             },
-            2106,
+            1103,
         ),
     ] {
         let mut probe = chain.clone();
         probe.set_of(AGGREGATOR, at, borsh::to_vec(&stored).expect("encodes"));
-        assert_eq!(
-            probe.settle(ORDER_ID, &opened, &registered, v.timestamp_ms),
-            Err(code),
-            "{label}"
-        );
+        assert_eq!(probe.settle(ORDER_ID), Err(code), "{label}");
     }
     chain
-        .settle(ORDER_ID, &opened, &registered, v.timestamp_ms)
+        .settle(ORDER_ID)
         .expect("and the genuine account fills");
 }
 
 #[test]
 fn an_order_survives_the_aggregator_being_redeployed() {
     let v = vectors::named("BTC");
-    let (mut chain, registered, opened) = open(&v, 1);
+    let (mut chain, registered, _opened) = open(&v, 1);
     chain
         .publish(OTHER_AGGREGATOR, &feed(&v), &v.payload)
         .expect("the new deployment publishes");
     chain
-        .manage(
+        .authority(
             GENESIS,
-            &registered.feed_id,
-            Instruction::UpdateAggregator {
+            AuthorityCall::UpdateAggregator {
                 feed_id: registered.feed_id,
                 aggregator: OTHER_AGGREGATOR,
             },
@@ -323,13 +305,8 @@ fn an_order_survives_the_aggregator_being_redeployed() {
             ..registered.clone()
         }
     );
-    assert_eq!(
-        chain.settle(ORDER_ID, &opened, &registered, v.timestamp_ms),
-        Err(2012),
-        "the source as it was is not the one in force"
-    );
     chain
-        .settle(ORDER_ID, &opened, &followed, v.timestamp_ms)
+        .settle(ORDER_ID)
         .expect("the order, opened before, fills under the new deployment");
 }
 
@@ -354,98 +331,81 @@ fn a_re_registration_on_other_terms_cannot_fill_an_order_priced_on_the_old_ones(
             1407,
         ),
     ] {
-        let (mut chain, registered, opened) = open(&v, 1);
+        let (mut chain, registered, _opened) = open(&v, 1);
         chain
-            .manage(
+            .authority(
                 GENESIS,
-                &registered.feed_id,
-                Instruction::DeregisterPriceSource {
+                AuthorityCall::DeregisterPriceSource {
                     feed_id: registered.feed_id,
                 },
             )
             .expect("retires");
         chain.register(&changed).expect("registers again");
-        assert_eq!(
-            chain.settle(ORDER_ID, &opened, &changed, v.timestamp_ms),
-            Err(code),
-            "{label}"
-        );
+        assert_eq!(chain.settle(ORDER_ID), Err(code), "{label}");
     }
 }
 
 #[test]
 fn a_retired_source_cannot_fill_an_order() {
     let v = vectors::named("BTC");
-    let (mut chain, registered, opened) = open(&v, 1);
+    let (mut chain, registered, _opened) = open(&v, 1);
     chain
-        .manage(
+        .authority(
             GENESIS,
-            &registered.feed_id,
-            Instruction::DeregisterPriceSource {
+            AuthorityCall::DeregisterPriceSource {
                 feed_id: registered.feed_id,
             },
         )
         .expect("retires");
-    assert_eq!(
-        chain.settle(ORDER_ID, &opened, &registered, v.timestamp_ms),
-        Err(2006)
-    );
+    assert_eq!(chain.settle(ORDER_ID), Err(2006));
 }
 
 #[test]
-fn the_claims_a_settlement_carries_are_held_to_what_is_stored() {
+fn a_settlement_is_held_to_the_order_it_is_sent_to() {
+    // A settlement carries no order and no source, only the id, and the order
+    // checks the id derives to itself; the order then decides the feed, and so
+    // the source. Nothing a caller says is believed.
+    use reference_consumer_aggregator_read::Message;
+
     let v = vectors::named("BTC");
-    let (mut chain, registered, opened) = open(&v, u128::MAX);
-    let cheaper = OrderAccount {
-        limit_price_q64: 1,
-        ..opened.clone()
-    };
+    let (mut chain, _, _) = open(&v, 1);
+    let actors = chain.settle_actors(&ORDER_ID);
+    let wrong_id = borsh::to_vec(&Message::Settle {
+        order_id: [0x0F; 32],
+    })
+    .expect("encodes");
     assert_eq!(
-        chain.settle(ORDER_ID, &cheaper, &registered, v.timestamp_ms),
-        Err(1409),
-        "an order other than the one open"
+        chain.deliver(actors[0], &wrong_id, &[], &actors),
+        Err(1107),
+        "another order's id"
     );
-    let eth = PriceSource {
-        feed_id: padded("ETH"),
-        ..registered.clone()
-    };
     assert_eq!(
-        chain.settle(ORDER_ID, &opened, &eth, v.timestamp_ms),
-        Err(1404),
-        "another feed's source"
+        chain.settle([0x0F; 32]),
+        Err(EXECUTOR),
+        "an order nobody opened is not even delivered"
     );
-    let no_order = [0x0F; 32];
-    assert_eq!(
-        chain.settle(no_order, &opened, &registered, v.timestamp_ms),
-        Err(1401)
-    );
+    assert!(!chain.order(&ORDER_ID).filled);
 }
 
 #[test]
-fn a_settlement_to_the_wrong_accounts_is_refused() {
-    use reference_consumer_aggregator_read::{order_address, source_address};
-
+fn a_settlement_that_does_not_declare_what_it_touches_is_refused() {
     let v = vectors::named("BTC");
-    let (mut chain, registered, opened) = open(&v, 1);
-    let instruction = || Instruction::Settle {
-        order_id: ORDER_ID,
-        order: opened.clone(),
-        source: registered.clone(),
-        observed_ms: v.timestamp_ms,
-    };
-    let good = Chain::settle_accounts(&ORDER_ID, &opened, &registered);
-    let elsewhere = Chain::meta(order_address(&PROGRAM, &[0xEE; 32]));
-    let mut wrong_order = good.clone();
-    wrong_order[0] = elsewhere.clone();
-    let mut wrong_source = good.clone();
-    wrong_source[1] = Chain::meta(source_address(&PROGRAM, &padded("ETH")));
-    for (label, accounts, code) in [
-        ("another order", wrong_order, 1102),
-        ("another source", wrong_source, 1103),
-        ("two accounts", good[..2].to_vec(), 1101),
-    ] {
-        assert_eq!(chain.run(accounts, instruction()), Err(code), "{label}");
+    let (mut chain, _, _) = open(&v, 1);
+    let actors = chain.settle_actors(&ORDER_ID);
+    let settle =
+        borsh::to_vec(&reference_consumer_aggregator_read::Message::Settle { order_id: ORDER_ID })
+            .expect("encodes");
+    for dropped in 1..actors.len() {
+        let mut trimmed = actors.clone();
+        trimmed.remove(dropped);
+        assert_eq!(
+            chain.deliver(actors[0], &settle, &[], &trimmed),
+            Err(EXECUTOR),
+            "without {:?}",
+            actors[dropped]
+        );
     }
+    chain.settle(ORDER_ID).expect("and with all three it fills");
 }
 
 #[test]
@@ -472,12 +432,14 @@ fn an_order_is_refused_against_a_source_it_would_not_mean() {
             1307,
         ),
         (
+            // Its source account does not exist, so LEZ does not admit it and
+            // the offer is never delivered.
             "a feed with no source",
             OrderAccount {
                 feed_id: padded("ETH"),
                 ..order(&registered, 1)
             },
-            2001,
+            EXECUTOR,
         ),
     ] {
         assert_eq!(chain.open(ORDER_ID, &wrong), Err(code), "{label}");

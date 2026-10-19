@@ -7,11 +7,12 @@
 //! two crates differ in exactly one thing — where the price comes from — and a
 //! reader can put them side by side.
 //!
-//! What B does in `pull_lib::verify_price_as_signed`, this crate does in
-//! [`read::read_published`]: no payload, no signatures, no transaction sent to
-//! the aggregator. A price account is an account — on LEZ v0.3, the
-//! aggregator's shard of one, which this program's `apply` reads as a guard
-//! ([`program`] has how).
+//! What B does in `pull_lib::verify_price_as_signed`, this crate asks of the
+//! aggregator: no payload and no signatures. On LEZ 0.4 a program cannot read
+//! another program's state, so the price account is the aggregator's to
+//! answer for, and a settlement has the aggregator assert that its published
+//! price meets the order ([`program`] has how). [`read::read_published`] is
+//! the same check for a reader off chain, which still decodes the bytes.
 //!
 //! # The four things RFP-020 asks a reading consumer to get right
 //!
@@ -27,7 +28,8 @@
 //! **Staleness is the consumer's own window.** [`source::PriceSource::max_age_ms`]
 //! is what the authority registered, and it bounds how old a *published price*
 //! may be — which keeps running after the aggregator's own window closed. On
-//! v0.3 it is stated to the chain as the settlement's timestamp window.
+//! 0.4 the consumer hands it to the aggregator's assertion, which states it to
+//! the chain as the settlement's timestamp window.
 //!
 //! **Every cause has its own number.** [`read::ReadError`] and
 //! [`order::SettleError`] have no wildcard arm, so a variant added to a layer
@@ -37,12 +39,15 @@
 //!
 //! | block | causes |
 //! |---|---|
-//! | 1100 | the accounts an instruction was given |
+//! | 1100 | which actor a message reached, and from whom |
 //! | 1200 | the authority gate |
 //! | 1300 | opening an order |
 //! | 1400 | settling one |
 //! | 2000 | a feed's price source |
-//! | 2100 | reading the price account |
+//! | 2100 | reading the price account off chain ([`read`]) |
+//!
+//! A settlement whose price does not meet the order fails with the
+//! aggregator's own code for the assertion (its 1100 block), not one of these.
 //!
 //! **Refusing is the only thing this program does when it cannot read a price.**
 //! Not a zero, not the last value, not a transaction that writes nothing — a caller
@@ -72,11 +77,13 @@ pub mod program;
 pub mod read;
 pub mod source;
 
-pub use address::{config_address, order_address, source_address};
+pub use address::{
+    config_address, config_seed, order_address, order_seed, source_address, source_seed,
+};
 pub use authority::{AuthorityError, ConfigAccount};
-pub use instruction::Instruction;
+pub use instruction::{AssertPrice, AuthorityCall, Message, SourceCall, ASSERT_PRICE};
 pub use order::{OpenError, OrderAccount, SettleError};
-pub use program::{exit_code, try_apply, try_plan, AccountsError, Effect, Refusal};
+pub use program::{exit_code, handle, Refusal, RouteError};
 pub use read::{price_account_address, ReadError};
 pub use source::{PriceSource, SourceError, SourceState, RETIRED};
 

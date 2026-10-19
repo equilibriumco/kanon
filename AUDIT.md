@@ -50,8 +50,8 @@ A submission carries RedStone's signed packages, sent to the feed's actor. It
 verifies them in `verifier-core` against the registration it holds, sets the
 transaction's timestamp window, and sends the median to the feed's price
 account, whose actor writes it if it is newer and accepts it from that feed
-alone. [ADR M5-00:02][m5002] is the aggregator's design on LEZ 0.4; the
-reference consumers are still on v0.3 ([ADR M5-00:01][m500]).
+alone. [ADR M5-00:02][m5002] is the design on LEZ 0.4, for the aggregator and
+both reference consumers; [ADR M5-00:01][m500] is what it replaced.
 
 ## What must hold
 
@@ -83,11 +83,11 @@ reference consumers are still on v0.3 ([ADR M5-00:01][m500]).
    On 0.4 a price write, a feed change and an authority call are messages
    between the program's own actors, and each checks who sent it (109-111):
    otherwise anyone could send a price account a price. This is the place a
-   v0.3 reviewer would not look. The consumers, still on v0.3, hold a
-   settlement's claims to what is stored instead.
+   v0.3 reviewer would not look. The two consumers are built the same way, and
+   a settlement carries nothing a caller could lie about.
    `test:each_internal_message_is_accepted_from_its_one_sender_only`,
    `test:a_price_written_by_anything_but_its_feed_is_refused`,
-   `test:the_claims_a_settlement_carries_are_held_to_what_is_stored`.
+   `test:a_settlement_is_held_to_the_order_it_is_sent_to`.
 7. **A price only moves forward.** An older or equal observation changes nothing.
    `test:an_older_observation_inside_the_window_cannot_move_the_price_backwards`,
    `test:replaying_the_same_payload_cannot_move_the_price`.

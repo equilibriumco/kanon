@@ -30,6 +30,7 @@ pub mod instruction;
 pub mod manage;
 pub mod program;
 pub mod publish;
+pub mod read;
 pub mod register;
 pub mod submit;
 
@@ -41,6 +42,7 @@ pub use feed_account::{FeedAccount, FeedState, RETIRED};
 pub use instruction::{AdminCall, FeedCall, Message};
 pub use manage::ManageError;
 pub use program::{exit_code, handle, Refusal, RouteError};
+pub use read::AssertError;
 pub use register::RegisterError;
 pub use submit::SubmitError;
 

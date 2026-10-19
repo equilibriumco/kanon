@@ -45,6 +45,19 @@ pub enum Message {
     /// Internal: a feed being registered asks its price account to confirm
     /// it has published nothing for another pair.
     PairIs { base: [u8; 32], quote: [u8; 32] },
+
+    /// Refuse unless this price account holds a RedStone price for this pair,
+    /// at or above `at_least_q64`, and state the times at which it is no older
+    /// than `max_age_ms` as the transaction's timestamp window.
+    ///
+    /// To a price account's actor, from anyone: it writes nothing, so it is
+    /// how another program reads a price on 0.4 ([`crate::read`]).
+    AssertPrice {
+        base_asset: [u8; 32],
+        quote_asset: [u8; 32],
+        at_least_q64: u128,
+        max_age_ms: u64,
+    },
 }
 
 /// What the admin authority may do, and how the authority moves.

@@ -147,13 +147,17 @@ fn every_actor_a_call_declares_is_one_it_needs() {
 fn every_message_a_transaction_may_send_has_a_call() {
     // No wildcard arm: a message added to the program and not to `call` stops
     // this compiling. The internal messages are the program's own and are
-    // refused from a transaction, so they have none.
+    // refused from a transaction, and an assertion is another program's to
+    // send, so they have none.
     let name = |message: &Message| match message {
         Message::SubmitPrice { .. } => "submit_price",
         Message::Admin(_) => "admin",
         Message::Authority(_) | Message::Feed(_) | Message::Publish(_) | Message::PairIs { .. } => {
             unreachable!("no call sends an internal message")
         }
+        // Another program's to send, from inside its own handler, so it is
+        // not a transaction this crate builds.
+        Message::AssertPrice { .. } => unreachable!("no call asserts a price"),
     };
     for (_, call, _) in every_call() {
         assert_eq!(name(&call.message), "admin");

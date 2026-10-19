@@ -106,7 +106,7 @@ fn costs() -> Costs {
     Costs {
         update: gas("push update (aggregator)"),
         pull: gas("pull settlement (consumer verifies)"),
-        read: gas("push read (consumer reads the account)"),
+        read: gas("push read (the aggregator asserts the price for the consumer)"),
         per_signer,
         share,
         update_at_1000,

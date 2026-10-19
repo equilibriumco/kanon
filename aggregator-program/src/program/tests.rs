@@ -5,6 +5,7 @@
 use super::*;
 use crate::address::price_account_id_for_feed;
 use crate::publish::PublishError;
+use crate::read::AssertError;
 use borsh::BorshSerialize;
 use lee_core::account::AccountId;
 use verifier_core::backend::BackendError;
@@ -214,6 +215,19 @@ fn every_cause() -> Vec<Refusal> {
     causes.extend(verify.map(|e| Refusal::Submit(SubmitError::Verify(e))));
     causes.extend(publish.map(|e| Refusal::Submit(SubmitError::Publish(e))));
     causes.extend(admin.map(Refusal::from));
+    causes.extend(
+        [
+            AssertError::Unpublished,
+            AssertError::NotRedStone,
+            AssertError::PairMismatch,
+            AssertError::BelowLimit {
+                price: 1,
+                at_least: 2,
+            },
+            AssertError::MaxAgeZero,
+        ]
+        .map(Refusal::from),
+    );
     causes
 }
 
@@ -505,4 +519,67 @@ fn a_pair_check_on_an_unpublished_price_account_passes_and_writes_nothing() {
     )
     .expect("passes");
     assert_eq!(response.post_state, None);
+}
+
+fn assert_price(state: &[u8], at_least_q64: u128, max_age_ms: u64) -> Result<Response, Refusal> {
+    deliver(
+        price_actor(),
+        None,
+        state,
+        &Message::AssertPrice {
+            base_asset: [1; 32],
+            quote_asset: [2; 32],
+            at_least_q64,
+            max_age_ms,
+        },
+    )
+}
+
+#[test]
+fn a_price_that_satisfies_an_assertion_states_the_askers_window_and_writes_nothing() {
+    let published = OraclePriceAccount {
+        price: 500,
+        timestamp: 1_000_000,
+        ..publish_value()
+    };
+    let response = assert_price(&stored(&published), 500, 60_000).expect("at the limit passes");
+    assert_eq!(response.post_state, None);
+    let window = response.validity.timestamps;
+    assert_eq!(
+        window.start(),
+        Some(1_000_000 - verifier_core::feed::MAX_AHEAD_MS)
+    );
+    assert_eq!(window.end(), Some(1_000_000 + 60_000 + 1));
+}
+
+#[test]
+fn an_assertion_the_price_account_cannot_meet_is_refused_with_its_cause() {
+    let published = OraclePriceAccount {
+        price: 500,
+        ..publish_value()
+    };
+    let held = stored(&published);
+    assert_eq!(code(assert_price(&[], 1, 60_000)), 1101, "unpublished");
+    let elsewhere = OraclePriceAccount {
+        source_id: AccountId::new([0xEE; 32]),
+        ..published.clone()
+    };
+    assert_eq!(code(assert_price(&stored(&elsewhere), 1, 60_000)), 1102);
+    assert_eq!(
+        code(deliver(
+            price_actor(),
+            None,
+            &held,
+            &Message::AssertPrice {
+                base_asset: [9; 32],
+                quote_asset: [2; 32],
+                at_least_q64: 1,
+                max_age_ms: 60_000,
+            }
+        )),
+        1103
+    );
+    assert_eq!(code(assert_price(&held, 501, 60_000)), 1104, "one above");
+    assert_eq!(code(assert_price(&held, 1, 0)), 1105);
+    assert_eq!(code(assert_price(&[0xFF; 7], 1, 60_000)), 105);
 }

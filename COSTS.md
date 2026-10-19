@@ -1,6 +1,6 @@
 # What Kanon costs
 
-What it costs, on LEZ v0.3, to verify and publish a RedStone price, to read
+What it costs, on LEZ 0.4, to verify and publish a RedStone price, to read
 one, and to keep feeds fresh -- and what a native signature primitive would
 change. Every figure is printed by the test that asserts it, so a published
 number and an asserted one cannot drift apart:
@@ -8,30 +8,30 @@ number and an asserted one cannot drift apart:
 ```sh
 cargo test --release -p kanon-methods                                    # assert
 cargo test --release -p kanon-methods --test phases -- --nocapture the_cost_summary
-cargo test --release -p kanon-methods --test phases -- --nocapture the_phase_table
+cargo test --release -p kanon-methods --test phases -- --nocapture the_delivery_table
 cargo test --release -p kanon-methods -- --nocapture the_cost_table      # components
 ```
 
 ## Summary (M5-07)
 
-On LEZ v0.3 gas is cycles, one for one, so these are also what is paid: gas
+On LEZ 0.4 gas is cycles, one for one, so these are also what is paid: gas
 times the base fee, which starts at 8 base units and rises with demand. All on
 the BTC capture, five signers.
 
 | operation | gas | where it goes |
 | --- | ---: | --- |
-| push update (aggregator) | 3,091,165 | 97.38% signature recovery and keccak256 |
-| pull settlement (consumer verifies) | 3,103,500 | the same verification, in the consumer |
-| push read (consumer reads the account) | 71,112 | no verification at all |
-| register a feed | 56,209 | |
-| largest submission a feed allows: 12 signers, 32 KiB payload | 7,470,126 | under the 10,000,000 cap |
+| push update (aggregator) | 3,076,126 | 97.85% signature recovery and keccak256 |
+| pull settlement (consumer verifies) | 3,102,559 | the same verification, in the consumer |
+| push read (the aggregator asserts the price for the consumer) | 67,036 | no verification at all |
+| register a feed | 68,910 | |
+| largest submission a feed allows: 12 signers, 32 KiB payload | 7,475,606 | under the 10,000,000 cap |
 
-**What relaying costs.** A five-signer submission is 3,091,165 execution gas
-plus at least 940 storage gas (its instruction: the payload and the registration
-it carries), so **24,736,840 base units** at the minimum base fee. F7's five
+**What relaying costs.** A five-signer submission is 3,076,126 execution gas
+plus at least 729 storage gas (its message: the payload),
+so **24,614,840 base units** at the minimum base fee. F7's five
 feeds, registered with a fifteen-minute window and relayed on the example
 configuration's fourteen-minute heartbeat, are 514 submissions a day:
-**12,714,735,760 base units a day**, before any deviation-triggered update, and
+**12,652,027,760 base units a day**, before any deviation-triggered update, and
 more whenever the base fee is above its floor. A LEZ base unit is a Bedrock one.
 That rests on LEZ v0.3.0's source, where the sequencer hands a deposit's amount
 to the bridge's mint unchanged, and on one local rehearsal that minted 1,000,000
@@ -39,7 +39,7 @@ and 250,000 exactly (`RUNBOOK.md`, *Fund the relayer*); it has not yet been seen
 on the testnet. Bedrock amounts carry no decimals. What is still open is how
 much mining yields against this figure, not the rate between the two. The window
 sets the cadence: a three-minute one needs a heartbeat inside it, 2,880
-submissions a day and 71,242,099,200 base units, 5.6 times as much. A refused
+submissions a day and 70,890,739,200 base units, 5.6 times as much. A refused
 submission is charged only what it ran (ADR M5-00:01, decision 11).
 
 **What a precompile would change.** Signature recovery and keccak256 are
@@ -48,12 +48,12 @@ them and adds ten calls of unknown cost `c` (`[M3-09:01]`):
 
 | operation | today | c = 0 | c = 1,000 | c = 10,000 |
 | --- | ---: | ---: | ---: | ---: |
-| push update | 3,091,165 | 80,925 (38.1x) | 90,925 (33.9x) | 180,925 (17.0x) |
-| pull settlement | 3,103,500 | 93,260 (33.2x) | 103,260 (30.0x) | 193,260 (16.0x) |
-| push read | 71,112 | 71,112 (1.0x: it verifies nothing) | | |
+| push update | 3,076,126 | 65,886 (46.6x) | 75,886 (40.5x) | 165,886 (18.5x) |
+| pull settlement | 3,102,559 | 92,319 (33.6x) | 102,319 (30.3x) | 192,319 (16.1x) |
+| push read | 67,036 | 67,036 (1.0x: it verifies nothing) | | |
 
-On v0.3 that is a saving in fees, not only in cycles: at `c` = 1,000 a day of
-the relaying above would cost about a thirty-fourth as much. A pull consumer
+On LEZ that is a saving in fees, not only in cycles: at `c` = 1,000 a day of
+the relaying above would cost about a fortieth as much. A pull consumer
 saves on every read it makes; a push consumer saves nothing directly, and the
 aggregator's operator saves on every update.
 
@@ -62,7 +62,7 @@ prices `ecrecover` at 3,000 gas a call (precompile `0x01`) and keccak256 at 30
 gas plus 6 a word. RFP-020 puts RedStone's EVM verification at 50,000 to
 100,000 gas end to end, so five recoveries alone, 15,000 gas, are 30% of a
 50,000-gas verification and 15% of a 100,000-gas one, keccak256 left out on that
-side. On LEZ, recovery and keccak256 together are 97.38% of a submission: the
+side. On LEZ, recovery and keccak256 together are 97.85% of a submission: the
 missing primitive does not make verification dearer, it makes it nearly the whole
 cost. Gas on the two
 chains is not the same unit, so only the shares compare.
@@ -71,8 +71,8 @@ What is not here: what a precompile would do to proof size or proving time,
 and proving time generally -- public execution is not proven by the submitter.
 
 The sections below are the detail: the component table (what a verification is
-made of), the v0.3 phase table (what each phase of each operation costs), and
-the milestone4 record measured on LEZ v0.2.
+made of), the 0.4 delivery table (what each delivery of each operation costs),
+and the milestone4 record measured on LEZ v0.2.
 
 ## The table
 
@@ -106,36 +106,42 @@ at M5-00, when `MAX_SIGNERS` went from 32 to 12 and the stack buffers sized by
 it shrank (ADR M5-00:01, decision 10); the milestone4 sections below quote the
 figures as they were then.
 
-## On LEZ v0.3: what each operation is billed (M5-00)
+## On LEZ 0.4: what each operation is billed (M5-00)
 
-v0.3 runs a program as a `plan`, then one `apply` per account the plan names,
-and bills **gas as cycles, one for one**, up to the limit the transaction
-declares: at most 10,000,000. So the figure an operator pays for is the sum
-over the phases. Measured by `methods/tests/phases.rs`, which runs each
-product guest in the zkVM with the call frames LEZ writes, fed the effects the
-program's own `plan` produced, on the BTC capture:
+0.4 runs a transaction as a chain of deliveries -- the root message to one
+actor, then each sync message a handler sends, depth first -- and each is a run
+of the receiving program's guest. It bills **gas as cycles, one for one**, up
+to the limit the transaction declares: at most 10,000,000. So the figure an
+operator pays for is the sum over the deliveries. Measured by
+`methods/tests/phases.rs`, which runs each transaction through LEZ's own
+executor and executes every delivery on the product guest in the zkVM, on the
+BTC capture:
 
-| operation | plan | applies | total |
-| --- | ---: | --- | ---: |
-| submit, first write, 5 signers | 3,063,441 | 15,652 + 8,951 | 3,088,044 |
-| submit, update, 5 signers | 3,063,441 | 15,652 + 12,072 | 3,091,165 |
-| submit, update, 3 signers | 1,854,579 | 15,652 + 12,072 | 1,882,303 |
-| register a feed | 28,709 | 8,522 + 11,696 + 7,282 | 56,209 |
-| pull settle, 5 signers | 3,071,346 | 14,509 + 17,645 | 3,103,500 |
-| aggregator-read settle | 32,860 | 14,492 + 13,311 + 10,449 | 71,112 |
+| operation | deliveries | total |
+| --- | --- | ---: |
+| submit, first write, 5 signers | 3,059,609 + 12,802 | 3,072,411 |
+| submit, update, 5 signers | 3,059,609 + 16,517 | 3,076,126 |
+| submit, update, 3 signers | 1,849,595 + 16,517 | 1,866,112 |
+| register a feed | 16,070 + 22,161 + 19,996 + 10,683 | 68,910 |
+| pull settle, 5 signers | 22,464 + 3,065,897 + 14,198 | 3,102,559 |
+| aggregator-read settle | 16,264 + 24,399 + 12,314 + 14,059 | 67,036 |
 
 What the table says:
 
-- **Verification is the plan, and it is still almost everything.** A
-  submission's plan is the table above plus the zkVM's floor and the
-  instruction decode; the two applies -- holding the claimed registration to the
-  stored one, and writing the price -- are about 1% of it. v0.2's whole
-  submission was 3,483,749; v0.3's is 3,091,165 for an update, because there is
-  no longer a transaction-wide account read or a clock account to decode.
-- **A push-mode read is about 1/44 of a pull-mode read.** Aggregator-read's
-  settlement never verifies anything: it reads the aggregator's shard as a
-  guard. Reference consumer B verifies the payload itself, which is the plan's
-  three million.
+- **Verification is one delivery, and it is still almost everything.** A
+  submission is the feed's actor verifying against the registration it holds,
+  then the price account's actor writing the price; the write is about half a
+  percent. v0.2's whole submission was 3,483,749 and v0.3's 3,091,165; 0.4's is
+  3,076,126 for an update.
+- **Each further actor costs about 10,000 to 25,000.** A registration is four
+  deliveries (the signer's actor, the admin config, the feed, the price
+  account), a pull settlement three (the order, the trust that verifies, the
+  order again for the fill), an aggregator-read settlement four (the order, the
+  source, the aggregator asserting its price, the order again).
+- **A push-mode read is about 1/46 of a pull-mode read.** Aggregator-read's
+  settlement never verifies anything: the aggregator asserts the price it
+  published (ADR M5-00:02). Reference consumer B verifies the payload itself,
+  which is its trust's three million.
 - **Everything fits one transaction with room to spare.** The largest is under a
   third of the cap, and `every_operation_fits_one_transaction_with_room_to_spare`
   holds every one under half.
@@ -146,21 +152,18 @@ submission is a full roster, and that is what `MAX_SIGNERS` is sized to:
 
 | submission | total |
 | --- | ---: |
-| 12 signers, the most a feed may register | 7,317,659 |
-| the same, padded to `MAX_PAYLOAD_BYTES` with unsigned metadata | 7,470,126 |
+| 12 signers, the most a feed may register | 7,299,356 |
+| the same, padded to `MAX_PAYLOAD_BYTES` with unsigned metadata | 7,475,606 |
 
 Both are under the 8,120,000 a full roster's submission declares, which
 `the_largest_roster_a_feed_may_register_fits_the_gas_a_submission_declares` and
 `the_longest_payload_a_full_roster_may_send_fits_as_well` assert. At the
 milestone4 limit of 32 a full roster measured 19,417,652 and could not have been
-submitted at all. Reading the payload is no longer where a long one costs: the
-32 KiB of padding adds about 152,000.
+submitted at all. The 32 KiB of padding adds about 176,000.
 
-**A submission carries its feed's registration**, because `plan` verifies against
-it and cannot read the feed account. That is 111 bytes plus 20 per signer on
-top of the payload: 211 bytes at five signers, 351 at the twelve a feed may
-register. It is instruction data, so it is priced on the storage market with
-the rest of the transaction's bytes, and it is read in the plan's decode.
+**A submission carries only its payload.** On v0.3 it carried its feed's
+registration too, 211 bytes at five signers, because `plan` could not read the
+feed account; on 0.4 the feed's actor holds it.
 
 What a submission is charged is these cycles at the execution base fee, plus
 storage gas for its bytes on the storage market; both base fees start at 8 and
@@ -169,21 +172,22 @@ that succeeds or exits with a code**; a panic, or running out of gas, is charged
 the whole declared limit (`validated_state_diff`'s metered execution). Kanon's
 programs refuse with a non-zero exit for that reason, so a refusal is charged
 what it ran: `a_refused_submission_exits_with_its_code_and_pays_for_what_it_ran`
-executes one on the product ELF and finds 619,531.
+executes one on the product ELF and finds 615,862.
 
 The declared limit is also a cap per block -- the gas already charged in a block
 plus the next transaction's declared limit must fit 10,000,000 -- so the
 relayer and the CLI size it to the roster rather than declaring a flat ceiling:
 `kanon_sdk::call::submission_gas`, 320,000 plus 650,000 a signer, which
 `the_submission_gas_covers_every_roster_a_feed_may_register` holds above every
-roster size with its payload padded to `MAX_PAYLOAD_BYTES`. Admin calls declare 1,000,000. Not in these figures: the
-fee program's reserve and refund runs and the per-block tail, which the chain
-runs unmetered.
+roster size with its payload padded to `MAX_PAYLOAD_BYTES`, and within a
+quarter of it. Admin calls declare 1,000,000. Not in these figures: the fee
+program's reserve and refund runs and the per-block tail, which the chain runs
+unmetered.
 
 > **The sections below measured LEZ v0.2** -- its transaction model, and the
 > `submit_cost`, `register_cost`, `input_cost`, `pull_cost` and `read_cost`
 > guests that M5-00 removed with it. They are the milestone4 record, kept as
-> they were published; the v0.3 figures are the tables above.
+> they were published; the 0.4 figures are the tables above.
 
 ## What the write costs
 
@@ -906,9 +910,9 @@ do about it.
 
 ## What a payload can spend
 
-> Milestone4, at `MAX_RECOVERIES` = 32 and v0.2's 33,554,432-cycle budget. On
-> v0.3 both bounds are twelve and the largest submission is in the v0.3 section
-> above.
+> Milestone4, at `MAX_RECOVERIES` = 32 and v0.2's 33,554,432-cycle budget.
+> Since v0.3 both bounds are twelve and the largest submission is in the 0.4
+> section above.
 
 The rows above are one update's cost. They are not the most an update can cost,
 because the number of packages is the payload's to choose: the count sits in the

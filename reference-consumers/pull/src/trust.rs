@@ -31,12 +31,9 @@
 //! set comes from the consumer, and "the consumer" means this program's own
 //! governed state rather than whoever built the transaction.
 //!
-//! On LEZ v0.3 that needs saying twice, because a settlement's `plan` cannot
-//! read the trust account and so verifies against the trust the *instruction*
-//! carries. What makes that safe is [`crate::program`]'s check in the trust
-//! account's own `apply`: the claimed trust must be exactly the stored one, or
-//! the transaction fails. A caller can name any roster it likes; only the
-//! consumer's is ever verified against.
+//! On LEZ 0.4 the trust account's own actor does the verifying, against the
+//! roster it holds ([`crate::program`]), so a caller never names a roster at
+//! all.
 //!
 //! # Rotation moves the set and the threshold together
 //!
@@ -73,7 +70,7 @@ pub const MAX_DATA_SERVICE_ID_LEN: usize = 64;
 
 /// What a retired feed's trust account holds.
 ///
-/// A shard cannot be handed back, so a retirement writes this, and it is what
+/// A state cannot be handed back, so a retirement writes this, and it is what
 /// tells a retired feed from one never registered. Shorter than any encoded
 /// [`FeedTrust`], so neither can be read as the other.
 pub const RETIRED: &[u8] = b"KANON_PULL_TRUST_RETIRED";
@@ -150,7 +147,7 @@ impl FeedTrust {
     }
 }
 
-/// What a trust account's shard holds.
+/// What a trust account's state holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrustState {
     /// Nothing: no trust was ever registered here.
@@ -162,19 +159,19 @@ pub enum TrustState {
 }
 
 impl TrustState {
-    /// Reads a trust account's shard.
+    /// Reads a trust account's state.
     ///
     /// # Errors
     ///
     /// [`TrustError::TrustUndecodable`] for bytes that are none of the three.
-    pub fn read(shard: &[u8]) -> Result<Self, TrustError> {
-        if shard.is_empty() {
+    pub fn read(state: &[u8]) -> Result<Self, TrustError> {
+        if state.is_empty() {
             return Ok(Self::Unregistered);
         }
-        if shard == RETIRED {
+        if state == RETIRED {
             return Ok(Self::Retired);
         }
-        FeedTrust::try_from_slice(shard)
+        FeedTrust::try_from_slice(state)
             .map(Self::Registered)
             .map_err(|_| TrustError::TrustUndecodable)
     }
@@ -196,7 +193,9 @@ impl TrustState {
 /// Why a feed's trust, or an instruction reading it, was refused.
 ///
 /// 2002 was v0.2's refusal of a squatted address and is reserved: a program's
-/// shard is written only by that program on v0.3, so nobody can occupy one.
+/// state is written only by that program since v0.3, so nobody can occupy one.
+/// 2006 (a trust too large for an account, which 0.4 has no cap for) and 2009
+/// (v0.3's stale claimed trust) are reserved too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrustError {
     /// This feed's trust is already registered at its derived address.
@@ -224,14 +223,6 @@ pub enum TrustError {
         /// The most this program will store.
         max: usize,
     },
-    /// The serialised trust does not fit an account's data.
-    TrustTooLarge,
-    /// The trust an instruction carried is not the one stored.
-    ///
-    /// New on v0.3, where a settlement's `plan` verifies against the trust the
-    /// instruction carries. This is the refusal that makes that safe: a caller
-    /// that carries any roster but the consumer's own gets it.
-    TrustChanged,
 }
 
 impl From<ConfigError> for TrustError {
@@ -250,10 +241,8 @@ impl TrustError {
             Self::NotRegistered => 2003,
             Self::TrustUndecodable => 2004,
             Self::FeedMismatch => 2005,
-            Self::TrustTooLarge => 2006,
             Self::Deregistered => 2007,
             Self::DataServiceIdTooLong { .. } => 2008,
-            Self::TrustChanged => 2009,
             Self::Config(err) => crate::config_code(*err),
         }
     }
@@ -273,10 +262,6 @@ impl fmt::Display for TrustError {
                 f,
                 "the data service label is {len} bytes and this program stores at most {max}"
             ),
-            Self::TrustTooLarge => f.write_str("the serialised trust does not fit the account"),
-            Self::TrustChanged => {
-                f.write_str("the trust this instruction carried is not the one registered")
-            }
             Self::Config(err) => write!(f, "{err:?}"),
         }
     }
@@ -288,8 +273,8 @@ impl fmt::Display for TrustError {
 ///
 /// What [`TrustState::read`] and [`TrustState::registered`] refuse, and
 /// [`TrustError::FeedMismatch`] for a trust stored under another id.
-pub fn live(shard: &[u8], feed_id: &[u8; 32]) -> Result<FeedTrust, TrustError> {
-    let stored = TrustState::read(shard)?.registered()?;
+pub fn live(state: &[u8], feed_id: &[u8; 32]) -> Result<FeedTrust, TrustError> {
+    let stored = TrustState::read(state)?.registered()?;
     if stored.feed_id != *feed_id {
         return Err(TrustError::FeedMismatch);
     }

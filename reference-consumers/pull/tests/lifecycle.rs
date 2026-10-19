@@ -1,13 +1,14 @@
 //! The authority, a feed's trust, and opening an order, as transactions on
-//! LEZ v0.3. Settlement is `settle.rs`.
+//! LEZ 0.4, through LEZ's own executor. Settlement is `settle.rs`.
 
 mod support;
 
+use lee_core::account::AccountId;
 use reference_consumer_pull::{
-    config_address, padded, trust_address, ConfigAccount, FeedTrust, Instruction, OrderAccount,
-    RETIRED,
+    config_address, padded, trust_address, AuthorityCall, ConfigAccount, FeedTrust, Message,
+    OrderAccount, RETIRED,
 };
-use support::chain::{Chain, GENESIS, PROGRAM};
+use support::chain::{Chain, EXECUTOR, GENESIS, PROGRAM};
 
 const NEXT: [u8; 32] = [0x5A; 32];
 const STRANGER: [u8; 32] = [0x11; 32];
@@ -41,7 +42,7 @@ fn order_on(trust: &FeedTrust) -> OrderAccount {
 }
 
 fn config(chain: &Chain) -> ConfigAccount {
-    borsh::from_slice(&chain.shard(&config_address(&PROGRAM))).expect("a config")
+    borsh::from_slice(&chain.state(&config_address(&PROGRAM))).expect("a config")
 }
 
 /// Whether `key` may exercise the authority, asked the way every gated
@@ -52,19 +53,18 @@ fn administers(chain: &Chain, key: [u8; 32]) -> Result<(), u32> {
         feed_id: padded(b"PROBE"),
         ..btc()
     };
-    let feed = trust.feed_id;
-    probe.manage(key, &feed, Instruction::RegisterFeedTrust { trust })
+    probe.authority(key, AuthorityCall::RegisterFeedTrust { trust })
 }
 
 #[test]
 fn the_genesis_key_establishes_the_authority_once() {
     let mut chain = Chain::at(0);
     assert_eq!(
-        chain.authority(STRANGER, Instruction::EstablishAuthority),
+        chain.authority(STRANGER, AuthorityCall::EstablishAuthority),
         Err(1208)
     );
     chain
-        .authority(GENESIS, Instruction::EstablishAuthority)
+        .authority(GENESIS, AuthorityCall::EstablishAuthority)
         .expect("the genesis key establishes");
     assert_eq!(
         config(&chain),
@@ -76,7 +76,7 @@ fn the_genesis_key_establishes_the_authority_once() {
     assert_eq!(administers(&chain, GENESIS), Ok(()));
     assert_eq!(administers(&chain, STRANGER), Err(1204));
     assert_eq!(
-        chain.authority(GENESIS, Instruction::EstablishAuthority),
+        chain.authority(GENESIS, AuthorityCall::EstablishAuthority),
         Err(1206)
     );
 }
@@ -84,15 +84,9 @@ fn the_genesis_key_establishes_the_authority_once() {
 #[test]
 fn a_build_with_no_genesis_key_cannot_be_established_by_anyone() {
     let mut chain = Chain::at(0);
+    chain.genesis = [0; 32];
     assert_eq!(
-        chain.run_as(
-            vec![
-                Chain::meta(config_address(&PROGRAM)),
-                Chain::signer(GENESIS)
-            ],
-            Instruction::EstablishAuthority,
-            &[0; 32],
-        ),
+        chain.authority(GENESIS, AuthorityCall::EstablishAuthority),
         Err(1205)
     );
 }
@@ -100,12 +94,12 @@ fn a_build_with_no_genesis_key_cannot_be_established_by_anyone() {
 #[test]
 fn an_unsigned_authority_is_refused() {
     let mut chain = Chain::administered(0);
-    let mut unsigned = Chain::signer(GENESIS);
-    unsigned.is_authorized = false;
     assert_eq!(
-        chain.run(
-            vec![Chain::meta(config_address(&PROGRAM)), unsigned],
-            Instruction::NominateAuthority { nominee: NEXT },
+        chain.send(
+            AccountId::new(GENESIS),
+            &Message::Authority(AuthorityCall::NominateAuthority { nominee: NEXT }),
+            &[],
+            &[config_address(&PROGRAM)],
         ),
         Err(1203)
     );
@@ -120,27 +114,30 @@ fn nothing_is_administered_before_the_authority_is_established() {
 fn a_handover_takes_two_transactions_and_two_signers() {
     let mut chain = Chain::administered(0);
     assert_eq!(
-        chain.authority(STRANGER, Instruction::NominateAuthority { nominee: NEXT }),
+        chain.authority(STRANGER, AuthorityCall::NominateAuthority { nominee: NEXT }),
         Err(1204)
     );
     assert_eq!(
-        chain.authority(GENESIS, Instruction::NominateAuthority { nominee: [0; 32] }),
+        chain.authority(
+            GENESIS,
+            AuthorityCall::NominateAuthority { nominee: [0; 32] }
+        ),
         Err(1209)
     );
     assert_eq!(
-        chain.authority(NEXT, Instruction::AcceptAuthority),
+        chain.authority(NEXT, AuthorityCall::AcceptAuthority),
         Err(1210)
     );
     chain
-        .authority(GENESIS, Instruction::NominateAuthority { nominee: NEXT })
+        .authority(GENESIS, AuthorityCall::NominateAuthority { nominee: NEXT })
         .expect("nominates");
     assert_eq!(administers(&chain, NEXT), Err(1204), "not yet");
     assert_eq!(
-        chain.authority(STRANGER, Instruction::AcceptAuthority),
+        chain.authority(STRANGER, AuthorityCall::AcceptAuthority),
         Err(1211)
     );
     chain
-        .authority(NEXT, Instruction::AcceptAuthority)
+        .authority(NEXT, AuthorityCall::AcceptAuthority)
         .expect("the nominee accepts");
     assert_eq!(administers(&chain, NEXT), Ok(()));
     assert_eq!(
@@ -175,9 +172,12 @@ fn a_registration_refuses_what_would_never_verify() {
         ..btc()
     };
     assert_eq!(chain.register(&labelled), Err(2008));
-    assert!(chain
-        .shard(&trust_address(&PROGRAM, &btc().feed_id))
-        .is_empty());
+    assert!(
+        chain
+            .state(&trust_address(&PROGRAM, &btc().feed_id))
+            .is_empty(),
+        "nothing registered"
+    );
 }
 
 #[test]
@@ -185,23 +185,19 @@ fn only_the_authority_changes_a_feeds_trust() {
     let mut chain = Chain::administered(0);
     let feed = btc().feed_id;
     assert_eq!(
-        chain.manage(
-            STRANGER,
-            &feed,
-            Instruction::RegisterFeedTrust { trust: btc() }
-        ),
+        chain.authority(STRANGER, AuthorityCall::RegisterFeedTrust { trust: btc() }),
         Err(1204)
     );
     chain.register(&btc()).expect("registers");
     for instruction in [
-        Instruction::RotateSigners {
+        AuthorityCall::RotateSigners {
             feed_id: feed,
             signers: vec![[9; 20]],
             threshold: 1,
         },
-        Instruction::DeregisterFeedTrust { feed_id: feed },
+        AuthorityCall::DeregisterFeedTrust { feed_id: feed },
     ] {
-        assert_eq!(chain.manage(STRANGER, &feed, instruction), Err(1204));
+        assert_eq!(chain.authority(STRANGER, instruction), Err(1204));
     }
     assert_eq!(chain.trust(&feed), btc());
 }
@@ -213,10 +209,9 @@ fn a_rotation_replaces_the_set_and_the_threshold_and_nothing_else() {
     chain.register(&btc()).expect("registers");
     let set: Vec<[u8; 20]> = (1..=4).map(|i| [0x80 + i; 20]).collect();
     chain
-        .manage(
+        .authority(
             GENESIS,
-            &feed,
-            Instruction::RotateSigners {
+            AuthorityCall::RotateSigners {
                 feed_id: feed,
                 signers: set.clone(),
                 threshold: 4,
@@ -232,10 +227,9 @@ fn a_rotation_replaces_the_set_and_the_threshold_and_nothing_else() {
         }
     );
     let code = chain
-        .manage(
+        .authority(
             GENESIS,
-            &feed,
-            Instruction::RotateSigners {
+            AuthorityCall::RotateSigners {
                 feed_id: feed,
                 signers: vec![[1; 20]],
                 threshold: 2,
@@ -251,18 +245,16 @@ fn a_feed_id_survives_being_retired() {
     let feed = btc().feed_id;
     chain.register(&btc()).expect("registers");
     chain
-        .manage(
+        .authority(
             GENESIS,
-            &feed,
-            Instruction::DeregisterFeedTrust { feed_id: feed },
+            AuthorityCall::DeregisterFeedTrust { feed_id: feed },
         )
         .expect("retires");
-    assert_eq!(chain.shard(&trust_address(&PROGRAM, &feed)), RETIRED);
+    assert_eq!(chain.state(&trust_address(&PROGRAM, &feed)), RETIRED);
     assert_eq!(
-        chain.manage(
+        chain.authority(
             GENESIS,
-            &feed,
-            Instruction::DeregisterFeedTrust { feed_id: feed }
+            AuthorityCall::DeregisterFeedTrust { feed_id: feed }
         ),
         Err(2007),
         "not twice"
@@ -277,27 +269,18 @@ fn a_feed_id_survives_being_retired() {
 
 #[test]
 fn a_trust_instruction_names_its_account_by_the_feed() {
+    // The config derives the trust's address from the id the call names, so
+    // a call naming ETH reaches ETH's trust, where nothing is registered, and
+    // BTC's is untouched.
     let mut chain = Chain::administered(0);
     chain.register(&btc()).expect("registers");
     let eth = padded(b"ETH");
     assert_eq!(
-        chain.manage(
-            GENESIS,
-            &btc().feed_id,
-            Instruction::DeregisterFeedTrust { feed_id: eth }
-        ),
-        Err(1103),
-        "BTC's account under ETH's id"
-    );
-    assert_eq!(
-        chain.manage(
-            GENESIS,
-            &eth,
-            Instruction::DeregisterFeedTrust { feed_id: eth }
-        ),
+        chain.authority(GENESIS, AuthorityCall::DeregisterFeedTrust { feed_id: eth }),
         Err(2003),
         "ETH was never registered"
     );
+    assert_eq!(chain.trust(&btc().feed_id), btc());
 }
 
 #[test]
@@ -320,16 +303,15 @@ fn an_order_is_refused_unless_its_owner_signs() {
     let mut chain = Chain::administered(0);
     chain.register(&btc()).expect("registers");
     let order = order_on(&btc());
-    let mut unsigned = Chain::signer(OWNER);
-    unsigned.is_authorized = false;
+    // The owner's account exists, and the transaction is sent to its actor,
+    // but the owner did not sign it.
+    chain
+        .open([0x0C; 32], &order)
+        .expect("the owner opens one order");
     assert_eq!(
-        chain.run(
-            vec![
-                Chain::meta(order_address(&PROGRAM, &ORDER_ID)),
-                unsigned,
-                Chain::meta(trust_address(&PROGRAM, &order.feed_id)),
-            ],
-            Instruction::OpenOrder {
+        chain.send(
+            AccountId::new(OWNER),
+            &Message::OpenOrder {
                 order_id: ORDER_ID,
                 feed_id: order.feed_id,
                 base_asset: order.base_asset,
@@ -338,6 +320,11 @@ fn an_order_is_refused_unless_its_owner_signs() {
                 max_age_ms: order.max_age_ms,
                 limit_price_q64: order.limit_price_q64,
             },
+            &[],
+            &[
+                trust_address(&PROGRAM, &order.feed_id),
+                order_address(&PROGRAM, &ORDER_ID),
+            ],
         ),
         Err(1301)
     );
@@ -373,17 +360,22 @@ fn an_order_is_refused_against_a_registration_it_would_not_mean() {
             1307,
         ),
         (
+            // Its trust account does not exist, so LEZ does not admit it and
+            // the offer is never delivered.
             "a feed nobody registered",
             OrderAccount {
                 feed_id: padded(b"ETH"),
                 ..order_on(&btc())
             },
-            2003,
+            EXECUTOR,
         ),
     ] {
         assert_eq!(chain.open(ORDER_ID, &order), Err(code), "{label}");
     }
-    assert!(chain
-        .shard(&reference_consumer_pull::order_address(&PROGRAM, &ORDER_ID))
-        .is_empty());
+    assert!(
+        chain
+            .state(&reference_consumer_pull::order_address(&PROGRAM, &ORDER_ID))
+            .is_empty(),
+        "nothing opened"
+    );
 }
