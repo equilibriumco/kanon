@@ -241,11 +241,10 @@ fn balance_from(url: &str, result: &serde_json::Value) -> Result<u128, RpcError>
 /// `u128` because that is what `lee_core::account::Nonce` wraps, not because a
 /// nonce needs the width.
 ///
-/// One per **signer**, not one per account in the transaction: a nonce for every
-/// account gets `InvalidInput("Mismatch between number of nonces and
-/// signatures/public keys")` out of the block builder, which -- being the block
-/// builder -- is invisible at the send. `e2e/tests/support/chain.rs` records
-/// that, and it is the kind of thing that costs an afternoon to rediscover.
+/// Asked for the accounts that sign: on LEZ 0.4 a transaction names the nonce
+/// it consumes for each signing account (`Message`'s `nonces`, a map keyed by
+/// account), and a stale one is dropped by the block builder, invisibly at the
+/// send. v0.3 counted nonces against signatures instead; that rule is gone.
 ///
 /// # Errors
 ///
@@ -558,7 +557,14 @@ fn parse_answer(url: &str, body: &str) -> Result<serde_json::Value, RpcError> {
         )));
     }
 
-    match (answer.result, answer.error) {
+    // A null result beside an error is a refusal: some JSON-RPC servers send
+    // both, and since `present` reads a null result as one, reporting that as
+    // malformed would drop the refusal's code and message, the operator's only
+    // diagnostic. @diogofriggo on #127.
+    let result = answer
+        .result
+        .filter(|result| !(result.is_null() && answer.error.is_some()));
+    match (result, answer.error) {
         (Some(result), None) => Ok(result),
         (None, Some(refusal)) => Err(RpcError::Refused {
             url: url.to_owned(),
@@ -661,6 +667,20 @@ mod tests {
             let error = parse_answer(URL, body).expect_err("{body} is not a balance");
             assert_eq!(error.code(), "sequencer_answer_malformed");
         }
+    }
+
+    #[test]
+    fn a_null_result_beside_an_error_is_the_refusal() {
+        let error = parse_answer(
+            URL,
+            r#"{"jsonrpc":"2.0","id":1,"result":null,"error":{"code":-32602,"message":"invalid account"}}"#,
+        )
+        .expect_err("a refusal");
+        assert!(
+            matches!(&error, RpcError::Refused { code: -32602, .. }),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains("invalid account"), "{error}");
     }
 
     #[test]
