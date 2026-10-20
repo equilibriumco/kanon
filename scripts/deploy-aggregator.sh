@@ -107,7 +107,11 @@ wallet_home() {
     "$url" >"$home/wallet_config.json"
   export LEE_WALLET_HOME_DIR="$home"
   # The wallet takes the password from its environment, or else from a TTY;
-  # stdin, which 0.3's took it from, is no longer read.
+  # stdin, which 0.3's took it from, is no longer read. The cost: exported, it
+  # is in every child's environment for the rest of the run, readable in
+  # /proc/<pid>/environ by this user, where the stdin pipe was not. It guards a
+  # wallet home made for this run and discarded with it, holding keys imported
+  # from files this user can already read. @diogofriggo on #127.
   LEE_WALLET_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
   export LEE_WALLET_PASSWORD
   "$KANON_WALLET" check-health </dev/null >/dev/null 2>&1 \

@@ -98,6 +98,7 @@ fn every_flake_pins_the_revision_the_lockfiles_resolve() {
         .current_dir(repo_root())
         .output()
         .expect("git runs");
+    assert!(out.status.success(), "git ls-files failed");
     let flakes = String::from_utf8(out.stdout).expect("utf-8 paths");
     let mut seen = 0;
     for path in flakes.lines().filter(|path| !path.starts_with("m0/")) {

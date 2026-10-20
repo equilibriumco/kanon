@@ -2,8 +2,8 @@
 //! gateway on loopback.
 //!
 //! What is served is built the way the real ones build it. Accounts are LEZ's own
-//! `Account`, one shard per program, serialised as the sequencer serialises it;
-//! the price shard is whatever the aggregator's own `plan` and `apply` write for
+//! `Account`, one actor state per program, serialised as the sequencer serialises it;
+//! the price account's state is whatever the aggregator's own handler writes for
 //! the payload; and the
 //! gateway body is signed through `verifier-core`'s payload builder and rendered
 //! as a gateway renders it, by the fixture `e2e/` drives `kanon submit` with. So
@@ -83,8 +83,8 @@ struct Sequencer {
 
 /// Serves `accounts`, by base58 id, until the process ends. An id not in the
 /// table answers LEZ's default account, as the sequencer does for an address
-/// nothing has written. The whole account comes back, every shard in it, and
-/// the reader takes the shard it selected.
+/// nothing has written. The whole account comes back, every actor state in it,
+/// and the reader takes the one it asked for.
 fn sequencer(accounts: BTreeMap<[u8; 32], Account>) -> Sequencer {
     sequencer_after(accounts, std::time::Duration::ZERO)
 }
@@ -148,7 +148,7 @@ fn sequencer_after(accounts: BTreeMap<[u8; 32], Account>, delay: std::time::Dura
                     assert_eq!(request["method"], "getAccountView", "{request}");
                     let id = request["params"][0]["account_id"]
                         .as_str()
-                        .expect("a selector names a base58 account")
+                        .expect("an actor names a base58 account")
                         .to_owned();
                     let account = table.lock().expect("no test panicked").get(&id).cloned();
                     let result = account.unwrap_or_else(|| {

@@ -319,7 +319,7 @@ async fn deploy_the_aggregator() -> Deployment {
 }
 
 /// Sends an SDK call, signed and paid for by the admin.
-async fn send_call(_program: AccountId, call: &kanon_sdk::Call) {
+async fn send_call(call: &kanon_sdk::Call) {
     chain::send_call(call, &[TEST_ADMIN_KEY]).await;
 }
 
@@ -360,7 +360,7 @@ async fn register(chain: &Deployment, feed: &Feed) -> FeedAccount {
             threshold: THRESHOLD,
         },
     );
-    send_call(chain.program, &call).await;
+    send_call(&call).await;
 
     let stored: FeedAccount = shard_when(
         chain.program,
@@ -399,7 +399,7 @@ async fn submit_and_read_back(
         &registered.feed_id,
         signed_payload(feed, round, value_scaled),
     );
-    send_call(chain.program, &call).await;
+    send_call(&call).await;
     shard_when(
         chain.program,
         price_of(chain, feed),
@@ -558,7 +558,7 @@ async fn the_push_path_verifies_and_publishes_across_a_real_sequencer() {
     // is the line between the two, and the base fee cannot move tenfold in the
     // blocks between.
     let price_actor = kanon_sdk::push::price_actor(&chain.program, &btc_registered.feed_id);
-    let misordered = kanon_sdk::Call {
+    let unauthorised = kanon_sdk::Call {
         to: price_actor,
         message: aggregator_program::Message::Publish(OraclePriceAccount {
             timestamp: by_the_relayer.timestamp + 1,
@@ -569,7 +569,7 @@ async fn the_push_path_verifies_and_publishes_across_a_real_sequencer() {
     let base_fee = chain::base_fee_exec().await;
     let nonce_before = chain::nonces(&[chain.admin]).await;
     let balance_before = chain::balance(chain.admin).await;
-    send_call(chain.program, &misordered).await;
+    send_call(&unauthorised).await;
     assert_eq!(
         chain::nonces(&[chain.admin]).await[0].0,
         nonce_before[0].0 + 1,
@@ -644,7 +644,7 @@ async fn a_refusal_in_a_later_apply_discards_an_earlier_write(chain: &Deployment
         },
     );
     let nonce_before = chain::nonces(&[chain.admin]).await;
-    send_call(chain.program, &call).await;
+    send_call(&call).await;
     assert_eq!(
         chain::nonces(&[chain.admin]).await[0].0,
         nonce_before[0].0 + 1,

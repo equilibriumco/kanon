@@ -1,7 +1,7 @@
 //! `kanon init`, `kanon nominate`, `kanon accept` and `kanon revoke` -- the
 //! aggregator's admin authority itself (M5-03).
 //!
-//! The authority is one account in the aggregator's config shard, and every
+//! The authority is one account in the aggregator's admin config actor's state, and every
 //! administrative instruction checks its signer against it. It is established
 //! once, by the genesis key the build carries, and moves in two steps --
 //! nominate, then accept with the nominee's own signature -- because a
