@@ -41,7 +41,7 @@ fn chain(feeds: &[Feed]) -> fake_sequencer::FakeSequencer {
 
     let program = kanon_chain::submit::program_id(PROGRAM).expect("the published id is hex");
     let mut accounts = vec![(
-        fake_sequencer::wire(kanon_sdk::clock_selector().account_id.value()),
+        fake_sequencer::wire(kanon_sdk::clock_actor().account_id.value()),
         fake_sequencer::clock_data(NOW_MS),
     )];
     for feed in feeds {

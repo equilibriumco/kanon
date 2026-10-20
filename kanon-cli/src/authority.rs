@@ -1,7 +1,7 @@
 //! `kanon init`, `kanon nominate`, `kanon accept` and `kanon revoke` -- the
 //! aggregator's admin authority itself (M5-03).
 //!
-//! The authority is one account in the aggregator's config shard, and every
+//! The authority is one account in the aggregator's admin config actor's state, and every
 //! administrative instruction checks its signer against it. It is established
 //! once, by the genesis key the build carries, and moves in two steps --
 //! nominate, then accept with the nominee's own signature -- because a
@@ -79,7 +79,6 @@ pub async fn init(args: &KeyArgs, endpoint: &Endpoint, json: bool) -> Result<(),
     send(
         endpoint,
         sequencer,
-        program,
         &kanon_sdk::call::initialise_admin(&program, signer),
         key,
         json,
@@ -124,7 +123,6 @@ pub async fn nominate(args: &NominateArgs, endpoint: &Endpoint, json: bool) -> R
     send(
         endpoint,
         sequencer,
-        program,
         &kanon_sdk::call::nominate_admin(&program, signer, successor),
         key,
         json,
@@ -164,7 +162,6 @@ pub async fn accept(args: &KeyArgs, endpoint: &Endpoint, json: bool) -> Result<(
     send(
         endpoint,
         sequencer,
-        program,
         &kanon_sdk::call::accept_admin(&program, signer),
         key,
         json,
@@ -199,7 +196,6 @@ pub async fn revoke(args: &RevokeArgs, endpoint: &Endpoint, json: bool) -> Resul
     send(
         endpoint,
         sequencer,
-        program,
         &kanon_sdk::call::revoke_admin(&program, signer),
         key,
         json,
@@ -296,7 +292,6 @@ fn describe(config: &aggregator_program::admin::AdminAccount) -> String {
 async fn send(
     endpoint: &Endpoint,
     sequencer: &str,
-    program: AccountId,
     call: &kanon_sdk::Call,
     key: [u8; 32],
     json: bool,
@@ -304,7 +299,6 @@ async fn send(
 ) -> Result<(), Failure> {
     let accepted = chain::sign_and_send(
         sequencer,
-        program,
         call,
         key,
         endpoint.gas_limit.unwrap_or(kanon_sdk::call::ADMIN_GAS),

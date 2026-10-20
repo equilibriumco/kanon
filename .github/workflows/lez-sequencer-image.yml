@@ -221,7 +221,7 @@ jobs:
           # linked against whatever this same runner provided.
           # `DEBIAN_FRONTEND=noninteractive` because the alternative to a package
           # that wants to ask something is a build that waits for an answer
-          # nobody can give. None of the six below prompts today; the point is
+          # nobody can give. None of the seven below prompts today; the point is
           # that a build which hangs for ever is a much worse failure than one
           # that errors, and this rules out that whole class for the price of one
           # assignment.
@@ -233,6 +233,9 @@ jobs:
           # timeout before falling back. Six packages, sixteen and a half minutes,
           # and it did eventually succeed -- which is what makes it worth pinning
           # down rather than re-running until it looks fine.
+          # libpcsclite1 since LEZ 0.4: `dev`'s sequencer links the PC/SC library
+          # (Keycard support, through `pcsc-sys`), and an image without it
+          # failed its own `--help` check below.
           RUN printf 'Acquire::ForceIPv4 "true";\n' > /etc/apt/apt.conf.d/99force-ipv4 \
            && DEBIAN_FRONTEND=noninteractive apt-get update \
            && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -242,6 +245,7 @@ jobs:
                 zlib1g \
                 libzstd1 \
                 libbrotli1 \
+                libpcsclite1 \
            && rm -rf /var/lib/apt/lists/*
 
           # One copy, two uses: `fetch` extracts this tree, and the entrypoint

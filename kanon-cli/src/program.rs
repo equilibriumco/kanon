@@ -1,6 +1,6 @@
 //! `kanon program` -- what the deployed program is (M5-01, M5-09).
 //!
-//! On LEZ v0.3 a program is a header account in `program_loader`'s shard: the
+//! On LEZ a program is a header account in `program_loader`'s state: the
 //! image id of the bytecode, recomputed by the loader from the segment chain at
 //! deploy or update time and never taken from the caller; the first segment of
 //! that chain; and whether the header is frozen. So the header answers the two
@@ -41,7 +41,7 @@ struct Header {
 /// # Errors
 ///
 /// [`Failure::Absent`] when there is no program at the id, [`Failure::Refused`]
-/// when the loader's shard there is not a header, [`Failure::Chain`] when the
+/// when the loader's state there is not a header, [`Failure::Chain`] when the
 /// sequencer would not answer.
 pub async fn run(endpoint: &Endpoint, json: bool) -> Result<(), Failure> {
     let program = endpoint.program()?;
@@ -49,8 +49,8 @@ pub async fn run(endpoint: &Endpoint, json: bool) -> Result<(), Failure> {
     let client = kanon_chain::client()
         .map_err(|error| Failure::Chain(format!("cannot build an HTTPS client: {error}")))?;
 
-    let selector = lee_core::account::ProgramShardSelector::new(program, PROGRAM_LOADER_ACCOUNT_ID);
-    let data = kanon_chain::account_data(&client, sequencer, &selector, TIMEOUT)
+    let actor = lee_core::account::Actor::new(program, PROGRAM_LOADER_ACCOUNT_ID);
+    let data = kanon_chain::account_data(&client, sequencer, &actor, TIMEOUT)
         .await
         .map_err(|error| Failure::Chain(error.to_string()))?
         .ok_or_else(|| {
@@ -61,7 +61,7 @@ pub async fn run(endpoint: &Endpoint, json: bool) -> Result<(), Failure> {
         })?;
     let header = ProgramHeader::try_from_slice(&data).map_err(|error| {
         Failure::Refused(format!(
-            "the loader's shard at {} is not a program header: {error}",
+            "the loader's state at {} is not a program header: {error}",
             hex(program.value())
         ))
     })?;

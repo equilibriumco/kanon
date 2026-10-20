@@ -2,8 +2,8 @@
 //! gateway on loopback.
 //!
 //! What is served is built the way the real ones build it. Accounts are LEZ's own
-//! `Account`, one shard per program, serialised as the sequencer serialises it;
-//! the price shard is whatever the aggregator's own `plan` and `apply` write for
+//! `Account`, one actor state per program, serialised as the sequencer serialises it;
+//! the price account's state is whatever the aggregator's own handler writes for
 //! the payload; and the
 //! gateway body is signed through `verifier-core`'s payload builder and rendered
 //! as a gateway renders it, by the fixture `e2e/` drives `kanon submit` with. So
@@ -17,8 +17,7 @@ use std::sync::{Arc, Mutex};
 use aggregator_program::FeedAccount;
 use k256::ecdsa::SigningKey;
 use kanon_relayer_module::logos_module_dispatch;
-use lee_core::account::{Account, AccountId, ShardData};
-use lee_core::program::{AccountMeta, PlanInput};
+use lee_core::account::{Account, AccountId, ActorState};
 use verifier_core::test_support::address_of;
 
 #[path = "../../../e2e/tests/support/gateway.rs"]
@@ -84,8 +83,8 @@ struct Sequencer {
 
 /// Serves `accounts`, by base58 id, until the process ends. An id not in the
 /// table answers LEZ's default account, as the sequencer does for an address
-/// nothing has written. The whole account comes back, every shard in it, and
-/// the reader takes the shard it selected.
+/// nothing has written. The whole account comes back, every actor state in it,
+/// and the reader takes the one it asked for.
 fn sequencer(accounts: BTreeMap<[u8; 32], Account>) -> Sequencer {
     sequencer_after(accounts, std::time::Duration::ZERO)
 }
@@ -149,7 +148,7 @@ fn sequencer_after(accounts: BTreeMap<[u8; 32], Account>, delay: std::time::Dura
                     assert_eq!(request["method"], "getAccountView", "{request}");
                     let id = request["params"][0]["account_id"]
                         .as_str()
-                        .expect("a selector names a base58 account")
+                        .expect("an actor names a base58 account")
                         .to_owned();
                     let account = table.lock().expect("no test panicked").get(&id).cloned();
                     let result = account.unwrap_or_else(|| {
@@ -182,18 +181,18 @@ fn sequencer_after(accounts: BTreeMap<[u8; 32], Account>, delay: std::time::Dura
 fn clock_account(now_ms: u64) -> Account {
     let mut data = [0u8; 16];
     data[8..].copy_from_slice(&now_ms.to_le_bytes());
-    Account::default().with_shard(
+    Account::default().with_actor_state(
         AccountId::new(kanon_clock_program()),
-        ShardData::try_from(data.to_vec()).expect("fits"),
+        ActorState::from(data.to_vec()),
     )
 }
 
 fn kanon_clock_program() -> [u8; 32] {
-    *kanon_sdk::clock_selector().program_account_id.value()
+    *kanon_sdk::clock_actor().program_account_id.value()
 }
 
 fn clock_id() -> [u8; 32] {
-    *kanon_sdk::clock_selector().account_id.value()
+    *kanon_sdk::clock_actor().account_id.value()
 }
 
 fn registration(roster: &[SigningKey], threshold: u8) -> FeedAccount {
@@ -212,43 +211,54 @@ fn registration(roster: &[SigningKey], threshold: u8) -> FeedAccount {
     }
 }
 
-/// An account whose shard of the aggregator holds `data`.
+/// An account whose actor state at the aggregator holds `data`.
 fn aggregators(data: Vec<u8>) -> Account {
-    Account::default().with_shard(AGG, ShardData::try_from(data).expect("fits"))
+    Account::default().with_actor_state(AGG, ActorState::from(data))
 }
 
 /// What the aggregator writes into the price account for `payload` against
-/// `stored`: its own `plan`, then its own `apply` on the empty price shard.
+/// `stored`: its own handler at the feed's actor, then at the price account's
+/// with the message the feed sent it, as LEZ 0.4 delivers the two.
 fn published_price(stored: &FeedAccount, payload: &[u8]) -> Vec<u8> {
-    use aggregator_program::{feed_account_id, price_account_id, try_apply, try_plan};
+    use aggregator_program::{feed_account_id, handle, price_account_id, Message};
+    use lee_core::account::Actor;
+    use lee_core::program::ReceiveInput;
 
-    let feed_at = feed_account_id(&AGG, &stored.feed_id);
-    let price_at = price_account_id(&AGG, &feed_at);
-    let meta = |account_id| AccountMeta {
-        account_id,
-        is_authorized: false,
-        program_account_id: AGG,
-    };
-    let instruction = aggregator_program::Instruction::SubmitPrice {
-        registration: stored.clone(),
-        payload: payload.to_vec(),
-    };
-    let input = PlanInput {
-        self_account_id: AGG,
-        caller_account_id: None,
-        accounts: vec![meta(feed_at), meta(price_at)],
-        instruction_data: borsh::to_vec(&instruction).expect("encodes"),
-    };
-    let plan = try_plan(&input, instruction, &[0; 32]).expect("the aggregator plans it");
-    let effect = plan
-        .output()
-        .effects
-        .iter()
-        .find(|effect| effect.selector.account_id == price_at)
+    let feed = Actor::new(feed_account_id(&AGG, &stored.feed_id), AGG);
+    let price = Actor::new(price_account_id(&AGG, &feed.account_id), AGG);
+    let submitted = handle(
+        &ReceiveInput {
+            receiver: feed,
+            from: None,
+            is_authorized: false,
+            pre_state: borsh::to_vec(stored).expect("encodes").into(),
+            message: borsh::to_vec(&Message::SubmitPrice {
+                payload: payload.to_vec(),
+            })
+            .expect("encodes"),
+        },
+        &[0; 32],
+    )
+    .expect("the aggregator verifies the served payload");
+    let publication = submitted
+        .sync_messages
+        .into_iter()
+        .find(|message| message.to == price)
         .expect("a publication");
-    try_apply(borsh::from_slice(&effect.data).expect("an effect"), &[])
-        .expect("the aggregator publishes the served payload")
-        .expect("a first publication writes")
+    handle(
+        &ReceiveInput {
+            receiver: price,
+            from: Some(feed),
+            is_authorized: false,
+            pre_state: Vec::new().into(),
+            message: publication.message,
+        },
+        &[0; 32],
+    )
+    .expect("the aggregator publishes")
+    .post_state
+    .expect("a first publication writes")
+    .into_inner()
 }
 
 /// The gateway body for `FEED`, signed by `signers` at `VALUE`.

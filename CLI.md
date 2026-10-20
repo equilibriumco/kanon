@@ -17,8 +17,8 @@ Built from `kanon-cli/`, which is its own workspace. `cargo build --release
 | flag | environment | what it is |
 | --- | --- | --- |
 | `--sequencer` | `KANON_SEQUENCER_URL` | The LEZ sequencer's JSON-RPC endpoint. |
-| `--program` | `KANON_PROGRAM_ID` | The deployed aggregator's program account, hex, as `TESTNET.md` publishes it. On LEZ v0.3 that is the account its program header lives in, not its image id. |
-| `--gas-limit` | `KANON_GAS_LIMIT` | The most cycles a signed transaction may run, overriding the default. Unset, `submit` declares 320,000 plus 650,000 for each signer the feed registers (3,570,000 for five), and every other command 1,000,000. LEZ v0.3 charges gas as cycles and refuses a transaction without a limit; the limit is also what a block reserves for the transaction, and running out of gas is charged all of it. The signing key pays. |
+| `--program` | `KANON_PROGRAM_ID` | The deployed aggregator's program account, hex, as `TESTNET.md` publishes it. On LEZ that is the account its program header lives in, not its image id. |
+| `--gas-limit` | `KANON_GAS_LIMIT` | The most cycles a signed transaction may run, overriding the default. Unset, `submit` declares 320,000 plus 650,000 for each signer the feed registers (3,570,000 for five), and every other command 1,000,000. LEZ charges gas as cycles and refuses a transaction without a limit; the limit is also what a block reserves for the transaction, and running out of gas is charged all of it. The signing key pays. |
 
 Both are global: they may appear before or after the subcommand. Setting them in
 the environment once is the expected way to use this.
@@ -58,8 +58,8 @@ Needs no key and signs nothing.
 
 ### `kanon program`
 
-What the deployed program is. On LEZ v0.3 the program id is a header account
-in `program_loader`'s shard, and the header holds the bytecode's image id --
+What the deployed program is. On LEZ the program id is a header account, held
+in `program_loader`'s actor state on it, and the header holds the bytecode's image id --
 recomputed by the loader from the segments, never supplied by the deployer --
 the first segment, and whether it is frozen.
 
@@ -92,7 +92,7 @@ fine, which is how a file written by `echo` arrives.
 
 Every one of these prints the account it signed as. The admin commands also
 read the stored admin config first, and refuse here, exit 2, when the key is not
-the admin's -- on LEZ v0.3 a refusal on chain is still charged. `pause` and
+the admin's -- on LEZ a refusal on chain is still charged. `pause` and
 `unpause` read the feed too, and refuse a lever already in the position asked
 for. If a read fails, the command says so and sends anyway.
 
@@ -235,7 +235,7 @@ and that cannot be undone (`[M2-06:01]`).
 
 Each of these reads the stored config first and refuses here, exit 2, when the
 chain would certainly refuse: an authority already established, a signer that
-is not the admin, a signer that is not the nominee. On LEZ v0.3 a refused
+is not the admin, a signer that is not the nominee. On LEZ a refused
 transaction is still charged, so this saves paying to be told no. If the config
 cannot be read, the command says so and sends anyway. With no authority
 established, `nominate`, `accept` and `revoke` exit 3.

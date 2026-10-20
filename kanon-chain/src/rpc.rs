@@ -32,7 +32,7 @@
 
 use std::time::Duration;
 
-use lee_core::account::{Account, ProgramShardSelector};
+use lee_core::account::{Account, Actor};
 
 use serde::Deserialize;
 
@@ -132,8 +132,8 @@ impl RpcError {
 /// number rather than a whole account, so nothing here has to agree with LEZ's
 /// account encoding to read it.
 const BALANCE: &str = "getAccountBalance";
-/// The method that answers with an account's nonce and one program's shard of
-/// it.
+/// The method that answers with an account's nonce and one program's actor
+/// state on it, or `null` for an account that does not exist.
 const ACCOUNT_VIEW: &str = "getAccountView";
 /// The method that answers with a signer's next nonce.
 const NONCES: &str = "getAccountsNonces";
@@ -162,10 +162,21 @@ struct Answer {
     jsonrpc: Option<String>,
     #[serde(default)]
     id: Option<u64>,
-    #[serde(default)]
+    // `default` alone reads `"result": null` as no result at all, and null is
+    // an answer: `getAccountView`'s for an account that does not exist. So an
+    // absent key is `None`, and a present one, null included, is `Some`.
+    #[serde(default, deserialize_with = "present")]
     result: Option<serde_json::Value>,
     #[serde(default)]
     error: Option<Refusal>,
+}
+
+/// A key that is there, whatever its value; `default` covers the one that is
+/// not.
+fn present<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<serde_json::Value>, D::Error> {
+    serde_json::Value::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Deserialize)]
@@ -230,11 +241,10 @@ fn balance_from(url: &str, result: &serde_json::Value) -> Result<u128, RpcError>
 /// `u128` because that is what `lee_core::account::Nonce` wraps, not because a
 /// nonce needs the width.
 ///
-/// One per **signer**, not one per account in the transaction: a nonce for every
-/// account gets `InvalidInput("Mismatch between number of nonces and
-/// signatures/public keys")` out of the block builder, which -- being the block
-/// builder -- is invisible at the send. `e2e/tests/support/chain.rs` records
-/// that, and it is the kind of thing that costs an afternoon to rediscover.
+/// Asked for the accounts that sign: on LEZ 0.4 a transaction names the nonce
+/// it consumes for each signing account (`Message`'s `nonces`, a map keyed by
+/// account), and a stale one is dropped by the block builder, invisibly at the
+/// send. v0.3 counted nonces against signatures instead; that rule is gone.
 ///
 /// # Errors
 ///
@@ -261,12 +271,14 @@ pub async fn account_nonces(
     })
 }
 
-/// One program's shard of an account, or `None` when nothing has written it.
+/// One program's actor state on an account, or `None` when nothing has
+/// written it.
 ///
-/// On LEZ v0.3 an account holds one shard per program, and `selector` names
-/// both: the account, and the program whose shard is wanted. A price account
+/// On LEZ 0.4 an account holds one actor state per program, and `actor` names
+/// both: the account, and the program whose state is wanted. A price account
 /// that has never published is the first-publication case rather than an
-/// error, which is why this answers `Option`: an unwritten shard is empty.
+/// error, which is why this answers `Option`: an account that does not exist,
+/// and a state nothing has written, are both empty.
 ///
 /// # Errors
 ///
@@ -275,29 +287,36 @@ pub async fn account_nonces(
 pub async fn account_data(
     client: &reqwest::Client,
     sequencer_url: &str,
-    selector: &ProgramShardSelector,
+    actor: &Actor,
     timeout: Duration,
 ) -> Result<Option<Vec<u8>>, RpcError> {
-    let account = account_view(client, sequencer_url, selector, timeout).await?;
-    let data: Vec<u8> = account.data.shard(selector.program_account_id).to_vec();
+    let Some(account) = account_view(client, sequencer_url, actor, timeout).await? else {
+        return Ok(None);
+    };
+    let data: Vec<u8> = account
+        .data
+        .actor_state(actor.program_account_id)
+        .clone()
+        .into_inner();
     Ok((!data.is_empty()).then_some(data))
 }
 
-/// An account as `selector` views it: its nonce, and the selected shard.
+/// An account as `actor` views it: its nonce, and the selected actor state.
+/// `None` for an account that does not exist.
 ///
 /// # Errors
 ///
 /// [`RpcError`] when the sequencer could not be reached or did not answer an
-/// account.
+/// account or `null`.
 pub async fn account_view(
     client: &reqwest::Client,
     sequencer_url: &str,
-    selector: &ProgramShardSelector,
+    actor: &Actor,
     timeout: Duration,
-) -> Result<Account, RpcError> {
-    let wire = serde_json::to_value(selector).map_err(|error| RpcError::Malformed {
+) -> Result<Option<Account>, RpcError> {
+    let wire = serde_json::to_value(actor).map_err(|error| RpcError::Malformed {
         url: sequencer_url.to_owned(),
-        detail: format!("the selector does not serialise: {error}"),
+        detail: format!("the actor does not serialise: {error}"),
     })?;
     let result = call(
         client,
@@ -307,7 +326,10 @@ pub async fn account_view(
         timeout,
     )
     .await?;
-    account_from(sequencer_url, &result)
+    if result.is_null() {
+        return Ok(None);
+    }
+    account_from(sequencer_url, &result).map(Some)
 }
 
 /// An account out of a JSON-RPC result.
@@ -535,7 +557,14 @@ fn parse_answer(url: &str, body: &str) -> Result<serde_json::Value, RpcError> {
         )));
     }
 
-    match (answer.result, answer.error) {
+    // A null result beside an error is a refusal: some JSON-RPC servers send
+    // both, and since `present` reads a null result as one, reporting that as
+    // malformed would drop the refusal's code and message, the operator's only
+    // diagnostic. @diogofriggo on #127.
+    let result = answer
+        .result
+        .filter(|result| !(result.is_null() && answer.error.is_some()));
+    match (result, answer.error) {
         (Some(result), None) => Ok(result),
         (None, Some(refusal)) => Err(RpcError::Refused {
             url: url.to_owned(),
@@ -641,6 +670,30 @@ mod tests {
     }
 
     #[test]
+    fn a_null_result_beside_an_error_is_the_refusal() {
+        let error = parse_answer(
+            URL,
+            r#"{"jsonrpc":"2.0","id":1,"result":null,"error":{"code":-32602,"message":"invalid account"}}"#,
+        )
+        .expect_err("a refusal");
+        assert!(
+            matches!(&error, RpcError::Refused { code: -32602, .. }),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains("invalid account"), "{error}");
+    }
+
+    #[test]
+    fn a_null_result_is_an_answer() {
+        // `getAccountView` answers null for an account that does not exist; it
+        // read as "neither a result nor an error" until the e2e push suite
+        // asked about a feed before registering it.
+        let result = parse_answer(URL, r#"{"jsonrpc":"2.0","id":1,"result":null}"#)
+            .expect("null is a result");
+        assert!(result.is_null());
+    }
+
+    #[test]
     fn an_answer_to_some_other_request_is_not_this_wallets_balance() {
         // The envelope is what distinguishes this call's answer from a proxy's
         // own page, a cached reply to a different call, or somebody else's
@@ -702,36 +755,33 @@ mod tests {
 
     #[test]
     fn an_account_decodes_as_lez_serialises_it() {
-        // No v0.3 capture yet: the public testnet still runs v0.2. So this pins
-        // the round trip through LEZ's own serialisation, which is what the
-        // sequencer answers with, and `e2e/` reads a live one.
-        use lee_core::account::{Account, AccountId, Nonce, ShardData};
+        // This pins the round trip through LEZ's own serialisation, which is
+        // what the sequencer answers with, and `e2e/` reads a live one.
+        use lee_core::account::{Account, AccountId, ActorState, Nonce};
 
         let program = AccountId::new([7; 32]);
         let account = Account {
             nonce: Nonce(3),
             ..Account::default()
         }
-        .with_shard(
-            program,
-            ShardData::try_from(b"BTC\0".to_vec()).expect("fits"),
-        );
+        .with_actor_state(program, ActorState::from(b"BTC\0".to_vec()));
         let wire = serde_json::to_value(&account).expect("serialises");
         let read = account_from(URL, &wire).expect("decodes");
         assert_eq!(read, account);
-        assert_eq!(read.data.shard(program).as_ref(), b"BTC\0");
-        assert!(read.data.shard(AccountId::new([8; 32])).is_empty());
+        assert_eq!(read.data.actor_state(program).as_ref(), b"BTC\0");
+        assert!(read.data.actor_state(AccountId::new([8; 32])).is_empty());
     }
 
     #[test]
     fn a_result_that_is_not_an_account_is_malformed() {
-        // A `null`, or a proxy's page, must not read as LEZ's default account,
-        // which is what an unwritten address answers and a caller treats as
-        // "nothing here" rather than as an error.
+        // A proxy's page, or another version's account, must not read as an
+        // empty account, which a caller treats as "nothing here" rather than as
+        // an error. (`null` is the sequencer's own answer for an account that
+        // does not exist, and `account_view` turns it into `None` before this.)
         for result in [
-            serde_json::Value::Null,
             serde_json::json!({"data": []}),
-            serde_json::json!({"nonce": 0, "data": {"shards": {}, "owner": 1}}),
+            serde_json::json!({"nonce": 0, "data": {"actor_states": {}, "owner": 1}}),
+            serde_json::json!({"nonce": 0, "data": {"shards": {}}}),
         ] {
             assert!(
                 matches!(account_from(URL, &result), Err(RpcError::Malformed { .. })),

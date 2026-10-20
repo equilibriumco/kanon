@@ -142,9 +142,8 @@ fn message_of(envelope: &str) -> lee::public_transaction::Message {
 fn expected(call: &kanon_sdk::Call, gas_limit: u64) -> lee::public_transaction::Message {
     message_of(
         &kanon_chain::submit::signed(
-            program(),
             call,
-            vec![lee_core::account::Nonce(NONCE)],
+            lee_core::account::Nonce(NONCE),
             &key_bytes(),
             kanon_chain::submit::Fees::for_gas(gas_limit),
         )
@@ -254,7 +253,7 @@ fn submit_pushes_the_payload_the_gateway_served() {
     );
     let call = kanon_sdk::call::submit_price(
         &program(),
-        &registration,
+        &registration.feed_id,
         kanon_sdk::payload::payload(&on_roster.kept),
     );
     assert_eq!(sent(&chain), vec![expected(&call, SUBMIT_GAS)]);
@@ -820,7 +819,7 @@ fn serving_admin(feed: Option<Vec<u8>>) -> fake_sequencer::FakeSequencer {
     )];
     if let Some(feed) = feed {
         let feed_id = kanon_chain::padded_feed_id("BTC").expect("a short feed id");
-        let account = kanon_sdk::push::feed_selector(&program(), &feed_id).account_id;
+        let account = kanon_sdk::push::feed_actor(&program(), &feed_id).account_id;
         accounts.push((fake_sequencer::wire(account.value()), feed));
     }
     fake_sequencer::serving(Answer::PerAccount(accounts))

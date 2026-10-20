@@ -13,8 +13,8 @@
 #     `lez-sequencer-image.yml`, and is what CI uses. Both leave the same layout
 #     behind, so `start`, `smoke` and `stop` do not care which ran.
 #
-#   * `start` runs the sequencer **in a container** by default, beside the
-#     Bedrock node that was already one. `KANON_SEQUENCER_RUNTIME=host` runs the
+#   * `start` runs the sequencer **in a container** by default.
+#     `KANON_SEQUENCER_RUNTIME=host` runs the
 #     binary as a host process instead, which is the only thing that works where
 #     the published image's glibc does not -- NixOS, or any host that is not
 #     x86_64 linux, where `build` is the way in. ADR 34 records the switch and
@@ -25,9 +25,12 @@
 #     sequencer built from any other revision than the one `lee_core` resolves
 #     to is the failure mode this exists to make impossible.
 #
-# Why it runs Bedrock plus `sequencer_service` directly rather than going
-# through `lgs test-node`, why CI pulls an image rather than building, and what
-# `start` feature-detects from the binary's `--help` and why: ADR 12,
+#   * From LEZ 0.4 the sequencer is built with its `standalone` feature, which
+#     mocks the Bedrock connection: there is no Bedrock node to run beside it.
+#     It is set up into a home once (`setup`) and started from it (`start`).
+#
+# Why it runs `sequencer_service` directly rather than going through `lgs
+# test-node`, and why CI pulls an image rather than building: ADR 12,
 # `adr/0012-a-standalone-lez-sequencer-without-lgs-run-from-a-prebuilt-image.md`.
 #
 # Requirements: docker (with the compose plugin), a host Rust toolchain, git,
@@ -67,7 +70,12 @@ readonly RUNTIME="${KANON_SEQUENCER_RUNTIME:-container}"
 # The script owns the number and `format` prints it, the way `pin` prints the
 # revision, so `lez-sequencer-image.yml` stamps what this file asks for rather
 # than carrying a second copy to keep in step.
-readonly IMAGE_FORMAT=1
+# 3: libpcsclite1 joined the apt list, after a format-2 image that could not
+# start was left in the runners' local docker. 4: the binary is built with
+# `prove`, so a format-3 image's payload is not one to reuse. 5: a format-4
+# image went out with the old binary before the forced rebuild replaced it,
+# and a runner that pulled it would keep it at 4.
+readonly IMAGE_FORMAT=5
 # The label it is stamped as, on both sides.
 readonly FORMAT_LABEL=co.equilibrium.kanon.image-format
 # Marks a container this script started, so a name collision with something
@@ -78,6 +86,10 @@ readonly OWNER_LABEL=co.equilibrium.kanon.sequencer
 # sharing a port.
 readonly CONTAINER="${KANON_SEQUENCER_CONTAINER:-kanon-lez-sequencer}"
 readonly PORT="${KANON_SEQUENCER_PORT:-3055}"
+# The Bedrock wallet key `setup` records as paying the node's inscriptions:
+# LEZ's own debug value (its `Justfile`'s `BEDROCK_FUNDING_PUBLIC_KEY`). A
+# standalone sequencer never spends it, but `setup` requires one.
+readonly FUNDING_PUBLIC_KEY="2e03b2eff5a45478e7e79668d2a146cf2c5c7925bce927f2b1c67f2ab4fc0d26"
 # Where the image keeps the config the sequencer is pointed at. The image's own
 # copy of the file `fetch` extracts, so the two runtimes read the same bytes --
 # LEZ's committed debug config, unmodified, which is the property ADR 12 chose
@@ -94,12 +106,7 @@ readonly CONTAINER_HOME=/var/lib/lez
 # would go on to run `--help` with an empty command and report that instead.
 HOST_CONFIG=""
 HOST_BIN=""
-# Fixed by the debug config's `bedrock_config.node_url`, which is
-# `http://localhost:18080`. Changing it means rewriting the config, so it is
-# not offered as a knob.
-readonly BEDROCK_PORT=18080
 readonly READY_TIMEOUT="${KANON_SEQUENCER_TIMEOUT:-180}"
-readonly BEDROCK_BLOCK_TIMEOUT=60
 
 log() { printf '[lez-sequencer] %s\n' "$*" >&2; }
 die() { log "$*"; exit 1; }
@@ -218,7 +225,15 @@ cmd_build() {
   [ "$actual" = "$rev" ] || die "checkout at $dir is $actual, expected $rev"
 
   log "building sequencer_service (first build takes minutes)"
-  ( cd "$dir" && cargo build --release --bin sequencer_service )
+  # `standalone` replaces the Bedrock connection with LEZ's own mock, which is
+  # what "a sequencer in standalone mode" means from LEZ 0.4 on: no Bedrock
+  # node to start, resolve or wait for. `prove` links risc0's executor in
+  # process, as LEZ's own Dockerfile builds it; without it every execution,
+  # genesis included, spawns an `r0vm` the image does not carry, and the
+  # sequencer dies at genesis with "No such file or directory". The image
+  # workflow reuses a published binary across format bumps, so a change to
+  # these features needs that workflow dispatched with `force`.
+  ( cd "$dir" && cargo build --release --features standalone,prove -p sequencer_service --bin sequencer_service )
   log "built $dir/target/release/sequencer_service"
 }
 
@@ -240,11 +255,14 @@ image_ref() { printf '%s:%s' "$IMAGE" "$(lez_rev)"; }
 #
 # An image already present is used as-is, which makes both callers idempotent and
 # lets the container path be exercised locally against a hand-built image rather
-# than only against the registry.
+# than only against the registry -- unless it is of another format, which a
+# republish at the same revision replaces: a runner that kept the old one would
+# otherwise refuse it for ever rather than fetch the new.
 ensure_image() {
   local ref
   ref="$(image_ref)"
-  if docker image inspect "$ref" >/dev/null 2>&1; then
+  if docker image inspect "$ref" >/dev/null 2>&1 \
+    && [ "$(image_format "$ref")" = "$IMAGE_FORMAT" ]; then
     log "using local image $ref"
   else
     log "pulling $ref"
@@ -346,95 +364,6 @@ sequencer_bin() {
   printf '%s' "$bin"
 }
 
-bedrock_up() {
-  local dir
-  dir="$(checkout_dir)/bedrock"
-  # Wanted in both runtimes: the compose file is LEZ's own and has to be on the
-  # host for `docker compose` to read it, so even the container path needs a
-  # checkout. `fetch` is the cheap way to get one.
-  [ -d "$dir" ] || die \
-    "no bedrock directory in the LEZ checkout at $dir; run: $0 fetch (or $0 build)"
-
-  # From LEZ v0.3 the compose file builds its image from a node binary resolved
-  # into `bedrock/.resolved/` -- a matching release if there is one, otherwise a
-  # build of the Cargo-resolved Logos revision -- rather than pulling a tag.
-  # LEZ's own resolver does that; it is run once and its output reused. A
-  # checkout without the resolver is an older LEZ whose compose file pulls.
-  local resolver="$dir/tools/resolve_bedrock_node_in_docker.sh"
-  if [ -f "$resolver" ] && [ ! -x "$dir/.resolved/logos-blockchain-node" ]; then
-    log "resolving the bedrock node binary (first run builds or downloads it)"
-    bash "$resolver"
-  fi
-
-  log "starting bedrock node (docker compose)"
-  ( cd "$dir" && docker compose up -d --build )
-
-  # The sequencer's own startup blocks on Bedrock's time service, so waiting
-  # here turns "sequencer never came up" into "bedrock never came up", which is
-  # the more useful failure.
-  local waited=0
-  until curl -fsS -m 5 "http://localhost:$BEDROCK_PORT/time/info" >/dev/null 2>&1; do
-    waited=$((waited + 2))
-    [ "$waited" -lt "$READY_TIMEOUT" ] || {
-      bedrock_log_tail
-      die "bedrock did not answer /time/info within ${READY_TIMEOUT}s"
-    }
-    sleep 2
-  done
-
-  # Answering is not producing. From v0.3 the sequencer opens its RPC only
-  # after it has processed one live Bedrock block, so a Bedrock that answers
-  # but makes no blocks leaves the sequencer silent after "Sequencer connected"
-  # until the readiness timeout -- which is how CI run 36713007936 attempt 1
-  # failed. The devnet makes a block every two seconds or so (1 s slots,
-  # activation 1/2), so a minute without one is a stall, not bad luck. One
-  # restart is tried, and said; a second stall is a failure with Bedrock's own
-  # log beside it.
-  if ! bedrock_producing; then
-    log "bedrock answers but made no block in ${BEDROCK_BLOCK_TIMEOUT}s; restarting it once"
-    bedrock_log_tail
-    ( cd "$dir" && docker compose down && docker compose up -d --build )
-    bedrock_producing || {
-      bedrock_log_tail
-      die "bedrock made no block in ${BEDROCK_BLOCK_TIMEOUT}s, twice"
-    }
-  fi
-  log "bedrock up on :$BEDROCK_PORT, producing blocks"
-}
-
-# Bedrock's chain height, or nothing if it cannot be read.
-bedrock_height() {
-  curl -fsS -m 5 "http://localhost:$BEDROCK_PORT/cryptarchia/info" 2>/dev/null \
-    | grep -o '"height": *[0-9]*' | grep -o '[0-9]*$' || true
-}
-
-# Whether the height moves within BEDROCK_BLOCK_TIMEOUT. The first reading may
-# be empty while the node starts; any reading after a different one counts.
-bedrock_producing() {
-  local first="" now waited=0
-  while [ "$waited" -lt "$BEDROCK_BLOCK_TIMEOUT" ]; do
-    now="$(bedrock_height)"
-    if [ -n "$now" ]; then
-      if [ -z "$first" ]; then
-        first="$now"
-      elif [ "$now" != "$first" ]; then
-        return 0
-      fi
-    fi
-    sleep 2
-    waited=$((waited + 2))
-  done
-  return 1
-}
-
-# The end of Bedrock's log, for a failure to be read beside.
-bedrock_log_tail() {
-  local dir
-  dir="$(checkout_dir)/bedrock"
-  log "bedrock's last log lines:"
-  ( cd "$dir" && docker compose logs --no-color --tail 40 ) >&2 2>&1 || true
-}
-
 # What is the sequencer this state directory started doing?
 #
 # `running`, `stopped`, `gone`, or `unknown`. One place computes it; the two
@@ -525,14 +454,12 @@ sequencer_help() {
   fi
 }
 
-# The sequencer in a container, beside the Bedrock node that was already one.
+# The sequencer in a container.
 #
-# `--network host` is what lets the committed config be used exactly as it
-# ships. `bedrock_config.node_url` is `http://localhost:18080`, and in a bridge
-# network `localhost` is the container itself, so any other arrangement means
-# rewriting a field of LEZ's own config -- which is the thing ADR 12 set out not
-# to do. It also puts the RPC straight onto the host's `$PORT`, so nothing
-# downstream has to know a container is involved. It needs no setting up on
+# `--network host` puts the RPC straight onto the host's `$PORT`, bound to
+# loopback by `--rpc-listen-address`, so nothing downstream has to know a
+# container is involved. (Before LEZ 0.4 it was also what let the debug config
+# reach a Bedrock node on `localhost`; standalone, there is none.) It needs no setting up on
 # linux; on Docker Desktop it needs 4.34 or later with host networking enabled
 # in Settings -> Resources -> Network, which is off by default.
 # `KANON_SEQUENCER_RUNTIME=host` is the way out either way, and ADR 34 records
@@ -552,6 +479,15 @@ start_container() {
   # nothing, conclude nothing was running and delete the state directory while
   # `foo` still had it mounted. The id is what this run actually created.
   local id
+  # LEZ 0.4's sequencer is set up once into its home, then started from it.
+  docker run --rm \
+    --user "$(id -u):$(id -g)" \
+    --volume "$home:$CONTAINER_HOME" \
+    "$(image_ref)" \
+    setup "$CONTAINER_HOME/node" --config "$CONTAINER_CONFIG" \
+      --funding-public-key "$FUNDING_PUBLIC_KEY" --create-channel \
+    >"$STATE_DIR/setup.log" 2>&1 \
+    || { cat "$STATE_DIR/setup.log" >&2; die "the sequencer's setup failed"; }
   id="$(docker run --detach --name "$CONTAINER" \
     --label "$OWNER_LABEL=1" \
     --network host \
@@ -560,7 +496,7 @@ start_container() {
     --env RISC0_DEV_MODE="${RISC0_DEV_MODE:-1}" \
     --env RUST_LOG="${RUST_LOG:-info}" \
     "$(image_ref)" \
-    "$CONTAINER_CONFIG" --port "$PORT" "$@")" \
+    start "$CONTAINER_HOME/node" --rpc-listen-address "127.0.0.1:$PORT")" \
     || die "could not start $CONTAINER from $(image_ref)"
   printf '%s' "$id" >"$STATE_DIR/container"
 }
@@ -598,17 +534,22 @@ start_host() {
   home="$STATE_DIR/home"
 
   log "starting sequencer on :$PORT (home $home)"
+  # LEZ 0.4's sequencer is set up once into its home, then started from it.
+  "$HOST_BIN" setup "$home/node" --config "$HOST_CONFIG" \
+    --funding-public-key "$FUNDING_PUBLIC_KEY" --create-channel \
+    >"$STATE_DIR/setup.log" 2>&1 \
+    || { cat "$STATE_DIR/setup.log" >&2; die "the sequencer's setup failed"; }
   (
     cd "$home"
     RISC0_DEV_MODE="${RISC0_DEV_MODE:-1}" RUST_LOG="${RUST_LOG:-info}" \
-      "$HOST_BIN" "$HOST_CONFIG" --port "$PORT" "$@" \
+      "$HOST_BIN" start "$home/node" --rpc-listen-address "127.0.0.1:$PORT" \
       >"$STATE_DIR/sequencer.log" 2>&1 &
     printf '%s' "$!" >"$STATE_DIR/pid"
   )
 }
 
 cmd_start() {
-  local dir home guest_home previous
+  local dir home previous
 
   case "$RUNTIME" in
     container|host) ;;
@@ -676,49 +617,30 @@ cmd_start() {
     HOST_BIN="$(sequencer_bin)"
   fi
 
-  bedrock_up
+  # Built `standalone` (see `cmd_build`), the sequencer mocks its Bedrock
+  # connection, so there is no node to bring up first.
 
   reset_state_dir
   home="$STATE_DIR/home"
   mkdir -p "$home"
 
-  # Where the state directory appears to the sequencer, which is the only thing
-  # `--home` can be given.
-  if [ "$RUNTIME" = container ]; then
-    guest_home="$CONTAINER_HOME"
-  else
-    guest_home="$home"
-  fi
-
   local help
-  local -a extra
   if ! help="$(sequencer_help)"; then
     log "$help"
     die "the sequencer could not run; if this came from \`fetch\`, the image is for x86_64 linux"
   fi
-  extra=()
   case "$help" in
-    *--listen-address*) extra+=(--listen-address 127.0.0.1) ;;
-    *) log "no --listen-address in this build; the RPC binds to its own default" ;;
-  esac
-  case "$help" in
-    # `--home` overrides the config's own `home` so the config can be used
-    # exactly as committed. Without it the config's value applies, which in the
-    # debug config is `.` -- and since both runtimes start the sequencer *in*
-    # the state directory (a `cd` on the host, a `WORKDIR` in the image), the
-    # RocksDB state still lands where this script can delete it. That is why
-    # both are load-bearing rather than tidiness.
-    *--home*) extra+=(--home "$guest_home") ;;
-    *) log "no --home in this build; the config's own home applies, relative to $guest_home" ;;
+    *setup*) ;;
+    *) die "this sequencer has no \`setup\` command, so it predates LEZ 0.4; rebuild it at $(lez_rev)" ;;
   esac
 
   # RISC0_DEV_MODE makes block production fast enough for tests to run at all;
   # the proofs it produces are not real ones, which is why testnet verification
   # is a separate deliverable and not something CI claims.
   if [ "$RUNTIME" = container ]; then
-    start_container "${extra[@]}"
+    start_container
   else
-    start_host "${extra[@]}"
+    start_host
   fi
 
   local waited=0
@@ -736,7 +658,6 @@ cmd_start() {
     waited=$((waited + 1))
     if [ "$waited" -ge "$READY_TIMEOUT" ]; then
       tail -30 "$STATE_DIR/sequencer.log" >&2 || true
-      bedrock_log_tail
       cmd_stop
       die "sequencer did not report a listening RPC within ${READY_TIMEOUT}s"
     fi
@@ -758,8 +679,8 @@ rpc_call() {
 
 # The readiness assertion. Two calls, because "the port accepts a connection" is not
 # the same claim as "the chain is running": `checkHealth` answers, and
-# `getLastBlockId` shows the sequencer is producing blocks against Bedrock
-# rather than sitting in a retry loop.
+# `getLastBlockId` shows the sequencer is producing blocks rather than sitting in
+# a retry loop.
 cmd_smoke() {
   local health blocks
   health="$(rpc_call checkHealth)" || die "checkHealth did not answer"
@@ -797,9 +718,10 @@ cmd_smoke() {
 cmd_stop() {
   local stopped_everything=1
 
-  # Both halves need docker -- bedrock always, the sequencer in the container
-  # runtime -- so a daemon that cannot be reached means nothing here ran.
-  if ! docker info >/dev/null 2>&1; then
+  # The container runtime needs docker, so a daemon that cannot be reached
+  # means nothing it ran was stopped. A host run needs none: its sequencer is a
+  # pid, and since LEZ 0.4 there is no Bedrock node beside it.
+  if [ "$RUNTIME" = container ] && ! docker info >/dev/null 2>&1; then
     log "docker is not reachable, so nothing it is running was stopped"
     stopped_everything=0
   fi
@@ -812,7 +734,7 @@ cmd_stop() {
   # with it and a sequencer that misbehaved is exactly when the log is wanted.
   local id
   id="$(started_container)" || true
-  if [ "$stopped_everything" = 1 ] && [ -n "$id" ] \
+  if [ "$stopped_everything" = 1 ] && [ -n "$id" ] && docker info >/dev/null 2>&1 \
     && [ "$(container_state "$id")" = present ]; then
     log "stopping sequencer container $id"
     # Only in the container runtime, and the distinction is not pedantic. The
@@ -885,14 +807,6 @@ cmd_stop() {
     fi
   fi
 
-  local dir
-  dir="$(checkout_dir)/bedrock"
-  if [ "$stopped_everything" = 1 ] && [ -d "$dir" ]; then
-    log "stopping bedrock"
-    ( cd "$dir" && docker compose down -v ) \
-      || { log "could not bring bedrock down"; stopped_everything=0; }
-  fi
-
   # The gate, and the only one. Everything above is an *attempt*; this is the
   # question, asked once, of the single function that answers it. A stop that
   # cannot prove the sequencer is gone deletes nothing, whatever the attempts
@@ -942,13 +856,13 @@ usage: scripts/lez-sequencer.sh <command>
   format  print the image format `start` requires, which the publish workflow stamps
   build   clone that revision and build sequencer_service (minutes, cached)
   fetch   pull a prebuilt sequencer for that revision instead of building it
-  start   start bedrock and the sequencer; prints the RPC URL on stdout
+  start   set up and start the sequencer; prints the RPC URL on stdout
   smoke   assert the running sequencer serves RPC and is producing blocks
-  stop    stop both and delete the run state
+  stop    stop it and delete the run state
   logs    tail the sequencer log
 
 Both `build` and `fetch` leave a LEZ checkout behind, and `start` needs one
-either way: bedrock's compose file is read from it on the host.
+either way: the debug config is read from it.
 
 environment:
   KANON_LEZ_CACHE         checkout and build cache (default ~/.cache/kanon-lez)

@@ -1031,12 +1031,14 @@ impl Relayer {
         } = due;
         let (decision, nonce) = (*decision, *nonce);
 
-        let call =
-            kanon_sdk::call::submit_price(&program, registration, gateway::payload(packages));
+        let call = kanon_sdk::call::submit_price(
+            &program,
+            &registration.feed_id,
+            gateway::payload(packages),
+        );
         let transaction = match submit::signed(
-            program,
             &call,
-            vec![lee_core::account::Nonce(nonce)],
+            lee_core::account::Nonce(nonce),
             key,
             submit::Fees::for_gas(self.config.chain.gas_limit(registration.signers.len())),
         ) {
@@ -1089,7 +1091,7 @@ impl Relayer {
         }
     }
 
-    /// The chain's own milliseconds, from the clock program's shard of the
+    /// The chain's own milliseconds, from the clock program's state on the
     /// every-block clock account: the time the chain holds a submission's
     /// window to.
     ///
@@ -1104,7 +1106,7 @@ impl Relayer {
         let data = chain::account_data(
             client,
             &self.config.chain.sequencer_url,
-            &kanon_sdk::clock_selector(),
+            &kanon_sdk::clock_actor(),
             remaining(deadline)?,
         )
         .await
@@ -1177,7 +1179,7 @@ impl Relayer {
         let data = chain::account_data(
             client,
             &self.config.chain.sequencer_url,
-            &kanon_sdk::push::feed_selector(&program, feed_id),
+            &kanon_sdk::push::feed_actor(&program, feed_id),
             left,
         )
         .await
@@ -1210,7 +1212,7 @@ impl Relayer {
     ) -> Result<Option<triggers::Published>, PublishedError> {
         use borsh::BorshDeserialize as _;
 
-        let price = kanon_sdk::push::price_selector(&program, feed_id);
+        let price = kanon_sdk::push::price_actor(&program, feed_id);
 
         let data = chain::account_data(
             client,

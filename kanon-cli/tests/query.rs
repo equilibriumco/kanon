@@ -422,7 +422,7 @@ fn program_reads_the_header_the_loader_holds() {
     assert_eq!(answer["first_segment"], "5e".repeat(32));
     assert_eq!(answer["immutable"], false);
     // Read at the program id itself: the header account is the program. (The
-    // fake answers in whichever shard is asked, so that the shard is the
+    // fake answers in whichever actor state is asked, so that the actor is the
     // loader's is held by the decode above, not by this.)
     let program = kanon_chain::account_bytes(PROGRAM).expect("hex");
     assert_eq!(chain.asked(), vec![fake_sequencer::wire(&program)]);

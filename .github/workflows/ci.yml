@@ -690,10 +690,9 @@ jobs:
   sequencer:
     name: standalone LEZ sequencer
     # One at a time, on one runner. The self-hosted runners share a machine, and
-    # this job's container name (`kanon-lez-sequencer`) and ports (3055, and
-    # Bedrock's 18080, which LEZ's config fixes) are fixed, so two at once would
-    # collide. `SEQUENCER_RUNNER` names a label only one runner carries, and jobs
-    # queued for a busy runner wait. A concurrency group did this first and could
+    # this job's container name (`kanon-lez-sequencer`) and port (3055) are
+    # fixed, so two at once would collide. `SEQUENCER_RUNNER` names a label only
+    # one runner carries, and jobs queued for a busy runner wait. A concurrency group did this first and could
     # not: it holds one running and one pending job, and a third arrival cancels
     # the pending one. Unset, this is the same runner as every other job.
     runs-on: ${{ vars.SEQUENCER_RUNNER || vars.RUNNER || 'ubuntu-24.04' }}
@@ -781,17 +780,16 @@ jobs:
       # like. Better than silently starting an hour-long build.
       #
       # Still wanted now that `start` runs the image rather than a binary out of
-      # it: Bedrock's compose file is LEZ's own and `docker compose` reads it from
-      # the host, so a checkout has to exist either way.
+      # it: `start` reads LEZ's debug config from the checkout this leaves.
       - name: Fetch the prebuilt sequencer
         run: scripts/lez-sequencer.sh fetch
 
-      # Both services are containers: Bedrock from the image LEZ's own compose
-      # file names, the sequencer from the image published for this revision
-      # (adr/0034). So this is LEZ's stack rather than an approximation of it.
+      # The sequencer runs from the image published for this revision
+      # (adr/0034), built with LEZ 0.4's `standalone` feature, which mocks the
+      # Bedrock connection: LEZ's own standalone mode, with no Bedrock node.
       # `lgs test-node` is not used and cannot be: see the header of the script,
       # and adr/0012.
-      - name: Start bedrock and the sequencer
+      - name: Start the sequencer
         run: scripts/lez-sequencer.sh start
 
       - name: Smoke the sequencer

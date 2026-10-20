@@ -133,14 +133,17 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
     }
     let packages = &on_roster.kept;
 
-    // The registration read above is what the submission carries: the program
-    // verifies against it and refuses one that is not what is stored.
-    let call =
-        kanon_sdk::call::submit_price(&program, &registered, kanon_sdk::payload::payload(packages));
+    // The registration read above sizes the gas and filters the roster; the
+    // program verifies against the one it holds.
+    let call = kanon_sdk::call::submit_price(
+        &program,
+        &registered.feed_id,
+        kanon_sdk::payload::payload(packages),
+    );
     let gas_limit = endpoint
         .gas_limit
         .unwrap_or_else(|| kanon_sdk::call::submission_gas(registered.signers.len()));
-    let accepted = chain::sign_and_send(sequencer, program, &call, key, gas_limit).await?;
+    let accepted = chain::sign_and_send(sequencer, &call, key, gas_limit).await?;
 
     if !json {
         println!(

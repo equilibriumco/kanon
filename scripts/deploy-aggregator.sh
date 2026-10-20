@@ -102,10 +102,19 @@ key_hex() {
 wallet_home() {
   local home="$1" url="$2"
   mkdir -p "$home"
-  printf '{"sequencers":[{"sequencer_addr":"%s"}],"seq_poll_timeout":"30s","seq_tx_poll_max_blocks":15,"seq_poll_max_retries":10,"seq_block_poll_max_amount":100,"calibration_limit":100}\n' \
+  # LEZ 0.4's wallet names one sequencer, not a list.
+  printf '{"sequencer":{"sequencer_addr":"%s"},"seq_poll_timeout":"30s","seq_tx_poll_max_blocks":15,"seq_poll_max_retries":10,"seq_block_poll_max_amount":100}\n' \
     "$url" >"$home/wallet_config.json"
   export LEE_WALLET_HOME_DIR="$home"
-  python3 -c 'import secrets; print(secrets.token_hex(16))' | "$KANON_WALLET" check-health >/dev/null 2>&1 \
+  # The wallet takes the password from its environment, or else from a TTY;
+  # stdin, which 0.3's took it from, is no longer read. The cost: exported, it
+  # is in every child's environment for the rest of the run, readable in
+  # /proc/<pid>/environ by this user, where the stdin pipe was not. It guards a
+  # wallet home made for this run and discarded with it, holding keys imported
+  # from files this user can already read. @diogofriggo on #127.
+  LEE_WALLET_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+  export LEE_WALLET_PASSWORD
+  "$KANON_WALLET" check-health </dev/null >/dev/null 2>&1 \
     || die "the wallet could not reach $url"
 }
 

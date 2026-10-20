@@ -50,7 +50,7 @@ fn nonces_in(envelope: &str) -> Vec<u128> {
     transaction
         .message()
         .nonces
-        .iter()
+        .values()
         .map(|nonce| nonce.0)
         .collect()
 }
@@ -606,11 +606,11 @@ fn transaction_in(envelope: &str) -> lee::PublicTransaction {
 }
 
 #[tokio::test]
-async fn a_submission_pays_its_fee_and_carries_the_registration_it_read() {
-    // Both are v0.3's: a transaction without a fee declaration is refused at
-    // the door, and a submission whose registration is not the stored one is
-    // refused by the program (107). The fake's registration is the one the
-    // round has to have read.
+async fn a_submission_pays_its_fee_and_is_sent_to_the_feed_it_read() {
+    // A transaction without a fee declaration is refused at the door, and on
+    // LEZ 0.4 a submission is a message to the feed's actor, which verifies
+    // against the registration it holds; the round reads that registration
+    // only to size the gas and filter the roster.
     let path = key_file("fees", KEY, 0o600);
     let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
     let chain = fake_sequencer::at(1_800_000_000_000).await;
@@ -637,7 +637,7 @@ async fn a_submission_pays_its_fee_and_carries_the_registration_it_read() {
     let signer =
         kanon_chain::submit::signing_account(&kanon_chain::account_bytes(KEY).expect("hex"))
             .expect("a key");
-    let fee = message.fee.expect("a fee declaration");
+    let fee = message.execution.fee.expect("a fee declaration");
     assert_eq!(*fee.payer.value(), signer, "the signing key pays");
     assert_eq!(
         fee.gas_limit, 5_000_000,
@@ -645,16 +645,20 @@ async fn a_submission_pays_its_fee_and_carries_the_registration_it_read() {
     );
     assert!(lee::is_fee_authorized(message, transaction.witness_set()));
 
-    let instruction: aggregator_program::Instruction =
-        borsh::from_slice(&message.instruction_data).expect("an aggregator instruction");
-    let aggregator_program::Instruction::SubmitPrice { registration, .. } = instruction else {
-        panic!("not a submission: {instruction:?}");
-    };
-    assert_eq!(&registration.feed_id[..3], b"BTC");
+    let sent: aggregator_program::Message =
+        borsh::from_slice(&message.execution.root.message).expect("an aggregator message");
+    assert!(
+        matches!(sent, aggregator_program::Message::SubmitPrice { .. }),
+        "not a submission: {sent:?}"
+    );
+    let program = kanon_chain::submit::program_id(
+        "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7",
+    )
+    .expect("the fixture program");
     assert_eq!(
-        registration.signers.len(),
-        5,
-        "the capture's roster, as registered"
+        message.execution.root.to,
+        kanon_sdk::push::feed_actor(&program, &kanon_chain::padded_feed_id("BTC").expect("fits")),
+        "sent to BTC's feed"
     );
 }
 
@@ -680,6 +684,7 @@ async fn without_a_configured_limit_a_submission_declares_what_its_roster_needs(
     assert_eq!(submissions.len(), 1, "{submissions:?}");
     let fee = transaction_in(&submissions[0])
         .message()
+        .execution
         .fee
         .expect("a fee declaration");
     assert_eq!(fee.gas_limit, kanon_sdk::call::submission_gas(5));
@@ -890,21 +895,17 @@ fn signers_in(payload: &[u8]) -> Vec<[u8; 20]> {
     signers
 }
 
-/// The one submission a round sent, and the payload and roster it carried.
-fn the_submission(chain: &fake_sequencer::FakeSequencer) -> (Vec<u8>, Vec<[u8; 20]>) {
+/// The payload of the one submission a round sent.
+fn the_submission(chain: &fake_sequencer::FakeSequencer) -> Vec<u8> {
     let submissions = chain.submissions();
     assert_eq!(submissions.len(), 1, "{submissions:?}");
     let transaction = transaction_in(&submissions[0]);
-    let instruction: aggregator_program::Instruction =
-        borsh::from_slice(&transaction.message().instruction_data).expect("an instruction");
-    let aggregator_program::Instruction::SubmitPrice {
-        registration,
-        payload,
-    } = instruction
-    else {
-        panic!("not a submission: {instruction:?}");
+    let sent: aggregator_program::Message =
+        borsh::from_slice(&transaction.message().execution.root.message).expect("a message");
+    let aggregator_program::Message::SubmitPrice { payload } = sent else {
+        panic!("not a submission: {sent:?}");
     };
-    (payload, registration.signers)
+    payload
 }
 
 /// The capture's fifth BTC signer, which a four-signer roster leaves out.
@@ -932,7 +933,8 @@ async fn a_package_from_outside_the_roster_is_left_out_and_named() {
         .run(async { tokio::time::sleep(Duration::from_millis(300)).await })
         .await;
 
-    let (payload, roster) = the_submission(&chain);
+    let payload = the_submission(&chain);
+    let roster = fake_sequencer::roster_of("BTC", 4);
     let mut sent = signers_in(&payload);
     sent.sort_unstable();
     let mut expected = roster.clone();

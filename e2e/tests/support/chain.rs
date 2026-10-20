@@ -8,11 +8,12 @@
 //!
 //! The rule every helper is shaped by: **assert on state read back from the
 //! chain, never on what `sendTransaction` returned.** `Ok` from that call means
-//! the transaction was accepted into the mempool. On LEZ v0.3 a transaction
-//! that fails is still included -- it pays, and bumps its signers' nonces -- and
+//! the transaction was accepted into the mempool. On LEZ a transaction that
+//! fails is still included -- it pays, and bumps its signers' nonces -- and
 //! changes nothing else, so neither the send nor inclusion says it executed. The
 //! reason it did not is in `target/lez-sequencer/sequencer.log`. That is why
-//! [`shard_when`] exists.
+//! [`shard_when`] exists. ("Shard" is v0.3's word for what 0.4 calls a
+//! program's actor state on an account; the helpers keep the short name.)
 
 #![allow(dead_code)] // Each suite drives a different subset of the chain.
 
@@ -20,9 +21,10 @@ use std::time::Duration;
 
 use kanon_relayer::chain as rpc;
 use kanon_relayer::submit;
+use std::collections::BTreeMap;
+
 use lee::public_transaction::{Message, WitnessSet};
-use lee_core::account::{AccountId, Nonce, ProgramShardSelector};
-use lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID;
+use lee_core::account::{AccountId, Actor, Nonce};
 use lee_core::program::PROGRAM_LOADER_ACCOUNT_ID;
 
 /// Where the harness puts it. `KANON_SEQUENCER_PORT` overrides, as the script
@@ -91,7 +93,7 @@ pub async fn shard_now(program: AccountId, account: AccountId) -> Vec<u8> {
     rpc::account_data(
         &http(),
         &sequencer_url(),
-        &ProgramShardSelector::new(account, program),
+        &Actor::new(account, program),
         TIMEOUT,
     )
     .await
@@ -152,17 +154,25 @@ pub async fn base_fee_exec() -> u64 {
         .unwrap_or_else(|| panic!("getFeeState answered without a base_fee_exec: {state}"))
 }
 
-/// Signs and sends one transaction to `program`, and waits for it to be
-/// included.
+/// Signs and sends one transaction -- `message` to the actor `to`, declaring
+/// `actors` as well -- and waits for it to be included.
 ///
-/// `keys[0]` pays; every key signs, and each carries its own nonce, in the order
-/// given. Inclusion is not execution -- see the module header -- so a caller
-/// still reads the state it expected to change.
-pub async fn send(
-    program: AccountId,
-    accounts: Vec<ProgramShardSelector>,
-    instruction_data: Vec<u8>,
+/// `keys[0]` pays; every key signs, and each account carries its own nonce.
+/// Inclusion is not execution -- see the module header -- so a caller still
+/// reads the state it expected to change.
+pub async fn send(to: Actor, message: Vec<u8>, actors: Vec<Actor>, keys: &[[u8; 32]]) {
+    send_admitting(to, message, actors, keys, Vec::new()).await;
+}
+
+/// [`send`], with evidence that admits accounts the transaction reaches but
+/// nobody has written yet: on LEZ 0.4 an account that does not exist takes part
+/// only with evidence for it, such as its public key.
+pub async fn send_admitting(
+    to: Actor,
+    message: Vec<u8>,
+    actors: Vec<Actor>,
     keys: &[[u8; 32]],
+    evidence: Vec<lee::PublicAccountEvidence>,
 ) {
     let signers: Vec<AccountId> = keys.iter().map(account_of).collect();
     let private: Vec<lee::PrivateKey> = keys
@@ -170,22 +180,39 @@ pub async fn send(
         .map(|key| lee::PrivateKey::try_new(*key).expect("a valid key"))
         .collect();
     let fees = submit::Fees::for_gas(GAS_LIMIT);
-    let message = Message::new_preserialized(
-        program,
-        accounts,
-        nonces(&signers).await,
-        instruction_data,
+    let nonces: BTreeMap<AccountId, Nonce> = signers
+        .iter()
+        .copied()
+        .zip(nonces(&signers).await)
+        .collect();
+    let message = Message::new(
+        to,
+        message,
+        actors.into_iter().chain([to]),
+        nonces,
         Some(lee::FeeDeclaration::new(
             signers[0],
             fees.gas_limit,
             fees.tip,
             fees.max_fee,
         )),
+        evidence,
     );
     let witness = WitnessSet::for_message(&message, &private.iter().collect::<Vec<_>>());
     let wire = submit::encode(&lee::PublicTransaction::new(message, witness))
         .expect("the transaction encodes");
     send_wire(&wire).await;
+}
+
+/// Signs and sends a [`kanon_sdk::Call`], `keys[0]` paying.
+pub async fn send_call(call: &kanon_sdk::Call, keys: &[[u8; 32]]) {
+    send(
+        call.to,
+        borsh::to_vec(&call.message).expect("encodes"),
+        call.actors.clone(),
+        keys,
+    )
+    .await;
 }
 
 /// Sends a transaction already on the wire, and waits for it to be included.
@@ -206,21 +233,33 @@ pub async fn send_wire(wire: &str) {
     panic!("transaction {hash} was not included within {SETTLE:?}");
 }
 
-/// Moves `amount` of the native token from `from`'s key to `to`.
-pub async fn fund(from: &[u8; 32], to: AccountId, amount: u128) {
-    let before = balance(to).await;
-    send(
-        NATIVE_TOKEN_PROGRAM_ID,
-        vec![
-            ProgramShardSelector::native_balance(account_of(from)),
-            ProgramShardSelector::native_balance(to),
-        ],
-        borsh::to_vec(&lee_core::native_token::Instruction::Transfer { amount }).expect("encodes"),
+/// Moves `amount` of the native token from `from`'s key to the account `to`
+/// signs as.
+///
+/// The recipient's key is what admits its account: on LEZ 0.4 the transfer
+/// debits the sender and sends the credit to the recipient's balance, and a
+/// recipient nobody has written yet takes the credit only with evidence for
+/// it. Without it the credit is never delivered and the balance stays zero.
+pub async fn fund(from: &[u8; 32], to: &[u8; 32], amount: u128) {
+    let recipient = account_of(to);
+    let before = balance(recipient).await;
+    let key = lee::PrivateKey::try_new(*to).expect("a valid key");
+    send_admitting(
+        Actor::native_balance(account_of(from)),
+        borsh::to_vec(&lee_core::native_token::Message::Transfer {
+            to: recipient,
+            amount,
+        })
+        .expect("encodes"),
+        vec![Actor::native_balance(recipient)],
         &[*from],
+        vec![lee::PublicAccountEvidence::Key(
+            lee::PublicKey::new_from_private_key(&key),
+        )],
     )
     .await;
     assert_eq!(
-        balance(to).await,
+        balance(recipient).await,
         before + amount,
         "the transfer did not land"
     );
@@ -246,14 +285,15 @@ pub fn fresh_key() -> [u8; 32] {
 }
 
 /// Deploys a guest binary through the program loader, and returns the header
-/// account, which on LEZ v0.3 is the program's id.
+/// account, which is the program's id.
 ///
 /// The loader stores the binary's user ELF in write-once segments, uploaded
 /// tail first so each one's successor exists, then a header over the chain.
-/// Segments need no authorisation; the header's account signs, and
+/// On LEZ 0.4 a fresh account is admitted only with evidence for it, so each
+/// segment's own key signs its write; the header's account signs, and
 /// [`GENESIS_PAYER`] pays for all of it.
 pub async fn deploy(binary: &[u8], header_key: &[u8; 32]) -> AccountId {
-    use program_loader_core::{Instruction, MAX_SEGMENT_DATA_LEN};
+    use program_loader_core::{Message as Loader, MAX_SEGMENT_DATA_LEN};
 
     assert!(
         !binary.is_empty(),
@@ -262,24 +302,21 @@ pub async fn deploy(binary: &[u8], header_key: &[u8; 32]) -> AccountId {
     );
     let decoded = risc0_binfmt::ProgramBinary::decode(binary).expect("a guest program binary");
     let chunks: Vec<&[u8]> = decoded.user_elf.chunks(MAX_SEGMENT_DATA_LEN).collect();
-    let segments: Vec<AccountId> = (0..chunks.len())
-        .map(|_| AccountId::new(fresh_key()))
-        .collect();
-    let loader = |account| ProgramShardSelector::new(account, PROGRAM_LOADER_ACCOUNT_ID);
+    let segment_keys: Vec<[u8; 32]> = (0..chunks.len()).map(|_| fresh_key()).collect();
+    let segments: Vec<AccountId> = segment_keys.iter().map(account_of).collect();
+    let loader = |account| Actor::new(account, PROGRAM_LOADER_ACCOUNT_ID);
 
     for index in (0..chunks.len()).rev() {
         let next_segment = segments.get(index + 1).copied();
-        let mut accounts = vec![loader(segments[index])];
-        accounts.extend(next_segment.map(loader));
         send(
-            PROGRAM_LOADER_ACCOUNT_ID,
-            accounts,
-            borsh::to_vec(&Instruction::WriteSegment {
+            loader(segments[index]),
+            borsh::to_vec(&Loader::WriteSegment {
                 bytecode: chunks[index].to_vec(),
                 next_segment,
             })
             .expect("encodes"),
-            &[GENESIS_PAYER],
+            next_segment.map(loader).into_iter().collect(),
+            &[GENESIS_PAYER, segment_keys[index]],
         )
         .await;
         // Not read back: a segment's shard is up to 96 KiB, past what the
@@ -289,16 +326,14 @@ pub async fn deploy(binary: &[u8], header_key: &[u8; 32]) -> AccountId {
     }
 
     let header = account_of(header_key);
-    let mut accounts = vec![loader(header)];
-    accounts.extend(segments.iter().copied().map(loader));
     send(
-        PROGRAM_LOADER_ACCOUNT_ID,
-        accounts,
-        borsh::to_vec(&Instruction::CreateHeader {
+        loader(header),
+        borsh::to_vec(&Loader::CreateHeader {
             first_segment: segments[0],
             immutable: false,
         })
         .expect("encodes"),
+        segments.iter().copied().map(loader).collect(),
         &[GENESIS_PAYER, *header_key],
     )
     .await;
@@ -314,7 +349,7 @@ pub async fn deploy(binary: &[u8], header_key: &[u8; 32]) -> AccountId {
 
 /// The chain's own time: the clock program's shard of the every-block clock.
 pub async fn chain_now_ms() -> u64 {
-    let clock = kanon_sdk::clock_selector();
+    let clock = kanon_sdk::clock_actor();
     let data = shard_now(clock.program_account_id, clock.account_id).await;
     kanon_clock::LezClock::from_account(clock.account_id.value(), &data)
         .expect("the clock decodes")

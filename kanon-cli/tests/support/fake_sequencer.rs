@@ -2,8 +2,9 @@
 //!
 //! Modelled on `kanon-relayer/tests/support/fake_sequencer.rs`, which
 //! @diogofriggo pointed at on #85: it answers `getAccountView` and models "the
-//! shard has no data", which is most of what the exit codes turn on. Not shared between the two crates, because they are separate workspaces
-//! and a `#[path]` include across one is a dependency edge drawn in the dark.
+//! actor state is empty", which is most of what the exit codes turn on. Not
+//! shared between the two crates, because they are separate workspaces and a
+//! `#[path]` include across one is a dependency edge drawn in the dark.
 //!
 //! # Its own thread, and why
 //!
@@ -73,7 +74,7 @@ impl Drop for FakeSequencer {
     }
 }
 
-/// How the fixture answers a `getAccountView`, in the shard it was asked for.
+/// How the fixture answers a `getAccountView`, in the actor state it was asked for.
 #[derive(Debug, Clone)]
 pub enum Answer {
     /// An account carrying these bytes as `data`, whichever account is asked for.
@@ -181,7 +182,7 @@ async fn serve(
             }
         }
     }
-    // A selector: `{"account_id":"<base58>","program_account_id":"<base58>"}`.
+    // An actor: `{"account_id":"<base58>","program_account_id":"<base58>"}`.
     let asked = between(&request, "\"params\":[{\"account_id\":\"", "\"").unwrap_or_default();
     let program = between(&request, "\"program_account_id\":\"", "\"").unwrap_or_default();
     if method == "getAccountView" {
@@ -228,18 +229,15 @@ async fn serve(
     let _ = socket.shutdown().await;
 }
 
-/// An account holding `data` in the shard of `program` (base58), serialised as
+/// An account holding `data` as `program`'s actor state (base58), serialised as
 /// LEZ serialises one.
 fn account_json(program: &str, data: &[u8]) -> String {
-    use lee_core::account::{Account, AccountId, ShardData};
+    use lee_core::account::{Account, AccountId, ActorState};
 
     let mut account = Account::default();
     if let Ok(bytes) = bs58::decode(program).into_vec() {
         if let Ok(id) = <[u8; 32]>::try_from(bytes) {
-            account = account.with_shard(
-                AccountId::new(id),
-                ShardData::try_from(data.to_vec()).expect("a fixture fits a shard"),
-            );
+            account = account.with_actor_state(AccountId::new(id), ActorState::from(data.to_vec()));
         }
     }
     serde_json::to_string(&account).expect("an account serialises")

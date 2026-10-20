@@ -44,16 +44,16 @@ async fn main() -> Result<(), String> {
 
     // The registration both modes verify against: the roster, the threshold,
     // the pair and the window, as the aggregator's admin registered them.
-    let shard = kanon_chain::account_data(
+    let state = kanon_chain::account_data(
         &client,
         sequencer,
-        &push::feed_selector(&program, &feed_id),
+        &push::feed_actor(&program, &feed_id),
         TIMEOUT,
     )
     .await
     .map_err(fail)?
     .unwrap_or_default();
-    let registration = push::registration(&shard).map_err(fail)?;
+    let registration = push::registration(&state).map_err(fail)?;
     let signers: Vec<SignerAddress> = registration
         .signers
         .iter()
@@ -70,7 +70,7 @@ async fn main() -> Result<(), String> {
     };
 
     // The chain's time, not this machine's: staleness is the chain's question.
-    let clock = kanon_sdk::clock_selector();
+    let clock = kanon_sdk::clock_actor();
     let clock_data = kanon_chain::account_data(&client, sequencer, &clock, TIMEOUT)
         .await
         .map_err(fail)?
@@ -78,15 +78,15 @@ async fn main() -> Result<(), String> {
     let now = LezClock::from_account(clock.account_id.value(), &clock_data).map_err(fail)?;
 
     // Push: the price account the aggregator wrote.
-    let selector = push::price_selector(&program, &feed_id);
-    let published = kanon_chain::account_data(&client, sequencer, &selector, TIMEOUT)
+    let actor = push::price_actor(&program, &feed_id);
+    let published = kanon_chain::account_data(&client, sequencer, &actor, TIMEOUT)
         .await
         .map_err(fail)?
         .unwrap_or_default();
     let pushed = report(
         "push",
         &feed,
-        push::read_price(&program, &feed, &selector, &published, &now).map_err(fail),
+        push::read_price(&program, &feed, &actor, &published, &now).map_err(fail),
     );
 
     // Pull: what the gateway serves now, verified here against the same feed.
