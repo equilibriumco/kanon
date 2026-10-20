@@ -136,9 +136,9 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
 12. **Costs are measured per delivery.** A 0.4 transaction is a chain of
     guest runs, so `methods/tests/phases.rs` runs each transaction through
     the executor with every delivery executed on the product ELF in the zkVM,
-    and pins each delivery's cycles. A five-signer update is 3,077,315 (v0.3:
+    and pins each delivery's cycles. A five-signer update is 3,077,359 (v0.3:
     3,091,165), a pull settlement 3,102,566, an aggregator-read settlement
-    67,043 across four deliveries, a registration 70,519 across four. The
+    67,043 across four deliveries, a registration 70,521 across four. The
     gas a submission declares (M5-00:01, decision 12) still covers every
     roster size within a quarter.
 
@@ -156,8 +156,8 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
     `the_aggregators_events_reach_the_indexer` (`e2e/`) reads
     `AdminInitialised`, `FeedRegistered` and `PricePublished` back from LEZ's
     indexer and decodes each to what was written. They cost cycles,
-    not fees of their own: a price write's journal grows by the event, 1,100
-    to 1,250 cycles, and a registration by 1,600.
+    not fees of their own: with them a price write costs 1,152 to 1,302
+    cycles more than before, and a registration 1,609.
 
 ## Consequences
 

@@ -20,18 +20,18 @@ the BTC capture, five signers.
 
 | operation | gas | where it goes |
 | --- | ---: | --- |
-| push update (aggregator) | 3,077,315 | 97.82% signature recovery and keccak256 |
+| push update (aggregator) | 3,077,359 | 97.81% signature recovery and keccak256 |
 | pull settlement (consumer verifies) | 3,102,566 | the same verification, in the consumer |
 | push read (the aggregator asserts the price for the consumer) | 67,043 | no verification at all |
-| register a feed | 70,519 | |
-| largest submission a feed allows: 12 signers, 32 KiB payload | 7,476,879 | under the 10,000,000 cap |
+| register a feed | 70,521 | |
+| largest submission a feed allows: 12 signers, 32 KiB payload | 7,476,923 | under the 10,000,000 cap |
 
-**What relaying costs.** A five-signer submission is 3,077,315 execution gas
+**What relaying costs.** A five-signer submission is 3,077,359 execution gas
 plus at least 729 storage gas (its message: the payload),
-so **24,624,352 base units** at the minimum base fee. F7's five
+so **24,624,704 base units** at the minimum base fee. F7's five
 feeds, registered with a fifteen-minute window and relayed on the example
 configuration's fourteen-minute heartbeat, are 514 submissions a day:
-**12,656,916,928 base units a day**, before any deviation-triggered update, and
+**12,657,097,856 base units a day**, before any deviation-triggered update, and
 more whenever the base fee is above its floor. A LEZ base unit is a Bedrock one.
 That rests on LEZ v0.3.0's source, where the sequencer hands a deposit's amount
 to the bridge's mint unchanged, and on one local rehearsal that minted 1,000,000
@@ -39,7 +39,7 @@ and 250,000 exactly (`RUNBOOK.md`, *Fund the relayer*); it has not yet been seen
 on the testnet. Bedrock amounts carry no decimals. What is still open is how
 much mining yields against this figure, not the rate between the two. The window
 sets the cadence: a three-minute one needs a heartbeat inside it, 2,880
-submissions a day and 70,918,133,760 base units, 5.6 times as much. A refused
+submissions a day and 70,919,147,520 base units, 5.6 times as much. A refused
 submission is charged only what it ran (ADR M5-00:01, decision 11).
 
 **What a precompile would change.** Signature recovery and keccak256 are
@@ -48,7 +48,7 @@ them and adds ten calls of unknown cost `c` (`[M3-09:01]`):
 
 | operation | today | c = 0 | c = 1,000 | c = 10,000 |
 | --- | ---: | ---: | ---: | ---: |
-| push update | 3,077,315 | 67,075 (45.8x) | 77,075 (39.9x) | 167,075 (18.4x) |
+| push update | 3,077,359 | 67,119 (45.8x) | 77,119 (39.9x) | 167,119 (18.4x) |
 | pull settlement | 3,102,566 | 92,326 (33.6x) | 102,326 (30.3x) | 192,326 (16.1x) |
 | push read | 67,043 | 67,043 (1.0x: it verifies nothing) | | |
 
@@ -62,7 +62,7 @@ prices `ecrecover` at 3,000 gas a call (precompile `0x01`) and keccak256 at 30
 gas plus 6 a word. RFP-020 puts RedStone's EVM verification at 50,000 to
 100,000 gas end to end, so five recoveries alone, 15,000 gas, are 30% of a
 50,000-gas verification and 15% of a 100,000-gas one, keccak256 left out on that
-side. On LEZ, recovery and keccak256 together are 97.82% of a submission: the
+side. On LEZ, recovery and keccak256 together are 97.81% of a submission: the
 missing primitive does not make verification dearer, it makes it nearly the whole
 cost. Gas on the two
 chains is not the same unit, so only the shares compare.
@@ -119,10 +119,10 @@ BTC capture:
 
 | operation | deliveries | total |
 | --- | --- | ---: |
-| submit, first write, 5 signers | 3,059,698 + 14,050 | 3,073,748 |
-| submit, update, 5 signers | 3,059,698 + 17,617 | 3,077,315 |
-| submit, update, 3 signers | 1,849,660 + 17,617 | 1,867,277 |
-| register a feed | 16,086 + 22,178 + 21,561 + 10,694 | 70,519 |
+| submit, first write, 5 signers | 3,059,690 + 14,104 | 3,073,794 |
+| submit, update, 5 signers | 3,059,690 + 17,669 | 3,077,359 |
+| submit, update, 3 signers | 1,849,652 + 17,669 | 1,867,321 |
+| register a feed | 16,086 + 22,177 + 21,564 + 10,694 | 70,521 |
 | pull settle, 5 signers | 22,464 + 3,065,900 + 14,202 | 3,102,566 |
 | aggregator-read settle | 16,260 + 24,396 + 12,326 + 14,061 | 67,043 |
 
@@ -132,7 +132,7 @@ What the table says:
   submission is the feed's actor verifying against the registration it holds,
   then the price account's actor writing the price; the write is about half a
   percent. v0.2's whole submission was 3,483,749 and v0.3's 3,091,165; 0.4's is
-  3,077,315 for an update.
+  3,077,359 for an update.
 - **Each further actor costs about 10,000 to 25,000.** A registration is four
   deliveries (the signer's actor, the admin config, the feed, the price
   account), a pull settlement three (the order, the trust that verifies, the
@@ -140,8 +140,8 @@ What the table says:
   source, the aggregator asserting its price, the order again).
 - **Events are in these figures.** The aggregator emits one for each change
   (ADR M5-00:02, decision 13); an event is part of the guest's journal, so it
-  is paid as cycles: the price write grew by 1,100 to 1,250 with
-  `PricePublished`, a registration by about 1,600.
+  is paid as cycles: with the events the price write is 1,150 to 1,300
+  more than before them, a registration about 1,600 more.
 - **A push-mode read is about 1/46 of a pull-mode read.** Aggregator-read's
   settlement never verifies anything: the aggregator asserts the price it
   published (ADR M5-00:02). Reference consumer B verifies the payload itself,
@@ -156,8 +156,8 @@ submission is a full roster, and that is what `MAX_SIGNERS` is sized to:
 
 | submission | total |
 | --- | ---: |
-| 12 signers, the most a feed may register | 7,300,629 |
-| the same, padded to `MAX_PAYLOAD_BYTES` with unsigned metadata | 7,476,879 |
+| 12 signers, the most a feed may register | 7,300,673 |
+| the same, padded to `MAX_PAYLOAD_BYTES` with unsigned metadata | 7,476,923 |
 
 Both are under the 8,120,000 a full roster's submission declares, which
 `the_largest_roster_a_feed_may_register_fits_the_gas_a_submission_declares` and

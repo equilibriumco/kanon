@@ -214,7 +214,7 @@ pub fn handle(input: &ReceiveInput, genesis: &[u8; 32]) -> Result<Response, Refu
         Message::Authority(call) => authority(input, call, genesis),
         Message::Feed(call) => feed(input, call),
         Message::Publish(new) => {
-            from_its_feed(input)?;
+            let feed = from_its_feed(input)?.account_id;
             let next = if input.pre_state.is_empty() {
                 new
             } else {
@@ -223,10 +223,7 @@ pub fn handle(input: &ReceiveInput, genesis: &[u8; 32]) -> Result<Response, Refu
                 publish::update(&mut stored, &new).map_err(SubmitError::Publish)?;
                 stored
             };
-            let feed = input
-                .from
-                .expect("from_its_feed checked a sender")
-                .account_id;
+            // The event owns the account; the state is written from its field.
             let published = PricePublished {
                 feed: *feed.value(),
                 price: next,
@@ -491,6 +488,8 @@ fn feed(input: &ReceiveInput, call: FeedCall) -> Result<Response, Refusal> {
         FeedCall::Register(new) => match FeedState::read(&input.pre_state) {
             Ok(FeedState::Unregistered | FeedState::Retired) => {
                 let feed = input.receiver.account_id;
+                // The event owns the registration; the state is written from
+                // its field.
                 let registered = FeedRegistered { registration: new };
                 let new = &registered.registration;
                 Ok(state(new).event(registered.emitted()).send(
@@ -547,15 +546,18 @@ fn feed(input: &ReceiveInput, call: FeedCall) -> Result<Response, Refusal> {
     }
 }
 
-/// That a price-account message came from the feed whose price account this is.
-fn from_its_feed(input: &ReceiveInput) -> Result<(), RouteError> {
+/// That a price-account message came from the feed whose price account this
+/// is; the feed, which the caller would otherwise unwrap from `input.from` --
+/// and a panic in the guest is charged the whole declared limit, not the
+/// refusal's cycles. @diogofriggo on #128.
+fn from_its_feed(input: &ReceiveInput) -> Result<Actor, RouteError> {
     let program = input.receiver.program_account_id;
     match input.from {
         Some(from)
             if from.program_account_id == program
                 && price_account_id(&program, &from.account_id) == input.receiver.account_id =>
         {
-            Ok(())
+            Ok(from)
         }
         _ => Err(RouteError::NotFromItsFeed),
     }

@@ -75,8 +75,8 @@ pub const EMPTY_ENVELOPE_BYTES: usize =
 /// cycles a byte: 32 KiB was a third of what the budget left after
 /// verification (ADR 26). Since v0.3 the read is far cheaper. On LEZ 0.4 a
 /// submission from a full roster of [`MAX_SIGNERS`](crate::feed::MAX_SIGNERS)
-/// padded to this length with unsigned metadata measures 7,476,879 gas
-/// against 7,300,629 unpadded, so the whole 32 KiB costs about 176,000, and
+/// padded to this length with unsigned metadata measures 7,476,923 gas
+/// against 7,300,673 unpadded, so the whole 32 KiB costs about 176,000, and
 /// `the_longest_payload_a_full_roster_may_send_fits_as_well` holds the padded
 /// case under the 8,120,000 a full roster's submission declares.
 ///

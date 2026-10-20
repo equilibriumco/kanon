@@ -233,7 +233,7 @@ Gas on LEZ 0.4 is cycles, one for one. Measured, five signers, the BTC capture
 | --- | ---: | --- |
 | a push consumer's settlement (aggregator-read) | 67,043 | the consumer, per read |
 | a pull consumer's settlement (verifies five signatures) | 3,102,566 | the consumer, per read |
-| a push update (the aggregator, five signers) | 3,077,315 | the relayer, per update |
+| a push update (the aggregator, five signers) | 3,077,359 | the relayer, per update |
 
 A push read costs about 1/46 of a pull read, because it verifies nothing: the
 aggregator verified once, when it published. Most of a pull read is signature
@@ -251,12 +251,12 @@ about 3.1M gas at five signers, so it suits occasional, high-value actions:
 settling an order, not reading every block.
 
 For a feed read R times per update, push costs the readers R × 67,043 and the
-relayer 3,077,315; pull costs the readers R × 3,102,566. Pull is cheaper in
+relayer 3,077,359; pull costs the readers R × 3,102,566. Pull is cheaper in
 total only while R < 1.01 -- a feed read about once per update or less. The
 case for pull is freshness and independence, not cost.
 
 **Against a chain with the primitives** (`COSTS.md`, M5-07). Signature recovery
-and keccak256 are 97.82% of a push update on LEZ, because LEZ has no host
+and keccak256 are 97.81% of a push update on LEZ, because LEZ has no host
 primitive for either and the program computes both. On Ethereum, `ecrecover` is
 a 3,000-gas precompile, and RFP-020 puts RedStone's EVM verification at 50,000
 to 100,000 gas, so five recoveries alone are 30% of a 50,000-gas verification and
@@ -264,4 +264,4 @@ to 100,000 gas, so five recoveries alone are 30% of a 50,000-gas verification an
 here. Gas on the two chains is not the same unit; only the shares compare. A
 native primitive would change the choice above: at 1,000 gas a call, a pull
 read falls from 3,102,566 to 102,326 (30.3x), and pull stays the cheaper mode
-while R < 2.18.
+while R < 2.19.
