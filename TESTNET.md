@@ -8,7 +8,7 @@ M5 runs on LEZ 0.4, `dev` at `f6afdd28`, the revision every product lockfile
 pins, against a local standalone sequencer built from it
 (`scripts/lez-sequencer.sh`). The public testnet still runs v0.3.1; Logos
 targets 0.4 there for the end of November 2026, and the public deployment waits
-for it. What is recorded here is the M5-01 deployment and the M5-02 relayer, run
+for it (that date is Logos's, and stated here only). What is recorded here is the M5-01 deployment and the M5-02 relayer, run
 against the local chain on 2026-10-20 from `03f9906`.
 
 ### The deployment
@@ -47,8 +47,9 @@ commit; `kanon program` read the same id back from the chain.
 ### Operating it
 
 Before the relayer ran, one `kanon submit` per feed, each sent once the last had
-landed, took 15.0 s from submission to a price `kanon query` reads back, and
-6.0 s for one that landed just before a block: the local chain's 15-second block
+landed, was timed from submission to a price `kanon query` reads back, to the
+tenth of a second: BTC 6.0 s, landing just before a block, and ETH, SOL, XMR
+and ZEC 15.0 s each, one block. That is the local chain's 15-second block
 cadence, not a figure for the testnet (SEC3).
 
 `kanon-relayer` then ran against the deployment for eleven minutes, polling both
@@ -59,9 +60,19 @@ all, every one a heartbeat, five or six per feed, with consecutive nonces, and
 83 holds in between. Nothing was dropped, warned about or refused, and the
 signing account's nonce moved from 12 to 39, so every submission executed. Its
 balance watch read the account on each of the 22 polls, and the run spent
-663,148,008 base units: about 24.6 million a submission, against the 24,624,704
-`COSTS.md` publishes for BTC at the minimum base fee. Afterwards
-`kanon freshness BTC ETH SOL XMR ZEC` reported all five fresh.
+663,148,008 base units: 24,561,037 a submission on average, 63,315 under the
+24,624,352 `COSTS.md` published at `03f9906` for a five-signer update at the
+minimum base fee. That figure is one payload's, the captured BTC one, and not a
+floor: signature recovery, most of a submission, costs what the signatures make
+it, and the other captured feeds' five-signer recovery measures 26,637 fewer to
+2,333 more cycles than BTC's (`methods/tests/cost.rs`,
+`the_table_is_not_particular_to_one_feed`). The run's average is 7,914 cycles a
+submission under BTC's at a base fee of 8, inside that spread; the base fee
+itself was not recorded during the run. Afterwards
+`kanon freshness BTC ETH SOL XMR ZEC` reported all five fresh. `kanon dry-run`
+was not run against the live payload this time, as it was before the v0.3.0
+relayer run; each of the 27 executed submissions is the program verifying a live
+payload against the registered roster.
 
 ### Repeating it
 
