@@ -7,7 +7,8 @@
 - **Requirements**: F1, F5, F6, F8, F9, SEC1, SEC2, U6, U7, P1–P3
 - **Artefacts**: `aggregator-program/src/program.rs`, `aggregator-program/src/read.rs`,
   `reference-consumers/*/src/program.rs`, the three guests, `kanon-sdk/src/call.rs`,
-  each crate's `tests/support/chain.rs`, `methods/tests/phases.rs`
+  each crate's `tests/support/chain.rs`, `methods/tests/phases.rs`,
+  `aggregator-program/src/event.rs`
 
 ## Context
 
@@ -135,11 +136,28 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
 12. **Costs are measured per delivery.** A 0.4 transaction is a chain of
     guest runs, so `methods/tests/phases.rs` runs each transaction through
     the executor with every delivery executed on the product ELF in the zkVM,
-    and pins each delivery's cycles. A five-signer update is 3,076,126 (v0.3:
+    and pins each delivery's cycles. A five-signer update is 3,077,359 (v0.3:
     3,091,165), a pull settlement 3,102,566, an aggregator-read settlement
-    67,031 across four deliveries, a registration 68,912 across four. The
+    67,043 across four deliveries, a registration 70,521 across four. The
     gas a submission declares (M5-00:01, decision 12) still covers every
     roster size within a quarter.
+
+13. **The aggregator emits an event for every change it makes**, from the
+    actor that makes it: `PricePublished` from the price account (the feed
+    that sent it, and the account as written), `FeedRegistered`,
+    `SignerSetUpdated`, `FeedDeregistered`, `FeedPaused` and `FeedUnpaused`
+    from the feed, and `AdminInitialised`, `AdminNominated`, `AdminAccepted`
+    and `AdminRevoked` from the admin config. RFP-020 asks for the first
+    three (its LP-0012 soft dependency); the rest let an indexer follow a
+    deployment from events alone. Each is LEZ's bridge convention: an 8-byte
+    selector, `sha256("kanon::<Name>")[..8]`, and a borsh payload, and an
+    encoding never changes once emitted -- another shape is another name.
+    `tests/events.rs` checks each through the executor, and
+    `the_aggregators_events_reach_the_indexer` (`e2e/`) reads
+    `AdminInitialised`, `FeedRegistered` and `PricePublished` back from LEZ's
+    indexer and decodes each to what was written. They cost cycles,
+    not fees of their own: with them a price write costs 1,152 to 1,302
+    cycles more than before, and a registration 1,609.
 
 ## Consequences
 
@@ -149,9 +167,22 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
 - A submission to a feed that was never registered is not delivered at all
   (the account does not exist, so it is not admitted), rather than refused
   with 101.
-- **Not done yet.** No events are emitted. The transport (`kanon-chain`), the
-  CLI, the relayer, the module and `e2e/` are still on v0.3, so the runs
-  across a sequencer are v0.3's until they follow.
+- **Events need the whole stack.** LEZ serves them only from its indexer
+  (`getEvents`, `subscribeToEvents`), and the indexer follows Bedrock, so a
+  standalone sequencer cannot show one. `KANON_SEQUENCER_MODE=indexed
+  scripts/lez-sequencer.sh start` runs LEZ's single-node Bedrock, a sequencer
+  built without `standalone`, and the indexer; CI's `events` job runs the
+  read-back test against it. The reference consumers emit none.
+- **Awkward, for Logos: events.** A refused transaction's events are
+  discarded, where LP-0012 asked that they survive a failure, so a refusal's
+  only record is its exit code. The sequencer's RPC has no event method;
+  only the indexer serves them, and an indexer left at its default
+  `event_filter` keeps none. And the indexer applies blocks only with an
+  external `r0vm` to run and RISC0 dev mode off -- which LEZ's own `Justfile`
+  suggests turning on for it -- whether or not it is built with `prove`;
+  otherwise it indexes a few blocks past a program's deployment and stops,
+  logging nothing. Five local runs, one per combination, and CI's first run
+  of the `events` job, which had no `r0vm`. The image carries one for it.
 - **Awkward, for Logos.** 0.4's guidance is "ask the owner, don't read its
   data", but RFP-019's price account is defined as bytes a consumer reads. On
   0.4 the bytes are an off-chain contract only; on chain a consumer depends on

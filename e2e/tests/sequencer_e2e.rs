@@ -62,6 +62,7 @@ use aggregator_program::{
 mod chain;
 #[path = "support/gateway.rs"]
 mod gateway;
+use aggregator_program::event::{AdminInitialised, Event, FeedRegistered, PricePublished};
 use chain::{
     account_of, chain_now_ms, chain_now_past, decode, deploy, fresh_key, fund, shard_now,
     shard_when, GENESIS_PAYER,
@@ -768,6 +769,122 @@ async fn the_five_feeds_register_on_the_public_testnet() {
             )
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Events, read back through LEZ's indexer (ADR M5-00:02, decision 13).
+// ---------------------------------------------------------------------------
+
+/// The indexer of an indexed stack (`KANON_SEQUENCER_MODE=indexed
+/// scripts/lez-sequencer.sh start` writes it to the state directory's
+/// `indexer`). Required, never defaulted: the sequencer serves no events, so
+/// without an indexer there is nothing this test could check.
+fn indexer_url() -> String {
+    std::env::var("KANON_INDEXER_URL").expect(
+        "set KANON_INDEXER_URL to an indexer following this sequencer's channel; \
+         `KANON_SEQUENCER_MODE=indexed scripts/lez-sequencer.sh start` runs one",
+    )
+}
+
+async fn indexer_call(method: &str, params: serde_json::Value) -> serde_json::Value {
+    let body = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+    let text = chain::http()
+        .post(indexer_url())
+        .header("Content-Type", "application/json")
+        .body(body.to_string())
+        .send()
+        .await
+        .unwrap_or_else(|error| panic!("{method}: the indexer did not answer: {error}"))
+        .text()
+        .await
+        .unwrap_or_else(|error| panic!("{method}: the indexer's answer did not arrive: {error}"));
+    let answer: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|error| {
+        panic!("{method}: the indexer's answer is not JSON ({error}): {text}")
+    });
+    // `"error": null` beside a result is an answer, not a refusal; the test is
+    // of the call, not of whether the serialiser writes the key. @diogofriggo
+    // on #128.
+    let refused = answer.get("error").filter(|error| !error.is_null());
+    assert!(refused.is_none(), "{method} was refused: {answer}");
+    answer["result"].clone()
+}
+
+/// Every event of type `E` the indexer holds for `program`, decoded, oldest
+/// first, once at least `want` have been indexed: the indexer follows
+/// Bedrock, so an event is there only after its block is.
+async fn events_of<E: Event + borsh::BorshDeserialize>(program: AccountId, want: usize) -> Vec<E> {
+    use base64::Engine as _;
+    for _ in 0..120 {
+        let tip = indexer_call("getLastFinalizedBlockId", serde_json::json!([]))
+            .await
+            .as_u64()
+            .expect("a block id");
+        let records = indexer_call(
+            "getEvents",
+            serde_json::json!([{
+                // The indexer's most per query; half an hour of chain at a
+                // block every two seconds, and every run's chain is fresh
+                // (`stop` takes Bedrock down with its volumes).
+                "from_block": tip.saturating_sub(999).max(1),
+                "to_block": tip,
+                "program_account_id": program.to_string(),
+                "selector": hex::encode(E::SELECTOR),
+            }]),
+        )
+        .await;
+        let events: Vec<E> = records
+            .as_array()
+            .expect("a list of events")
+            .iter()
+            .map(|record| {
+                let data = base64::engine::general_purpose::STANDARD
+                    .decode(record["data"].as_str().expect("base64 data"))
+                    .expect("base64");
+                E::try_from_slice(&data)
+                    .unwrap_or_else(|error| panic!("a {} that does not decode: {error}", E::NAME))
+            })
+            .collect();
+        if events.len() >= want {
+            return events;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+    panic!("the indexer never held {want} {} for {program}", E::NAME);
+}
+
+#[tokio::test]
+#[ignore = "needs an indexed stack; run with KANON_INDEXER_URL set"]
+async fn the_aggregators_events_reach_the_indexer() {
+    require_a_configured_build();
+    let indexer = indexer_url();
+    let chain = deploy_the_aggregator().await;
+    let feed = &FEEDS[0];
+    let registered = register(&chain, feed).await;
+    let round = chain_now_ms().await;
+    let price = submit_and_read_back(&chain, feed, &registered, round, feed.value).await;
+
+    // Asked of this run's program only, so a chain other runs have written to
+    // cannot satisfy it; and each decoded, so a selector alone is not enough.
+    let [ref initialised] = events_of::<AdminInitialised>(chain.program, 1).await[..] else {
+        panic!("more than one AdminInitialised for one program");
+    };
+    assert_eq!(initialised.admin, *chain.admin.value());
+
+    let [ref registration] = events_of::<FeedRegistered>(chain.program, 1).await[..] else {
+        panic!("more than one FeedRegistered for one registration");
+    };
+    assert_eq!(registration.registration, registered);
+
+    let [ref published] = events_of::<PricePublished>(chain.program, 1).await[..] else {
+        panic!("more than one PricePublished for one submission");
+    };
+    let feed_account = aggregator_program::feed_account_id(&chain.program, &registered.feed_id);
+    assert_eq!(published.feed, *feed_account.value());
+    assert_eq!(
+        published.price, price,
+        "the event is not the price account this submission wrote"
+    );
+    println!("read back from {indexer}: AdminInitialised, FeedRegistered, PricePublished");
 }
 
 // ---------------------------------------------------------------------------
