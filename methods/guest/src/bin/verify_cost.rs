@@ -85,6 +85,13 @@ fn main() {
 
     // Everything below this line and above the match is setup, and runs
     // identically in every stage.
+    // `as_chunks` is what the lint wants, but this is the guest `cost.rs`
+    // measures and `COSTS.md` publishes its harness floor: rewriting setup
+    // could move pinned cycles to satisfy a lint that arrived with Rust 1.99.
+    #[expect(
+        clippy::chunks_exact_to_as_chunks,
+        reason = "unchanged code in the measured guest"
+    )]
     let signers: Vec<SignerAddress> = signer_bytes
         .chunks_exact(SignerAddress::LEN)
         .filter_map(|chunk| chunk.try_into().ok().map(SignerAddress))
