@@ -15,7 +15,8 @@
 //! lives, and [`feed_account`] the state a registered feed keeps. [`publish`]
 //! is the write itself: what a verified feed puts in each of the price
 //! account's six fields, and when an existing account may be updated.
-//! [`admin`] is the authority's transitions.
+//! [`admin`] is the authority's transitions, and [`event`] what each change
+//! tells off-chain readers.
 //!
 //! [`submit`], [`register`] and [`manage`] are the refusals each family of
 //! instructions answers with. Their numbers are v0.2's, so a code an operator
@@ -25,6 +26,7 @@
 
 pub mod address;
 pub mod admin;
+pub mod event;
 pub mod feed_account;
 pub mod instruction;
 pub mod manage;

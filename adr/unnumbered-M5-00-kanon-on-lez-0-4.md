@@ -7,7 +7,8 @@
 - **Requirements**: F1, F5, F6, F8, F9, SEC1, SEC2, U6, U7, P1–P3
 - **Artefacts**: `aggregator-program/src/program.rs`, `aggregator-program/src/read.rs`,
   `reference-consumers/*/src/program.rs`, the three guests, `kanon-sdk/src/call.rs`,
-  each crate's `tests/support/chain.rs`, `methods/tests/phases.rs`
+  each crate's `tests/support/chain.rs`, `methods/tests/phases.rs`,
+  `aggregator-program/src/event.rs`
 
 ## Context
 
@@ -135,11 +136,25 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
 12. **Costs are measured per delivery.** A 0.4 transaction is a chain of
     guest runs, so `methods/tests/phases.rs` runs each transaction through
     the executor with every delivery executed on the product ELF in the zkVM,
-    and pins each delivery's cycles. A five-signer update is 3,076,126 (v0.3:
+    and pins each delivery's cycles. A five-signer update is 3,077,315 (v0.3:
     3,091,165), a pull settlement 3,102,566, an aggregator-read settlement
-    67,031 across four deliveries, a registration 68,912 across four. The
+    67,043 across four deliveries, a registration 70,519 across four. The
     gas a submission declares (M5-00:01, decision 12) still covers every
     roster size within a quarter.
+
+13. **The aggregator emits an event for every change it makes**, from the
+    actor that makes it: `PricePublished` from the price account (the feed
+    that sent it, and the account as written), `FeedRegistered`,
+    `SignerSetUpdated`, `FeedDeregistered`, `FeedPaused` and `FeedUnpaused`
+    from the feed, and `AdminInitialised`, `AdminNominated`, `AdminAccepted`
+    and `AdminRevoked` from the admin config. RFP-020 asks for the first
+    three (its LP-0012 soft dependency); the rest let an indexer follow a
+    deployment from events alone. Each is LEZ's bridge convention: an 8-byte
+    selector, `sha256("kanon::<Name>")[..8]`, and a borsh payload, and an
+    encoding never changes once emitted -- another shape is another name.
+    `tests/events.rs` checks each through the executor. They cost cycles,
+    not fees of their own: a price write's journal grows by the event, 1,100
+    to 1,250 cycles, and a registration by 1,600.
 
 ## Consequences
 
@@ -149,9 +164,15 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
 - A submission to a feed that was never registered is not delivered at all
   (the account does not exist, so it is not admitted), rather than refused
   with 101.
-- **Not done yet.** No events are emitted. The transport (`kanon-chain`), the
-  CLI, the relayer, the module and `e2e/` are still on v0.3, so the runs
-  across a sequencer are v0.3's until they follow.
+- **Not done yet.** Nothing reads the events back: LEZ serves them only from
+  its indexer (`getEvents`, `subscribeToEvents`), which the local sequencer
+  setup does not run, so no run across a sequencer has seen one. The
+  reference consumers emit none.
+- **Awkward, for Logos: events.** A refused transaction's events are
+  discarded, where LP-0012 asked that they survive a failure, so a refusal's
+  only record is its exit code. The sequencer's RPC has no event method;
+  only the indexer serves them, and an indexer left at its default
+  `event_filter` keeps none.
 - **Awkward, for Logos.** 0.4's guidance is "ask the owner, don't read its
   data", but RFP-019's price account is defined as bytes a consumer reads. On
   0.4 the bytes are an off-chain contract only; on chain a consumer depends on

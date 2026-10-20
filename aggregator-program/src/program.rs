@@ -40,6 +40,10 @@ use crate::address::{
     admin_config_id, admin_config_seed, feed_account_id, feed_seed, price_account_id, price_seed,
 };
 use crate::admin::{self, AdminError};
+use crate::event::{
+    AdminAccepted, AdminInitialised, AdminNominated, AdminRevoked, Event as _, FeedDeregistered,
+    FeedPaused, FeedRegistered, FeedUnpaused, PricePublished, SignerSetUpdated,
+};
 use crate::feed_account::{FeedState, RETIRED};
 use crate::instruction::{AdminCall, FeedCall, Message};
 use crate::manage::ManageError;
@@ -219,9 +223,18 @@ pub fn handle(input: &ReceiveInput, genesis: &[u8; 32]) -> Result<Response, Refu
                 publish::update(&mut stored, &new).map_err(SubmitError::Publish)?;
                 stored
             };
+            let feed = input
+                .from
+                .expect("from_its_feed checked a sender")
+                .account_id;
+            let published = PricePublished {
+                feed: *feed.value(),
+                price: next,
+            };
             Ok(Response::set_state(
-                borsh::to_vec(&next).expect("a price account encodes"),
-            ))
+                borsh::to_vec(&published.price).expect("a price account encodes"),
+            )
+            .event(published.emitted()))
         }
         Message::PairIs { base, quote } => {
             from_its_feed(input)?;
@@ -364,22 +377,32 @@ fn authority(
             if by != *genesis {
                 return Err(AdminError::NotGenesisAdmin.into());
             }
-            return Ok(state(&admin::initialise(&input.pre_state, genesis)?));
+            let account = admin::initialise(&input.pre_state, genesis)?;
+            return Ok(state(&account).event(AdminInitialised { admin: *genesis }.emitted()));
         }
         AdminCall::NominateAdmin { new_admin } => {
             if new_admin == [0u8; 32] {
                 return Err(AdminError::AuthorityIsZero.into());
             }
             let stored = admin::stored(&input.pre_state)?;
-            return Ok(state(&admin::nominate(&stored, &by, new_admin)?));
+            let account = admin::nominate(&stored, &by, new_admin)?;
+            return Ok(state(&account).event(
+                AdminNominated {
+                    admin: by,
+                    nominee: new_admin,
+                }
+                .emitted(),
+            ));
         }
         AdminCall::AcceptAdmin => {
             let stored = admin::stored(&input.pre_state)?;
-            return Ok(state(&admin::accept(&stored, &by)?));
+            let account = admin::accept(&stored, &by)?;
+            return Ok(state(&account).event(AdminAccepted { admin: by }.emitted()));
         }
         AdminCall::RevokeAdmin => {
             let stored = admin::stored(&input.pre_state)?;
-            return Ok(state(&admin::revoke(&stored, &by)?));
+            let account = admin::revoke(&stored, &by)?;
+            return Ok(state(&account).event(AdminRevoked { admin: by }.emitted()));
         }
         AdminCall::RegisterFeed { .. }
         | AdminCall::UpdateSignerSet { .. }
@@ -468,7 +491,9 @@ fn feed(input: &ReceiveInput, call: FeedCall) -> Result<Response, Refusal> {
         FeedCall::Register(new) => match FeedState::read(&input.pre_state) {
             Ok(FeedState::Unregistered | FeedState::Retired) => {
                 let feed = input.receiver.account_id;
-                Ok(state(&new).send(
+                let registered = FeedRegistered { registration: new };
+                let new = &registered.registration;
+                Ok(state(new).event(registered.emitted()).send(
                     SyncMessage::new(
                         Actor::new(price_account_id(&program, &feed), program),
                         &Message::PairIs {
@@ -492,11 +517,16 @@ fn feed(input: &ReceiveInput, call: FeedCall) -> Result<Response, Refusal> {
             stored.threshold = threshold;
             let addresses = stored.signer_addresses();
             stored.config(&addresses).map_err(ManageError::Config)?;
-            Ok(state(&stored))
+            let updated = SignerSetUpdated {
+                feed_id,
+                signers: stored.signers.clone(),
+                threshold: stored.threshold,
+            };
+            Ok(state(&stored).event(updated.emitted()))
         }
         FeedCall::Retire { feed_id } => {
             live(&input.pre_state, &feed_id)?;
-            Ok(Response::set_state(RETIRED.to_vec()))
+            Ok(Response::set_state(RETIRED.to_vec()).event(FeedDeregistered { feed_id }.emitted()))
         }
         FeedCall::Pause { feed_id } => {
             let mut stored = live(&input.pre_state, &feed_id)?;
@@ -504,7 +534,7 @@ fn feed(input: &ReceiveInput, call: FeedCall) -> Result<Response, Refusal> {
                 return Err(ManageError::AlreadyPaused.into());
             }
             stored.paused = true;
-            Ok(state(&stored))
+            Ok(state(&stored).event(FeedPaused { feed_id }.emitted()))
         }
         FeedCall::Unpause { feed_id } => {
             let mut stored = live(&input.pre_state, &feed_id)?;
@@ -512,7 +542,7 @@ fn feed(input: &ReceiveInput, call: FeedCall) -> Result<Response, Refusal> {
                 return Err(ManageError::NotPaused.into());
             }
             stored.paused = false;
-            Ok(state(&stored))
+            Ok(state(&stored).event(FeedUnpaused { feed_id }.emitted()))
         }
     }
 }

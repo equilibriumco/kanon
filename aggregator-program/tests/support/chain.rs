@@ -23,7 +23,7 @@ use lee_core::execution_state::{
     ExecutionEnvironment, ExecutionError, PublicExecutionContext, TransactionEntry, TransitionView,
     WholeExecution,
 };
-use lee_core::program::{ReceiveInput, Transition};
+use lee_core::program::{ProgramEvent, ReceiveInput, Transition};
 use lee_core::RootCall;
 
 /// This program's account, in every test.
@@ -57,6 +57,9 @@ pub struct Chain {
     pub now_ms: u64,
     /// The genesis key of the build this chain runs.
     pub genesis: [u8; 32],
+    /// What the last delivery emitted, in emission order: nothing if it was
+    /// refused, as LEZ keeps a failed transaction's events from its readers.
+    pub events: Vec<(Actor, ProgramEvent)>,
 }
 
 /// Why a transaction failed, as the executor reports it.
@@ -128,6 +131,7 @@ impl Chain {
             existing: BTreeSet::new(),
             now_ms,
             genesis: GENESIS,
+            events: Vec::new(),
         }
     }
 
@@ -222,6 +226,7 @@ impl Chain {
         // A failed transaction is still included, and still bumps its
         // signers' nonces, so they exist either way.
         self.existing.extend(signers.iter().copied());
+        self.events.clear();
         let outcome = outcome.map_err(|failed| match failed {
             Failed::Refused(code) => code,
             Failed::Executor(err) => {
@@ -232,6 +237,7 @@ impl Chain {
         if !outcome.public.validity.timestamps.is_valid_for(self.now_ms) {
             return Err(OUTSIDE_WINDOW);
         }
+        self.events = outcome.public.events;
         // The outcome names every declared account; only the actor states it
         // carries were written, as LEZ merges a projection into an account.
         for (account, data) in outcome.public.accounts {

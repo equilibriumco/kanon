@@ -60,7 +60,7 @@ impl AssetPair {
 /// roster is also the largest honest payload -- one package per signer -- and
 /// each package costs a signature recovery, about 604,000 cycles. On LEZ a
 /// transaction may spend at most 10,000,000 gas, one per cycle, and the same
-/// figure caps a block. Twelve signers measure 7,299,356 for a whole
+/// figure caps a block. Twelve signers measure 7,300,629 for a whole
 /// submission and declare 8,120,000 (`kanon_sdk::call::submission_gas`), which
 /// `the_largest_roster_a_feed_may_register_fits_the_gas_a_submission_declares`
 /// asserts, leaving a fifth of the block to everyone else; fourteen is the most
