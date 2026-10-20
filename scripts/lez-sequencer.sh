@@ -81,8 +81,9 @@ readonly RUNTIME="${KANON_SEQUENCER_RUNTIME:-container}"
 # `prove`, so a format-3 image's payload is not one to reuse. 5: a format-4
 # image went out with the old binary before the forced rebuild replaced it,
 # and a runner that pulled it would keep it at 4. 6: the payload carries the
-# Bedrock-backed sequencer and the indexer too, for an indexed stack.
-readonly IMAGE_FORMAT=6
+# Bedrock-backed sequencer and the indexer too, for an indexed stack. 7: and
+# `r0vm`, which the indexer cannot apply blocks without.
+readonly IMAGE_FORMAT=7
 # The label it is stamped as, on both sides.
 readonly FORMAT_LABEL=co.equilibrium.kanon.image-format
 # Marks a container this script started, so a name collision with something
@@ -253,10 +254,12 @@ cmd_build() {
   # what "a sequencer in standalone mode" means from LEZ 0.4 on: no Bedrock
   # node to start, resolve or wait for. `prove` links risc0's executor in
   # process, as LEZ's own Dockerfile builds it; without it every execution,
-  # genesis included, spawns an `r0vm` the image does not carry, and the
-  # sequencer dies at genesis with "No such file or directory". The image
-  # workflow reuses a published binary across format bumps, so a change to
-  # these features needs that workflow dispatched with `force`.
+  # genesis included, spawns an `r0vm`, and without one the sequencer dies at
+  # genesis with "No such file or directory".
+  #
+  # The indexer re-executes every block, so it is built with `prove` too, and
+  # still needs an `r0vm` (see `indexer_up`); without one CI's failed block 1
+  # with "No such file or directory" and parked behind it.
   #
   # The two builds share one target directory and one binary name, so the
   # Bedrock-backed one is built first and copied aside, and the standalone one
@@ -267,7 +270,7 @@ cmd_build() {
     cargo build --release --features prove -p sequencer_service --bin sequencer_service
     cp target/release/sequencer_service target/release/sequencer_service_bedrock
     cargo build --release --features standalone,prove -p sequencer_service --bin sequencer_service
-    cargo build --release -p indexer_service --bin indexer_service
+    cargo build --release --features prove -p indexer_service --bin indexer_service
   )
   log "built $dir/target/release/{sequencer_service,sequencer_service_bedrock,indexer_service}"
 
@@ -741,18 +744,18 @@ bedrock_log_tail() {
 }
 
 # LEZ's indexer, following the channel the sequencer settles to Bedrock, with
-# its data under the state directory. Started before the sequencer: it reads
-# the channel from wherever Bedrock is when it starts, and in CI an indexer
-# started after the sequencer found the channel's first eleven blocks already
-# behind it and parked for ever at "expected 1, got 12". `indexer_ready` waits
-# for it once the sequencer is up.
+# its data under the state directory. Started before the sequencer, so it is
+# there from the channel's first block; `indexer_ready` waits for it once the
+# sequencer is up.
 #
-# Never in RISC0 dev mode, whatever the caller's `RISC0_DEV_MODE`. LEZ's own
-# `Justfile` suggests it for the indexer, to skip proof verification; at
-# f6afdd28 an indexer in dev mode indexes the blocks before a program is
-# deployed and then stops, logging nothing, at the block that deploys it. The
-# sequencer is unaffected: a dev-mode sequencer with this indexer reads every
-# event back.
+# At f6afdd28 the indexer applies blocks only when it can run an external
+# `r0vm` and is not in RISC0 dev mode -- built with `prove` or without.
+# Otherwise it indexes a few blocks past a program's deployment and stops,
+# logging nothing. Measured: dev mode with `r0vm` stalls, `prove` without
+# `r0vm` stalls, either without both stalls; only dev mode off with `r0vm`
+# reads every event back. So it never inherits the caller's
+# `RISC0_DEV_MODE` (LEZ's `Justfile` suggests dev mode for it), and the image
+# carries `r0vm` for it. The sequencer, built with `prove`, needs neither.
 indexer_up() {
   local data="$STATE_DIR/home/indexer"
   mkdir -p "$data"
@@ -764,6 +767,7 @@ indexer_up() {
       --user "$(id -u):$(id -g)" \
       --volume "$data:$CONTAINER_HOME/indexer" \
       --env RISC0_DEV_MODE=0 \
+      --env RISC0_SERVER_PATH=/lez/target/release/r0vm \
       --env RUST_LOG="${RUST_LOG:-info}" \
       --entrypoint /lez/target/release/indexer_service \
       "$(image_ref)" \

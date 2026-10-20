@@ -177,10 +177,12 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
   discarded, where LP-0012 asked that they survive a failure, so a refusal's
   only record is its exit code. The sequencer's RPC has no event method;
   only the indexer serves them, and an indexer left at its default
-  `event_filter` keeps none. An indexer in RISC0 dev mode, which LEZ's own
-  `Justfile` suggests for it, indexes the blocks before a program is deployed
-  and then stops at the deploying block, logging nothing; the script runs it
-  without.
+  `event_filter` keeps none. And the indexer applies blocks only with an
+  external `r0vm` to run and RISC0 dev mode off -- which LEZ's own `Justfile`
+  suggests turning on for it -- whether or not it is built with `prove`;
+  otherwise it indexes a few blocks past a program's deployment and stops,
+  logging nothing. Five local runs, one per combination, and CI's first run
+  of the `events` job, which had no `r0vm`. The image carries one for it.
 - **Awkward, for Logos.** 0.4's guidance is "ask the owner, don't read its
   data", but RFP-019's price account is defined as bytes a consumer reads. On
   0.4 the bytes are an off-chain contract only; on chain a consumer depends on

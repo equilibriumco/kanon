@@ -82,6 +82,17 @@ jobs:
       # would pin the wrong thing.
       - uses: dtolnay/rust-toolchain@stable
 
+      # `r0vm`, for the indexer: at f6afdd28 it applies blocks only when it can
+      # run an external `r0vm` (with `prove` too), and stops at the first block
+      # that runs a deployed program when it cannot. 3.0.5 is the risc0 LEZ's
+      # lockfile resolves.
+      - name: Install r0vm
+        uses: ./.github/actions/risc0-toolchain
+        with:
+          version: 3.0.5
+          rust: 1.97.0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
       # Both come from the script, which owns them: the revision it resolves from
       # the lockfiles, and the image format it requires. Stamping a format this
       # workflow decided for itself would be a second copy to keep in step, and
@@ -168,6 +179,8 @@ jobs:
           for bin in sequencer_service sequencer_service_bedrock indexer_service; do
             cp "$src/target/release/$bin" "$out/target/release/"
           done
+          cp -L "$(command -v r0vm)" "$out/target/release/r0vm"
+          "$out/target/release/r0vm" --version
           cp -r "$src/lez/sequencer/service/configs/debug" \
                 "$out/lez/sequencer/service/configs/debug"
           cp -r "$src/lez/indexer/service/configs/debug" \
@@ -276,7 +289,7 @@ jobs:
         run: |
           set -euo pipefail
           docker run --rm "$IMAGE:${{ steps.lez.outputs.tag }}" --help
-          for bin in sequencer_service_bedrock indexer_service; do
+          for bin in sequencer_service_bedrock indexer_service r0vm; do
             docker run --rm --entrypoint "/lez/target/release/$bin" \
               "$IMAGE:${{ steps.lez.outputs.tag }}" --help >/dev/null
           done
