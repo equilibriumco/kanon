@@ -59,7 +59,7 @@ all, every one a heartbeat, five or six per feed, with consecutive nonces, and
 83 holds in between. Nothing was dropped, warned about or refused, and the
 signing account's nonce moved from 12 to 39, so every submission executed. Its
 balance watch read the account on each of the 22 polls, and the run spent
-663,148,008 base units: about 24.6 million a submission, against the 24,624,352
+663,148,008 base units: about 24.6 million a submission, against the 24,624,704
 `COSTS.md` publishes for BTC at the minimum base fee. Afterwards
 `kanon freshness BTC ETH SOL XMR ZEC` reported all five fresh.
 
