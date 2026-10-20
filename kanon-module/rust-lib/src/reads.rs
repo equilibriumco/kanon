@@ -193,17 +193,17 @@ async fn read_status(
     feed: &str,
 ) -> Result<FeedStatus, String> {
     let client = kanon_chain::client().map_err(|error| error.to_string())?;
-    let read = |selector: kanon_sdk::lee_core::account::Actor| {
+    let read = |actor: kanon_sdk::lee_core::account::Actor| {
         let client = client.clone();
         async move {
-            kanon_chain::account_data(&client, sequencer, &selector, TIMEOUT)
+            kanon_chain::account_data(&client, sequencer, &actor, TIMEOUT)
                 .await
                 .map(Option::unwrap_or_default)
                 .map_err(|error| error.to_string())
         }
     };
 
-    // All three shards follow from the arguments alone, so the reads go out at
+    // All three actors follow from the arguments alone, so the reads go out at
     // once: one TIMEOUT in the worst case rather than three, on the host's
     // dispatch thread. The answers are still taken in this order, so a feed
     // nobody registered is `unregistered` whatever the other two reads did.

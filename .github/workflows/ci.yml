@@ -691,8 +691,8 @@ jobs:
     name: standalone LEZ sequencer
     # One at a time, on one runner. The self-hosted runners share a machine, and
     # this job's container name (`kanon-lez-sequencer`) and port (3055) are
-    # fixed, so two at once would collide. `SEQUENCER_RUNNER` names a label only one runner carries, and jobs
-    # queued for a busy runner wait. A concurrency group did this first and could
+    # fixed, so two at once would collide. `SEQUENCER_RUNNER` names a label only
+    # one runner carries, and jobs queued for a busy runner wait. A concurrency group did this first and could
     # not: it holds one running and one pending job, and a third arrival cancels
     # the pending one. Unset, this is the same runner as every other job.
     runs-on: ${{ vars.SEQUENCER_RUNNER || vars.RUNNER || 'ubuntu-24.04' }}
