@@ -88,10 +88,10 @@ fn main() {
     // `as_chunks` is what the lint wants, but this is the guest `cost.rs`
     // measures and `COSTS.md` publishes its harness floor: rewriting setup
     // could move pinned cycles to satisfy a lint that arrived with Rust 1.99.
-    #[expect(
-        clippy::chunks_exact_to_as_chunks,
-        reason = "unchanged code in the measured guest"
-    )]
+    // `allow` and `unknown_lints` rather than `expect`: the self-hosted runners
+    // share one rustup default, so CI's clippy is 1.97.1 or 1.99 depending on
+    // which job last set it, and an older clippy does not know this lint.
+    #[allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
     let signers: Vec<SignerAddress> = signer_bytes
         .chunks_exact(SignerAddress::LEN)
         .filter_map(|chunk| chunk.try_into().ok().map(SignerAddress))
