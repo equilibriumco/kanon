@@ -903,7 +903,7 @@ jobs:
           { cat target/lez-sequencer/indexer.log 2>/dev/null \
             || docker logs kanon-lez-sequencer-indexer 2>&1; } \
             | grep -v 'jsonrpsee\|execution time' | head -200 || true
-          ( cd "$(scripts/lez-sequencer.sh pin >/dev/null && echo "$HOME/.cache/kanon-lez/$(scripts/lez-sequencer.sh pin)")/bedrock" \
+          ( cd "$(scripts/lez-sequencer.sh checkout)/bedrock" \
             && docker compose logs --no-color --tail 60 ) 2>&1 | grep -v NoPeersSubscribedToTopic || true
 
       - name: Stop

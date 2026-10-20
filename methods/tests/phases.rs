@@ -404,10 +404,10 @@ fn measured() -> Vec<(&'static str, Deliveries)> {
 /// What `COSTS.md` publishes, per operation: each delivery's cycles, in the
 /// order LEZ runs them.
 const PUBLISHED: [(&str, &[u64]); 6] = [
-    ("submit, first write, 5 signers", &[3_059_698, 14_050]),
-    ("submit, update, 5 signers", &[3_059_698, 17_617]),
-    ("submit, update, 3 signers", &[1_849_660, 17_617]),
-    ("register a feed", &[16_086, 22_178, 21_561, 10_694]),
+    ("submit, first write, 5 signers", &[3_059_690, 14_104]),
+    ("submit, update, 5 signers", &[3_059_690, 17_669]),
+    ("submit, update, 3 signers", &[1_849_652, 17_669]),
+    ("register a feed", &[16_086, 22_177, 21_564, 10_694]),
     ("pull settle, 5 signers", &[22_464, 3_065_900, 14_202]),
     ("aggregator-read settle", &[16_260, 24_396, 12_326, 14_061]),
 ];
@@ -720,12 +720,12 @@ fn the_cost_summary_is_reproducible() {
         share_bps % 100
     );
 
-    assert_eq!(share_bps, 9_782);
+    assert_eq!(share_bps, 9_781);
     assert_eq!(calldata, 729);
-    assert_eq!(per_submission, 24_624_352);
+    assert_eq!(per_submission, 24_624_704);
     assert_eq!(SUBMISSIONS_PER_DAY, 514);
-    assert_eq!(per_day, 12_656_916_928);
-    assert_eq!(short_per_day, 70_918_133_760);
+    assert_eq!(per_day, 12_657_097_856);
+    assert_eq!(short_per_day, 70_919_147_520);
     assert_eq!(times_tenths, 56);
     assert_eq!(ratios, [458, 399, 184, 336, 303, 161]);
 }

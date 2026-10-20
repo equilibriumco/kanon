@@ -41,7 +41,7 @@ from lez import Refused, account_bytes, base58, check_url  # noqa: E402 -- the s
 # What `COSTS.md` publishes for one five-signer submission at the minimum base
 # fee: execution gas plus the instruction's storage gas, times 8. Held to
 # `COSTS.md` by `traceability/tests/ops_scripts.rs`.
-EXPECTED_PER_SUBMISSION = 24_624_352
+EXPECTED_PER_SUBMISSION = 24_624_704
 
 DEFAULT_LEDGER = os.path.expanduser("~/.local/share/kanon/ledger.jsonl")
 

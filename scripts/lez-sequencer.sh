@@ -40,7 +40,11 @@
 # `adr/0012-a-standalone-lez-sequencer-without-lgs-run-from-a-prebuilt-image.md`.
 #
 # Requirements: docker (with the compose plugin), a host Rust toolchain, git,
-# curl. On NixOS, `nix-shell` provides everything but the docker daemon.
+# curl. On NixOS, `nix-shell` provides everything but the docker daemon. An
+# indexed stack in the host runtime also needs RISC Zero's `r0vm` 3.0.5 where
+# risc0 finds it (`~/.risc0`, or `RISC0_SERVER_PATH`): without one the indexer
+# stops a few blocks in and logs nothing (see `indexer_up`). The image carries
+# its own.
 set -euo pipefail
 
 readonly REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -229,6 +233,8 @@ cmd_format() { printf '%s\n' "$IMAGE_FORMAT"; }
 
 cmd_tag() { printf '%s-f%s\n' "$(lez_rev)" "$IMAGE_FORMAT"; }
 
+cmd_checkout() { checkout_dir; printf '\n'; }
+
 cmd_build() {
   local rev dir
   rev="$(lez_rev)"
@@ -395,7 +401,7 @@ cmd_fetch() {
   # replacing it with an image's payload would cost the next build an hour from
   # cold. Only a directory `fetch` made is `fetch`'s to replace.
   [ ! -d "$dir/.git" ] || die \
-    "$dir is a build checkout without every binary this script runs; finish it with: $0 build"
+    "$dir is a build checkout without every binary this script runs -- usually a build that stopped part way, or one from before the indexer joined; finish it with: $0 build (minutes, since the build is incremental)"
 
   ensure_image
 
@@ -756,6 +762,12 @@ bedrock_log_tail() {
 # reads every event back. So it never inherits the caller's
 # `RISC0_DEV_MODE` (LEZ's `Justfile` suggests dev mode for it), and the image
 # carries `r0vm` for it. The sequencer, built with `prove`, needs neither.
+#
+# Its RPC listens on every interface: `indexer_service` takes only `--port` and
+# binds 0.0.0.0 (`lez/indexer/service/src/lib.rs`), with no flag for an
+# address, and under `--network host` that is the machine's. The sequencer is
+# bound to loopback. It cannot be put on docker's bridge instead, because its
+# config names Bedrock as `localhost:18080`.
 indexer_up() {
   local data="$STATE_DIR/home/indexer"
   mkdir -p "$data"
@@ -1184,6 +1196,7 @@ usage: scripts/lez-sequencer.sh <command>
   pin     print the LEZ revision Cargo.lock resolves, which is what gets built
   format  print the image format `start` requires, which the publish workflow stamps
   tag     print the image tag `fetch` and `start` use: <revision>-f<format>
+  checkout print the LEZ checkout `build` and `fetch` leave behind
   build   clone that revision and build sequencer_service (minutes, cached)
   fetch   pull a prebuilt sequencer for that revision instead of building it
   start   set up and start the sequencer (and, indexed, Bedrock and the
@@ -1226,6 +1239,7 @@ case "${1:-}" in
   pin) cmd_pin ;;
   format) cmd_format ;;
   tag) cmd_tag ;;
+  checkout) cmd_checkout ;;
   build) cmd_build ;;
   fetch) cmd_fetch ;;
   start) cmd_start ;;

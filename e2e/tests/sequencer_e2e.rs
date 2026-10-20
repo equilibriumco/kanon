@@ -801,10 +801,11 @@ async fn indexer_call(method: &str, params: serde_json::Value) -> serde_json::Va
     let answer: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|error| {
         panic!("{method}: the indexer's answer is not JSON ({error}): {text}")
     });
-    assert!(
-        answer.get("error").is_none(),
-        "{method} was refused: {answer}"
-    );
+    // `"error": null` beside a result is an answer, not a refusal; the test is
+    // of the call, not of whether the serialiser writes the key. @diogofriggo
+    // on #128.
+    let refused = answer.get("error").filter(|error| !error.is_null());
+    assert!(refused.is_none(), "{method} was refused: {answer}");
     answer["result"].clone()
 }
 
@@ -821,6 +822,9 @@ async fn events_of<E: Event + borsh::BorshDeserialize>(program: AccountId, want:
         let records = indexer_call(
             "getEvents",
             serde_json::json!([{
+                // The indexer's most per query; half an hour of chain at a
+                // block every two seconds, and every run's chain is fresh
+                // (`stop` takes Bedrock down with its volumes).
                 "from_block": tip.saturating_sub(999).max(1),
                 "to_block": tip,
                 "program_account_id": program.to_string(),
