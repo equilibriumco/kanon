@@ -226,6 +226,8 @@ cmd_pin() { lez_rev; printf '\n'; }
 
 cmd_format() { printf '%s\n' "$IMAGE_FORMAT"; }
 
+cmd_tag() { printf '%s-f%s\n' "$(lez_rev)" "$IMAGE_FORMAT"; }
+
 cmd_build() {
   local rev dir
   rev="$(lez_rev)"
@@ -293,7 +295,12 @@ cmd_build() {
 # it, and the binary it carries is dynamically linked against ubuntu-24.04, so
 # this is for CI. On a developer machine, and on NixOS in particular, use
 # `build`.
-image_ref() { printf '%s:%s' "$IMAGE" "$(lez_rev)"; }
+#
+# The tag is the revision and the image format, so a branch whose script needs
+# another format pulls its own image instead of refusing the one a branch
+# ahead of it published at the same revision -- one tag per revision let
+# whichever published last break every other branch's sequencer job.
+image_ref() { printf '%s:%s' "$IMAGE" "$(cmd_tag)"; }
 
 # The image for the pinned revision, on this machine.
 #
@@ -398,11 +405,11 @@ cmd_fetch() {
   # `FROM scratch` and `docker create` refused without one; the image has an
   # entrypoint of its own now, so it is redundant rather than load-bearing, and
   # harmless either way because nothing here runs.
-  cid="$(docker create "$IMAGE:$rev" /lez/target/release/sequencer_service)" \
-    || die "could not create a container from $IMAGE:$rev"
+  cid="$(docker create "$(image_ref)" /lez/target/release/sequencer_service)" \
+    || die "could not create a container from $(image_ref)"
   if ! docker cp "$cid:/lez/." "$dir/"; then
     docker rm -f "$cid" >/dev/null 2>&1 || true
-    die "could not extract the payload from $IMAGE:$rev"
+    die "could not extract the payload from $(image_ref)"
   fi
   docker rm -f "$cid" >/dev/null 2>&1 || true
 
@@ -1162,6 +1169,7 @@ usage: scripts/lez-sequencer.sh <command>
 
   pin     print the LEZ revision Cargo.lock resolves, which is what gets built
   format  print the image format `start` requires, which the publish workflow stamps
+  tag     print the image tag `fetch` and `start` use: <revision>-f<format>
   build   clone that revision and build sequencer_service (minutes, cached)
   fetch   pull a prebuilt sequencer for that revision instead of building it
   start   set up and start the sequencer (and, indexed, Bedrock and the
@@ -1203,6 +1211,7 @@ USAGE
 case "${1:-}" in
   pin) cmd_pin ;;
   format) cmd_format ;;
+  tag) cmd_tag ;;
   build) cmd_build ;;
   fetch) cmd_fetch ;;
   start) cmd_start ;;

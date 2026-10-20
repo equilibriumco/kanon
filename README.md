@@ -482,11 +482,13 @@ CI does not build LEZ. A cold build ran past 90 minutes on a standard runner, an
 because a timeout cancels the job before `actions/cache` saves, the cache could never
 warm up: every run was cold and every run was killed. So the sequencer is treated the
 way Bedrock already is, as an image to pull. `lez-sequencer-image.yml` builds it once
-per LEZ revision and publishes
-`ghcr.io/equilibriumco/kanon-lez-sequencer:<rev>`; `start` runs that image, and `fetch`
-unpacks it into the layout `build` would have produced for the host runtime. **Run that
-workflow after a pin bump** — CI fails naming it rather than starting an hour-long
-build.
+per LEZ revision and image format and publishes
+`ghcr.io/equilibriumco/kanon-lez-sequencer:<rev>-f<format>` (`scripts/lez-sequencer.sh
+tag`); `start` runs that image, and `fetch` unpacks it into the layout `build` would have
+produced for the host runtime. The image carries both sequencers and LEZ's indexer, so
+`KANON_SEQUENCER_MODE=indexed` runs Bedrock, a sequencer settling to it and the indexer
+the aggregator's events are read back from. **Run that workflow after a pin bump** — CI
+fails naming it rather than starting an hour-long build.
 
 The revision is read from the product lockfiles, so the sequencer is always built from
 the same LEZ commit the product's `lee_core` resolves to. `m0/` is skipped on purpose:

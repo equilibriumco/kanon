@@ -90,6 +90,7 @@ jobs:
         id: lez
         run: |
           echo "rev=$(scripts/lez-sequencer.sh pin)" >> "$GITHUB_OUTPUT"
+          echo "tag=$(scripts/lez-sequencer.sh tag)" >> "$GITHUB_OUTPUT"
           echo "format=$(scripts/lez-sequencer.sh format)" >> "$GITHUB_OUTPUT"
 
       - name: Log in to ghcr
@@ -117,7 +118,7 @@ jobs:
         id: exists
         run: |
           set -euo pipefail
-          rev="${{ steps.lez.outputs.rev }}"
+          rev="${{ steps.lez.outputs.tag }}"
 
           if [ "${{ inputs.force }}" = "true" ]; then
             echo "skip=false" >> "$GITHUB_OUTPUT"
@@ -138,33 +139,16 @@ jobs:
             echo "::notice::$IMAGE:$rev already exists; nothing to do"
           fi
 
-      # The expensive half is compiling LEZ, and most rebuilds do not need it.
-      # A format bump is a *Dockerfile* change -- a package added to the apt list,
-      # a path moved, a label or a STOPSIGNAL -- while the payload it wraps is a
-      # property of the LEZ revision, which the tag already pins. So when an image
-      # for this revision exists, its payload is extracted and reused: `fetch`
-      # copies `/lez` out into exactly the layout `build` leaves behind, which is
-      # the whole reason those two commands are interchangeable.
-      #
-      # Without this, stamping a label costs a 45-minute compile, and a mechanism
-      # that expensive is one nobody will use.
-      #
-      # `force` still compiles from source, because that is the only thing that
-      # re-establishes that the revision still builds. Reusing the payload
-      # otherwise means a published binary can perpetuate itself across
-      # Dockerfile changes without ever being rebuilt, which is the trade being
-      # made here and is why `force` exists.
+      # Always a build. The tag carries the image format (`<rev>-f<format>`),
+      # so a format bump is a new image rather than a relabelled old one, and
+      # there is no published payload of this format to reuse. That used to be
+      # the way round a 45-minute compile; the self-hosted runners keep LEZ's
+      # incremental build in their shared cache, so a rebuild at an unchanged
+      # revision takes minutes, and re-establishes that the revision still
+      # builds every time instead of only under `force`.
       - name: Obtain the sequencer for the pinned revision
         if: steps.exists.outputs.skip != 'true'
-        run: |
-          set -euo pipefail
-          if [ "${{ inputs.force }}" != "true" ] \
-            && docker image inspect "$IMAGE:${{ steps.lez.outputs.rev }}" >/dev/null 2>&1; then
-            echo "::notice::reusing the payload already published for ${{ steps.lez.outputs.rev }}"
-            scripts/lez-sequencer.sh fetch
-          else
-            scripts/lez-sequencer.sh build
-          fi
+        run: scripts/lez-sequencer.sh build
 
       # Everything `start` needs, and nothing else: the binary, the debug config
       # it is pointed at, and Bedrock's compose file.
@@ -279,7 +263,7 @@ jobs:
           # second place for them to be wrong.
           ENTRYPOINT ["/lez/target/release/sequencer_service"]
           DOCKERFILE
-          docker build -t "$IMAGE:${{ steps.lez.outputs.rev }}" \
+          docker build -t "$IMAGE:${{ steps.lez.outputs.tag }}" \
             "${{ steps.stage.outputs.payload }}"
 
       # The image is now something that runs, so this asserts that it does before
@@ -291,14 +275,14 @@ jobs:
         if: steps.exists.outputs.skip != 'true'
         run: |
           set -euo pipefail
-          docker run --rm "$IMAGE:${{ steps.lez.outputs.rev }}" --help
+          docker run --rm "$IMAGE:${{ steps.lez.outputs.tag }}" --help
           for bin in sequencer_service_bedrock indexer_service; do
             docker run --rm --entrypoint "/lez/target/release/$bin" \
-              "$IMAGE:${{ steps.lez.outputs.rev }}" --help >/dev/null
+              "$IMAGE:${{ steps.lez.outputs.tag }}" --help >/dev/null
           done
 
       - name: Push
         if: steps.exists.outputs.skip != 'true'
         run: |
-          docker push "$IMAGE:${{ steps.lez.outputs.rev }}"
-          echo "::notice::published $IMAGE:${{ steps.lez.outputs.rev }}"
+          docker push "$IMAGE:${{ steps.lez.outputs.tag }}"
+          echo "::notice::published $IMAGE:${{ steps.lez.outputs.tag }}"
