@@ -741,8 +741,11 @@ bedrock_log_tail() {
 }
 
 # LEZ's indexer, following the channel the sequencer settles to Bedrock, with
-# its data under the state directory. Ready once it answers with an indexed
-# block, so a caller's first `getEvents` has something to range over.
+# its data under the state directory. Started before the sequencer: it reads
+# the channel from wherever Bedrock is when it starts, and in CI an indexer
+# started after the sequencer found the channel's first eleven blocks already
+# behind it and parked for ever at "expected 1, got 12". `indexer_ready` waits
+# for it once the sequencer is up.
 #
 # Never in RISC0 dev mode, whatever the caller's `RISC0_DEV_MODE`. LEZ's own
 # `Justfile` suggests it for the indexer, to skip proof verification; at
@@ -779,7 +782,11 @@ indexer_up() {
       printf '%s' "$!" >"$STATE_DIR/indexer.pid"
     )
   fi
+}
 
+# Ready once the indexer answers with an indexed block, so a caller's first
+# `getEvents` has something to range over.
+indexer_ready() {
   local waited=0 tip
   until tip="$(curl -fsS -m 5 -X POST "http://127.0.0.1:$INDEXER_PORT" \
       -H 'content-type: application/json' \
@@ -918,7 +925,10 @@ cmd_start() {
   # RISC0_DEV_MODE makes block production fast enough for tests to run at all;
   # the proofs it produces are not real ones, which is why testnet verification
   # is a separate deliverable and not something CI claims.
-  if [ "$MODE" = indexed ]; then bedrock_up; fi
+  if [ "$MODE" = indexed ]; then
+    bedrock_up
+    indexer_up
+  fi
   if [ "$RUNTIME" = container ]; then
     start_container
   else
@@ -949,7 +959,7 @@ cmd_start() {
 
   printf 'http://127.0.0.1:%s' "$PORT" >"$STATE_DIR/rpc"
   log "sequencer up at http://127.0.0.1:$PORT"
-  if [ "$MODE" = indexed ]; then indexer_up; fi
+  if [ "$MODE" = indexed ]; then indexer_ready; fi
   # On stdout, so a caller can do: RPC=$(scripts/lez-sequencer.sh start)
   printf 'http://127.0.0.1:%s\n' "$PORT"
 }
