@@ -128,8 +128,8 @@ pub async fn registered_feed(
 ) -> Result<aggregator_program::FeedAccount, Failure> {
     use kanon_sdk::push::RegistrationError;
 
-    let selector = kanon_sdk::push::feed_actor(&program, feed_id);
-    let data = kanon_chain::account_data(client, sequencer, &selector, TIMEOUT)
+    let actor = kanon_sdk::push::feed_actor(&program, feed_id);
+    let data = kanon_chain::account_data(client, sequencer, &actor, TIMEOUT)
         .await
         .map_err(|error| Failure::Chain(error.to_string()))?
         .unwrap_or_default();
@@ -143,7 +143,7 @@ pub async fn registered_feed(
             "{named} was deregistered: `kanon register` it again to use it"
         )),
         RegistrationError::Undecodable => Failure::Refused(format!(
-            "the aggregator's shard of {named}'s feed account does not decode as a feed; \
+            "the aggregator's state on {named}'s feed account does not decode as a feed; \
              check --program"
         )),
     })
@@ -155,16 +155,16 @@ pub async fn registered_feed(
 /// # Errors
 ///
 /// [`Failure::Chain`] when the sequencer would not answer, and
-/// [`Failure::Refused`] when the config shard holds something that is not one,
+/// [`Failure::Refused`] when the admin config holds something that is not one,
 /// which means `--program` names something else.
 pub async fn admin_config(
     client: &reqwest::Client,
     sequencer: &str,
     program: lee::AccountId,
 ) -> Result<Option<aggregator_program::admin::AdminAccount>, Failure> {
-    let selector =
+    let actor =
         lee_core::account::Actor::new(aggregator_program::admin_config_id(&program), program);
-    let data = kanon_chain::account_data(client, sequencer, &selector, TIMEOUT)
+    let data = kanon_chain::account_data(client, sequencer, &actor, TIMEOUT)
         .await
         .map_err(|error| Failure::Chain(error.to_string()))?
         .unwrap_or_default();
@@ -199,10 +199,11 @@ pub struct Accepted {
 /// The order is the whole of it. A nonce is read, the transaction is built at
 /// that nonce, and only then is anything sent -- because `Ok` from
 /// `sendTransaction` means *queued*, not executed, so a transaction built at a
-/// stale nonce is dropped by the block builder with nothing said. One nonce per
-/// **signer**, not one per account in the call: any other count is refused by the
-/// block builder with `InvalidInput`, invisibly, at the same place. The signer
-/// is also the fee payer, which LEZ requires every transaction to name.
+/// stale nonce is dropped by the block builder with nothing said. On LEZ 0.4 a
+/// transaction names the nonce it consumes for each account that signs it
+/// (`Message`'s `nonces`, a map), so the one nonce read is the signer's: the
+/// only key that signs, and the fee payer, which LEZ requires every transaction
+/// to name. @diogofriggo on #127.
 ///
 /// # Errors
 ///

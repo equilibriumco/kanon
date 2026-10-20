@@ -1091,7 +1091,7 @@ impl Relayer {
         }
     }
 
-    /// The chain's own milliseconds, from the clock program's shard of the
+    /// The chain's own milliseconds, from the clock program's state on the
     /// every-block clock account: the time the chain holds a submission's
     /// window to.
     ///

@@ -443,7 +443,6 @@ sequencer_bin() {
   printf '%s' "$bin"
 }
 
-
 # What is the sequencer this state directory started doing?
 #
 # `running`, `stopped`, `gone`, or `unknown`. One place computes it; the two
