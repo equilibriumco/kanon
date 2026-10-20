@@ -177,10 +177,17 @@ jobs:
           src="$HOME/.cache/kanon-lez/$rev"
           out="$RUNNER_TEMP/payload"
 
-          mkdir -p "$out/target/release" "$out/lez/sequencer/service/configs" "$out/bedrock"
-          cp "$src/target/release/sequencer_service" "$out/target/release/"
+          mkdir -p "$out/target/release" "$out/lez/sequencer/service/configs" \
+            "$out/lez/indexer/service/configs" "$out/bedrock"
+          # Both sequencers and the indexer: an indexed stack
+          # (`KANON_SEQUENCER_MODE=indexed`) runs the second and third.
+          for bin in sequencer_service sequencer_service_bedrock indexer_service; do
+            cp "$src/target/release/$bin" "$out/target/release/"
+          done
           cp -r "$src/lez/sequencer/service/configs/debug" \
                 "$out/lez/sequencer/service/configs/debug"
+          cp -r "$src/lez/indexer/service/configs/debug" \
+                "$out/lez/indexer/service/configs/debug"
           cp -r "$src/bedrock/." "$out/bedrock/"
 
           echo "payload=$out" >> "$GITHUB_OUTPUT"
@@ -250,7 +257,7 @@ jobs:
 
           # One copy, two uses: `fetch` extracts this tree, and the entrypoint
           # below runs the binary out of it in place.
-          COPY target/release/sequencer_service /lez/target/release/sequencer_service
+          COPY target/release /lez/target/release
           COPY lez /lez/lez
           COPY bedrock /lez/bedrock
 
@@ -285,6 +292,10 @@ jobs:
         run: |
           set -euo pipefail
           docker run --rm "$IMAGE:${{ steps.lez.outputs.rev }}" --help
+          for bin in sequencer_service_bedrock indexer_service; do
+            docker run --rm --entrypoint "/lez/target/release/$bin" \
+              "$IMAGE:${{ steps.lez.outputs.rev }}" --help >/dev/null
+          done
 
       - name: Push
         if: steps.exists.outputs.skip != 'true'

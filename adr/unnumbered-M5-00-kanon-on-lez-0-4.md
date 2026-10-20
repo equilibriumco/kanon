@@ -152,7 +152,10 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
     deployment from events alone. Each is LEZ's bridge convention: an 8-byte
     selector, `sha256("kanon::<Name>")[..8]`, and a borsh payload, and an
     encoding never changes once emitted -- another shape is another name.
-    `tests/events.rs` checks each through the executor. They cost cycles,
+    `tests/events.rs` checks each through the executor, and
+    `the_aggregators_events_reach_the_indexer` (`e2e/`) reads
+    `AdminInitialised`, `FeedRegistered` and `PricePublished` back from LEZ's
+    indexer and decodes each to what was written. They cost cycles,
     not fees of their own: a price write's journal grows by the event, 1,100
     to 1,250 cycles, and a registration by 1,600.
 
@@ -164,15 +167,20 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
 - A submission to a feed that was never registered is not delivered at all
   (the account does not exist, so it is not admitted), rather than refused
   with 101.
-- **Not done yet.** Nothing reads the events back: LEZ serves them only from
-  its indexer (`getEvents`, `subscribeToEvents`), which the local sequencer
-  setup does not run, so no run across a sequencer has seen one. The
-  reference consumers emit none.
+- **Events need the whole stack.** LEZ serves them only from its indexer
+  (`getEvents`, `subscribeToEvents`), and the indexer follows Bedrock, so a
+  standalone sequencer cannot show one. `KANON_SEQUENCER_MODE=indexed
+  scripts/lez-sequencer.sh start` runs LEZ's single-node Bedrock, a sequencer
+  built without `standalone`, and the indexer; CI's `events` job runs the
+  read-back test against it. The reference consumers emit none.
 - **Awkward, for Logos: events.** A refused transaction's events are
   discarded, where LP-0012 asked that they survive a failure, so a refusal's
   only record is its exit code. The sequencer's RPC has no event method;
   only the indexer serves them, and an indexer left at its default
-  `event_filter` keeps none.
+  `event_filter` keeps none. An indexer in RISC0 dev mode, which LEZ's own
+  `Justfile` suggests for it, indexes the blocks before a program is deployed
+  and then stops at the deploying block, logging nothing; the script runs it
+  without.
 - **Awkward, for Logos.** 0.4's guidance is "ask the owner, don't read its
   data", but RFP-019's price account is defined as bytes a consumer reads. On
   0.4 the bytes are an off-chain contract only; on chain a consumer depends on

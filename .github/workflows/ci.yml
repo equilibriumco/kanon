@@ -20,6 +20,8 @@
 #   traceability  the requirement matrix resolves to real evidence
 #   sequencer     a standalone LEZ sequencer comes up, and the push path
 #                 verifies and publishes across it (`e2e/`, its own workspace)
+#   events        Bedrock, a sequencer settling to it and LEZ's indexer come
+#                 up, and the aggregator's events are read back from the indexer
 #   module        the relayer as a Logos Core module builds, passes its tests,
 #                 and runs in a headless `logosctl` (`kanon-module/`, nix)
 #
@@ -30,7 +32,7 @@
 #                     `ubuntu-24.04`, so a copy of these workflows elsewhere
 #                     needs no edit. guardrails.yml, lgs-build.yml and
 #                     lez-sequencer-image.yml read it too.
-#   SEQUENCER_RUNNER  the label the `sequencer` job alone runs on. This
+#   SEQUENCER_RUNNER  the label the `sequencer` and `events` jobs run on. This
 #                     repository sets `sequencer`, which one runner carries,
 #                     because the job's container name and ports are fixed and
 #                     two at once on one machine would collide. Unset, the job
@@ -814,6 +816,89 @@ jobs:
       - name: Sequencer log
         if: always()
         run: scripts/lez-sequencer.sh logs || true
+
+      - name: Stop
+        if: always()
+        run: scripts/lez-sequencer.sh stop || true
+
+  # RFP-020's events (its LP-0012 soft dependency), read back where LEZ serves
+  # them: its indexer, which follows Bedrock, so this job runs the stack the
+  # standalone job above does not -- LEZ's single-node Bedrock (its own compose
+  # file), the sequencer built to settle to it, and the indexer, all from the
+  # image `lez-sequencer-image.yml` publishes (`KANON_SEQUENCER_MODE=indexed`).
+  # A job of its own so a Bedrock that will not come up cannot fail the
+  # standalone suites, and on the same one runner, because the two stacks share
+  # the sequencer's container name and port.
+  events:
+    name: LEZ events, read back through the indexer
+    runs-on: ${{ vars.SEQUENCER_RUNNER || vars.RUNNER || 'ubuntu-24.04' }}
+    # The first run on a runner resolves Bedrock's node from source inside
+    # docker (LEZ's resolver), once per LEZ revision; later runs reuse it.
+    timeout-minutes: 90
+    env:
+      KANON_GENESIS_ADMIN: 5b0e4f6dddea8b9ef3118d6002a25c09ab379653ffb60586f4604f1fa6a0b392
+      KANON_PULL_GENESIS_AUTHORITY: 8536b4cd1b24c4af1df73f6b509eadc2d26bebc1f94d10253658419fe643e197
+      KANON_SEQUENCER_MODE: indexed
+      RISC0_BUILD_LOCKED: 1
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@1.97.1
+
+      - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
+        with:
+          workspaces: e2e
+
+      - name: Install RISC Zero toolchain
+        uses: ./.github/actions/risc0-toolchain
+        with:
+          version: 3.0.5
+          rust: 1.97.0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: ./.github/actions/free-disk-space
+
+      - name: Build the end-to-end test
+        run: cargo test --manifest-path e2e/Cargo.toml --locked --no-run
+
+      - name: Build the CLI the end-to-end test drives
+        run: cargo build --manifest-path kanon-cli/Cargo.toml --locked
+
+      - name: Log in to ghcr
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Fetch the prebuilt sequencer and indexer
+        run: scripts/lez-sequencer.sh fetch
+
+      - name: Start Bedrock, the sequencer and the indexer
+        run: scripts/lez-sequencer.sh start
+
+      - name: Smoke the sequencer
+        run: scripts/lez-sequencer.sh smoke
+
+      # Ignored by default because it needs this stack; named exactly so the
+      # other ignored test, which writes to the public testnet, never runs here.
+      - name: The aggregator's events reach the indexer
+        env:
+          KANON_BIN: ${{ github.workspace }}/kanon-cli/target/debug/kanon
+        run: |
+          KANON_INDEXER_URL="$(cat target/lez-sequencer/indexer)" \
+            cargo test --manifest-path e2e/Cargo.toml --locked --test sequencer_e2e \
+            the_aggregators_events_reach_the_indexer -- --ignored --exact
+
+      - name: Logs
+        if: always()
+        run: |
+          scripts/lez-sequencer.sh logs || true
+          tail -40 target/lez-sequencer/indexer.log 2>/dev/null || docker logs --tail 40 kanon-lez-sequencer-indexer || true
 
       - name: Stop
         if: always()
