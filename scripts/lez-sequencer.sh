@@ -1172,6 +1172,33 @@ cmd_stop() {
 # as fresh as the last `refresh_log`; once the container is gone, `stop` has
 # copied the final one into that file. So the container is preferred when it is
 # there and the file is the fallback, which also covers the host runtime.
+# What to read when the indexer stops indexing, which it can do silently (CI's
+# `events` job; adr/unnumbered-M5-00-kanon-on-lez-0-4.md). It indexes only what
+# Bedrock has made immutable, through an HTTP client that sets no timeout, so
+# two samples tell the two candidates apart: if Bedrock's `lib_slot` moves
+# between them while the indexer's tip does not, the indexer is stuck, and its
+# sockets to Bedrock show whether on an open request; if `lib_slot` does not
+# move either, Bedrock stopped finalising. The sequencer's height says the chain
+# itself is still producing. Read-only, and safe on a healthy stack.
+cmd_diagnose() {
+  local gap="${2:-30}" round socks
+  for round in 1 2; do
+    printf '== sample %s at %s\n' "$round" "$(date -u +%FT%TZ)"
+    printf 'bedrock:   %s\n' \
+      "$(curl -fsS -m 5 "http://localhost:$BEDROCK_PORT/cryptarchia/info" 2>/dev/null || echo unreachable)"
+    printf 'sequencer: %s\n' "$(rpc_call getLastBlockId 2>/dev/null || echo unreachable)"
+    printf 'indexer:   %s\n' \
+      "$(curl -fsS -m 5 -X POST "http://127.0.0.1:$INDEXER_PORT" \
+        -H 'content-type: application/json' \
+        -d '{"jsonrpc":"2.0","id":1,"method":"getLastFinalizedBlockId","params":[]}' 2>/dev/null \
+        || echo unreachable)"
+    socks="$(ss -tnpoH "( dport = :$BEDROCK_PORT )" 2>/dev/null | grep indexer || true)"
+    printf 'indexer sockets to bedrock (state, recv-q, send-q, local, peer, process, timer):\n%s\n' \
+      "${socks:-  none}"
+    [ "$round" = 2 ] || sleep "$gap"
+  done
+}
+
 cmd_logs() {
   local lines="${2:-50}"
   # Gated on the runtime and not merely on a container existing. A container
@@ -1203,6 +1230,10 @@ usage: scripts/lez-sequencer.sh <command>
   smoke   assert the running sequencer serves RPC and is producing blocks
   stop    stop it and delete the run state
   logs    tail the sequencer log
+  diagnose [SECONDS]
+          when the indexer has stopped: Bedrock's finality, the sequencer's
+          and the indexer's tips, and the indexer's sockets to Bedrock, sampled
+          twice SECONDS apart (default 30)
 
 Both `build` and `fetch` leave a LEZ checkout behind, and `start` needs one
 either way: the debug config is read from it.
@@ -1245,5 +1276,6 @@ case "${1:-}" in
   smoke) cmd_smoke ;;
   stop) cmd_stop ;;
   logs) cmd_logs "$@" ;;
+  diagnose) cmd_diagnose "$@" ;;
   *) usage ;;
 esac

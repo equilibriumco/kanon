@@ -780,6 +780,12 @@ jobs:
     # The first run on a runner resolves Bedrock's node from source inside
     # docker (LEZ's resolver), once per LEZ revision; later runs reuse it.
     timeout-minutes: 90
+    # Not a merge gate while LEZ's indexer can stop indexing silently on this
+    # runner: 3 of its 10 runs since the image carried `r0vm`, on unchanged
+    # code, and none of 8 local runs. The job still runs and still shows red;
+    # it no longer blocks. A failure runs the diagnosis below, which is what
+    # the cause is waiting on. Restore the gate when it is understood.
+    continue-on-error: true
     env:
       KANON_GENESIS_ADMIN: 5b0e4f6dddea8b9ef3118d6002a25c09ab379653ffb60586f4604f1fa6a0b392
       KANON_PULL_GENESIS_AUTHORITY: 8536b4cd1b24c4af1df73f6b509eadc2d26bebc1f94d10253658419fe643e197
@@ -838,6 +844,14 @@ jobs:
           KANON_INDEXER_URL="$(cat target/lez-sequencer/indexer)" \
             cargo test --manifest-path e2e/Cargo.toml --locked --test sequencer_e2e \
             the_aggregators_events_reach_the_indexer -- --ignored --exact
+
+      # When the test fails, while the stack is still up: whether Bedrock's
+      # immutable tip (`lib_slot`) still moves while the indexer's stays put,
+      # and the indexer's sockets to Bedrock. `scripts/lez-sequencer.sh` says
+      # what each answer would mean.
+      - name: Diagnose a stalled indexer
+        if: failure()
+        run: scripts/lez-sequencer.sh diagnose 30 || true
 
       # The indexer's whole log, less the per-request lines: what it indexed,
       # and anything it complained about, from its first line.
