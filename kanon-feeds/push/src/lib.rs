@@ -20,7 +20,9 @@
 //! ```
 //!
 //! This crate's messages start with [`TAG`], so the program's own pass
-//! through untouched. It can be hooked in beside `kanon-feeds-pull`; the two
+//! through untouched, provided none of them starts with those eight bytes: a
+//! borsh enum of fewer than 85 variants cannot, since it starts with its
+//! variant index. `kanon-feeds/README.md` says how to check it. It can be hooked in beside `kanon-feeds-pull`; the two
 //! tags, the two sets of accounts and the two code blocks are distinct.
 //!
 //! **2. Ask for a price.** An actor of the program sends [`read`] to the
@@ -49,6 +51,7 @@ use borsh::{BorshDeserialize, BorshSerialize};
 use core::fmt;
 use lee_core::account::{AccountId, Actor};
 use lee_core::program::{ReceiveInput, Response, SyncMessage};
+use reference_consumer_aggregator_read::govern::{self, Decision, GovernError, SourceWrite};
 use std::collections::BTreeSet;
 
 pub use reference_consumer_aggregator_read::{
@@ -217,6 +220,14 @@ impl From<SourceError> for Refusal {
         Self::Source(err)
     }
 }
+impl From<GovernError> for Refusal {
+    fn from(err: GovernError) -> Self {
+        match err {
+            GovernError::Authority(err) => Self::Authority(err),
+            GovernError::Source(err) => Self::Source(err),
+        }
+    }
+}
 
 /// What [`route`] made of a delivery.
 pub enum Routed {
@@ -332,7 +343,9 @@ fn authority_root(input: &ReceiveInput, call: AuthorityCall) -> Result<Response,
 }
 
 /// The config checks the authority, then changes itself or a feed's source:
-/// the aggregator-read reference consumer's rules, unchanged.
+/// the aggregator-read reference consumer's own rules (`govern::decide`),
+/// called rather than copied, so a fix there reaches every program built on
+/// this crate.
 fn governed(
     input: &ReceiveInput,
     call: AuthorityCall,
@@ -348,87 +361,29 @@ fn governed(
         }
         _ => return Err(RouteError::NotAGovernedCall.into()),
     };
-    let state = |config: &ConfigAccount| {
-        Response::set_state(borsh::to_vec(config).expect("a config is fixed-size and encodes"))
-    };
-
-    let change = match call {
-        AuthorityCall::EstablishAuthority => {
-            if *genesis == [0u8; 32] {
-                return Err(AuthorityError::NoGenesisAuthority.into());
-            }
-            if by != *genesis {
-                return Err(AuthorityError::NotGenesisKey.into());
-            }
-            return Ok(state(&authority::establish(&input.pre_state, genesis)?));
-        }
-        AuthorityCall::NominateAuthority { nominee } => {
-            if nominee == [0u8; 32] {
-                return Err(AuthorityError::NomineeIsZero.into());
-            }
-            let stored = authority::stored(&input.pre_state)?;
-            return Ok(state(&authority::nominate(&stored, &by, nominee)?));
-        }
-        AuthorityCall::AcceptAuthority => {
-            let stored = authority::stored(&input.pre_state)?;
-            return Ok(state(&authority::accept(&stored, &by)?));
-        }
-        AuthorityCall::RegisterPriceSource { source } => {
-            authority::authorise(&authority::stored(&input.pre_state)?, &by)?;
-            source::check(&source)?;
-            SourceCall::Register(source)
-        }
-        AuthorityCall::UpdateAggregator {
-            feed_id,
-            aggregator,
-        } => {
-            authority::authorise(&authority::stored(&input.pre_state)?, &by)?;
-            if *aggregator.value() == [0u8; 32] {
-                return Err(SourceError::AggregatorIsZero.into());
-            }
-            SourceCall::Follow {
-                feed_id,
-                aggregator,
-            }
-        }
-        AuthorityCall::DeregisterPriceSource { feed_id } => {
-            authority::authorise(&authority::stored(&input.pre_state)?, &by)?;
-            SourceCall::Retire { feed_id }
-        }
-    };
-
-    let feed_id = change.feed_id();
-    Ok(Response::keep_state().send(
-        sync(source_actor(&program, &feed_id), &Message::Source(change))
-            .with_pda_seeds([source_seed(&feed_id)]),
-    ))
-}
-
-/// The source actor changes itself, at the config's request.
-fn change_source(input: &ReceiveInput, call: SourceCall) -> Result<Response, Refusal> {
-    let state = |source: &PriceSource| {
-        Response::set_state(borsh::to_vec(source).expect("a source is fixed-size and encodes"))
-    };
-    match call {
-        SourceCall::Register(new) => match SourceState::read(&input.pre_state)? {
-            SourceState::Unregistered | SourceState::Retired => Ok(state(&new)),
-            SourceState::Registered(_) => Err(SourceError::AlreadyRegistered.into()),
-        },
-        SourceCall::Follow {
-            feed_id,
-            aggregator,
-        } => {
-            let stored = source::live(&input.pre_state, &feed_id)?;
-            Ok(state(&PriceSource {
-                aggregator,
-                ..stored
-            }))
-        }
-        SourceCall::Retire { feed_id } => {
-            source::live(&input.pre_state, &feed_id)?;
-            Ok(Response::set_state(RETIRED.to_vec()))
+    match govern::decide(&input.pre_state, &by, call, genesis)? {
+        Decision::Config(config) => Ok(Response::set_state(
+            borsh::to_vec(&config).expect("a config is fixed-size and encodes"),
+        )),
+        Decision::Source(change) => {
+            let feed_id = change.feed_id();
+            Ok(Response::keep_state().send(
+                sync(source_actor(&program, &feed_id), &Message::Source(change))
+                    .with_pda_seeds([source_seed(&feed_id)]),
+            ))
         }
     }
+}
+
+/// The source actor changes itself, at the config's request: the consumer's
+/// `govern::change`.
+fn change_source(input: &ReceiveInput, call: SourceCall) -> Result<Response, Refusal> {
+    Ok(match govern::change(&input.pre_state, call)? {
+        SourceWrite::Store(source) => {
+            Response::set_state(borsh::to_vec(&source).expect("a source is fixed-size and encodes"))
+        }
+        SourceWrite::Retire => Response::set_state(RETIRED.to_vec()),
+    })
 }
 
 /// The source has the aggregator assert the bound for its registered pair and
@@ -541,6 +496,40 @@ mod tests {
             encode(&Message::Authority(AuthorityCall::EstablishAuthority)),
         );
         assert_eq!(code(&route(&from_program, KEY.value())), Some(2302));
+    }
+
+    #[test]
+    fn a_request_naming_one_feed_delivered_to_anothers_source_is_refused() {
+        // To feed [9; 32]'s source, naming feed [1; 32]: refused before the
+        // source's state is read, so no state of another feed can answer it.
+        let misdelivered = input(
+            source_actor(&PROGRAM, &[9; 32]),
+            Some(Actor::new(KEY, PROGRAM)),
+            encode(&Message::Read(Request {
+                feed_id: [1; 32],
+                base_asset: [2; 32],
+                quote_asset: [3; 32],
+                at_least_q64: 0,
+                reply: Vec::new(),
+            })),
+        );
+        assert_eq!(code(&route(&misdelivered, KEY.value())), Some(2306));
+    }
+
+    #[test]
+    fn a_request_from_another_programs_actor_is_refused() {
+        let foreign = input(
+            source_actor(&PROGRAM, &[1; 32]),
+            Some(Actor::new(KEY, AccountId::new([9; 32]))),
+            encode(&Message::Read(Request {
+                feed_id: [1; 32],
+                base_asset: [2; 32],
+                quote_asset: [3; 32],
+                at_least_q64: 0,
+                reply: Vec::new(),
+            })),
+        );
+        assert_eq!(code(&route(&foreign, KEY.value())), Some(2305));
     }
 
     #[test]

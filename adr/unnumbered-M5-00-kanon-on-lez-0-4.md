@@ -138,8 +138,8 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
     guest runs, so `methods/tests/phases.rs` runs each transaction through
     the executor with every delivery executed on the product ELF in the zkVM,
     and pins each delivery's cycles. A five-signer update is 3,077,359 (v0.3:
-    3,091,165), a pull settlement 3,102,566, an aggregator-read settlement
-    67,043 across four deliveries, a registration 70,521 across four. The
+    3,091,165), a pull settlement 3,102,543, an aggregator-read settlement
+    67,054 across four deliveries, a registration 70,521 across four. The
     gas a submission declares (M5-00:01, decision 12) still covers every
     roster size within a quarter.
 

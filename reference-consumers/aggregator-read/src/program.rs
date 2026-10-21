@@ -34,11 +34,12 @@ use lee_core::program::{ReceiveInput, Response, SyncMessage};
 use crate::address::{
     config_address, config_seed, order_address, order_seed, source_address, source_seed,
 };
-use crate::authority::{self, AuthorityError};
+use crate::authority::AuthorityError;
+use crate::govern::{self, Decision, GovernError, SourceWrite};
 use crate::instruction::{AssertPrice, AuthorityCall, Message, SourceCall, ASSERT_PRICE};
 use crate::order::{terms_still_hold, OpenError, OrderAccount, SettleError};
 use crate::read::price_account_address;
-use crate::source::{self, PriceSource, SourceError, SourceState, RETIRED};
+use crate::source::{self, SourceError, RETIRED};
 
 /// A message that reached an actor it may not, or from a sender it may not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,6 +153,14 @@ impl From<AuthorityError> for Refusal {
 impl From<SourceError> for Refusal {
     fn from(err: SourceError) -> Self {
         Self::Source(err)
+    }
+}
+impl From<GovernError> for Refusal {
+    fn from(err: GovernError) -> Self {
+        match err {
+            GovernError::Authority(err) => Self::Authority(err),
+            GovernError::Source(err) => Self::Source(err),
+        }
     }
 }
 impl From<OpenError> for Refusal {
@@ -298,7 +307,8 @@ fn from_its_source(input: &ReceiveInput, feed_id: &[u8; 32]) -> Result<(), Route
     }
 }
 
-/// The config checks the authority, then changes itself or a feed's source.
+/// The config checks the authority, then changes itself or a feed's source:
+/// [`govern::decide`]'s rules, shared with `kanon-feeds-push`.
 fn governed(
     input: &ReceiveInput,
     call: AuthorityCall,
@@ -314,90 +324,32 @@ fn governed(
         }
         _ => return Err(RouteError::NotAGovernedCall.into()),
     };
-    let state = |config: &authority::ConfigAccount| {
-        Response::set_state(borsh::to_vec(config).expect("a config is fixed-size and encodes"))
-    };
-
-    let change = match call {
-        AuthorityCall::EstablishAuthority => {
-            if *genesis == [0u8; 32] {
-                return Err(AuthorityError::NoGenesisAuthority.into());
-            }
-            if by != *genesis {
-                return Err(AuthorityError::NotGenesisKey.into());
-            }
-            return Ok(state(&authority::establish(&input.pre_state, genesis)?));
-        }
-        AuthorityCall::NominateAuthority { nominee } => {
-            if nominee == [0u8; 32] {
-                return Err(AuthorityError::NomineeIsZero.into());
-            }
-            let stored = authority::stored(&input.pre_state)?;
-            return Ok(state(&authority::nominate(&stored, &by, nominee)?));
-        }
-        AuthorityCall::AcceptAuthority => {
-            let stored = authority::stored(&input.pre_state)?;
-            return Ok(state(&authority::accept(&stored, &by)?));
-        }
-        AuthorityCall::RegisterPriceSource { source } => {
-            authority::authorise(&authority::stored(&input.pre_state)?, &by)?;
-            source::check(&source)?;
-            SourceCall::Register(source)
-        }
-        AuthorityCall::UpdateAggregator {
-            feed_id,
-            aggregator,
-        } => {
-            authority::authorise(&authority::stored(&input.pre_state)?, &by)?;
-            if *aggregator.value() == [0u8; 32] {
-                return Err(SourceError::AggregatorIsZero.into());
-            }
-            SourceCall::Follow {
-                feed_id,
-                aggregator,
-            }
-        }
-        AuthorityCall::DeregisterPriceSource { feed_id } => {
-            authority::authorise(&authority::stored(&input.pre_state)?, &by)?;
-            SourceCall::Retire { feed_id }
-        }
-    };
-
-    let feed_id = change.feed_id();
-    Ok(Response::keep_state().send(
-        SyncMessage::new(
-            Actor::new(source_address(&program, &feed_id), program),
-            &Message::Source(change),
-        )
-        .with_pda_seeds([source_seed(&feed_id)]),
-    ))
-}
-
-/// The source actor changes itself, at the config's request.
-fn change_source(input: &ReceiveInput, call: SourceCall) -> Result<Response, Refusal> {
-    let state = |source: &PriceSource| {
-        Response::set_state(borsh::to_vec(source).expect("a source is fixed-size and encodes"))
-    };
-    match call {
-        SourceCall::Register(new) => match SourceState::read(&input.pre_state)? {
-            SourceState::Unregistered | SourceState::Retired => Ok(state(&new)),
-            SourceState::Registered(_) => Err(SourceError::AlreadyRegistered.into()),
-        },
-        SourceCall::Follow {
-            feed_id,
-            aggregator,
-        } => {
-            let stored = source::live(&input.pre_state, &feed_id)?;
-            Ok(state(&PriceSource {
-                aggregator,
-                ..stored
-            }))
-        }
-        SourceCall::Retire { feed_id } => {
-            source::live(&input.pre_state, &feed_id)?;
-            Ok(Response::set_state(RETIRED.to_vec()))
+    match govern::decide(&input.pre_state, &by, call, genesis)? {
+        Decision::Config(config) => Ok(Response::set_state(
+            borsh::to_vec(&config).expect("a config is fixed-size and encodes"),
+        )),
+        Decision::Source(change) => {
+            let feed_id = change.feed_id();
+            Ok(Response::keep_state().send(
+                SyncMessage::new(
+                    Actor::new(source_address(&program, &feed_id), program),
+                    &Message::Source(change),
+                )
+                .with_pda_seeds([source_seed(&feed_id)]),
+            ))
         }
     }
+}
+
+/// The source actor changes itself, at the config's request:
+/// [`govern::change`], shared with `kanon-feeds-push`.
+fn change_source(input: &ReceiveInput, call: SourceCall) -> Result<Response, Refusal> {
+    Ok(match govern::change(&input.pre_state, call)? {
+        SourceWrite::Store(source) => {
+            Response::set_state(borsh::to_vec(&source).expect("a source is fixed-size and encodes"))
+        }
+        SourceWrite::Retire => Response::set_state(RETIRED.to_vec()),
+    })
 }
 
 /// The source holds an offered order's terms to its registration, then opens

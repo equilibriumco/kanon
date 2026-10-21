@@ -3,6 +3,7 @@
 //! the cases a transaction cannot easily reach.
 
 use super::*;
+use crate::source::PriceSource;
 
 const PROGRAM: AccountId = AccountId::new([7; 32]);
 const AGGREGATOR: AccountId = AccountId::new([11; 32]);

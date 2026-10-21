@@ -30,10 +30,11 @@ use pull_lib::{verify_price_as_signed, AsSigned, InProgramBackend};
 use crate::address::{
     config_address, config_seed, order_address, order_seed, trust_address, trust_seed,
 };
-use crate::authority::{self, AuthorityError};
+use crate::authority::AuthorityError;
+use crate::govern::{self, Decision, GovernError, TrustWrite};
 use crate::instruction::{AuthorityCall, Message, TrustCall};
 use crate::order::{terms_still_hold, OpenError, OrderAccount, SettleError};
-use crate::trust::{self, FeedTrust, TrustError, TrustState, MAX_DATA_SERVICE_ID_LEN, RETIRED};
+use crate::trust::{self, TrustError, RETIRED};
 
 /// A message that reached an actor it may not, or from a sender it may not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,6 +148,14 @@ impl From<AuthorityError> for Refusal {
 impl From<TrustError> for Refusal {
     fn from(err: TrustError) -> Self {
         Self::Trust(err)
+    }
+}
+impl From<GovernError> for Refusal {
+    fn from(err: GovernError) -> Self {
+        match err {
+            GovernError::Authority(err) => Self::Authority(err),
+            GovernError::Trust(err) => Self::Trust(err),
+        }
     }
 }
 impl From<OpenError> for Refusal {
@@ -305,7 +314,8 @@ fn from_its_trust(input: &ReceiveInput, feed_id: &[u8; 32]) -> Result<(), RouteE
     }
 }
 
-/// The config checks the authority, then changes itself or a feed's trust.
+/// The config checks the authority, then changes itself or a feed's trust:
+/// [`govern::decide`]'s rules, shared with `kanon-feeds-pull`.
 fn governed(
     input: &ReceiveInput,
     call: AuthorityCall,
@@ -321,107 +331,32 @@ fn governed(
         }
         _ => return Err(RouteError::NotAGovernedCall.into()),
     };
-    let state = |config: &authority::ConfigAccount| {
-        Response::set_state(borsh::to_vec(config).expect("a config is fixed-size and encodes"))
-    };
-
-    let change = match call {
-        AuthorityCall::EstablishAuthority => {
-            // First, because a build with no genesis key has no caller who
-            // could pass anything below, and that is a different fault from
-            // getting the key wrong.
-            if *genesis == [0u8; 32] {
-                return Err(AuthorityError::NoGenesisAuthority.into());
-            }
-            if by != *genesis {
-                return Err(AuthorityError::NotGenesisKey.into());
-            }
-            return Ok(state(&authority::establish(&input.pre_state, genesis)?));
-        }
-        AuthorityCall::NominateAuthority { nominee } => {
-            if nominee == [0u8; 32] {
-                return Err(AuthorityError::NomineeIsZero.into());
-            }
-            let stored = authority::stored(&input.pre_state)?;
-            return Ok(state(&authority::nominate(&stored, &by, nominee)?));
-        }
-        AuthorityCall::AcceptAuthority => {
-            let stored = authority::stored(&input.pre_state)?;
-            return Ok(state(&authority::accept(&stored, &by)?));
-        }
-        AuthorityCall::RegisterFeedTrust { trust } => {
-            authority::authorise(&authority::stored(&input.pre_state)?, &by)?;
-            if trust.data_service_id.len() > MAX_DATA_SERVICE_ID_LEN {
-                return Err(TrustError::DataServiceIdTooLong {
-                    len: trust.data_service_id.len(),
-                    max: MAX_DATA_SERVICE_ID_LEN,
-                }
-                .into());
-            }
-            // An unusable configuration stored here would answer every later
-            // settlement with the same `ConfigError`, where nobody can act on it.
-            trust
-                .config(&trust.signer_addresses())
-                .map_err(TrustError::Config)?;
-            TrustCall::Register(trust)
-        }
-        AuthorityCall::RotateSigners {
-            feed_id,
-            signers,
-            threshold,
-        } => {
-            authority::authorise(&authority::stored(&input.pre_state)?, &by)?;
-            TrustCall::Rotate {
-                feed_id,
-                signers,
-                threshold,
-            }
-        }
-        AuthorityCall::DeregisterFeedTrust { feed_id } => {
-            authority::authorise(&authority::stored(&input.pre_state)?, &by)?;
-            TrustCall::Retire { feed_id }
-        }
-    };
-
-    let feed_id = change.feed_id();
-    Ok(Response::keep_state().send(
-        SyncMessage::new(
-            Actor::new(trust_address(&program, &feed_id), program),
-            &Message::Trust(change),
-        )
-        .with_pda_seeds([trust_seed(&feed_id)]),
-    ))
-}
-
-/// The trust actor changes itself, at the config's request.
-fn change_trust(input: &ReceiveInput, call: TrustCall) -> Result<Response, Refusal> {
-    let state =
-        |trust: &FeedTrust| Response::set_state(borsh::to_vec(trust).expect("a trust encodes"));
-    match call {
-        TrustCall::Register(new) => match TrustState::read(&input.pre_state)? {
-            TrustState::Unregistered | TrustState::Retired => Ok(state(&new)),
-            TrustState::Registered(_) => Err(TrustError::AlreadyRegistered.into()),
-        },
-        TrustCall::Rotate {
-            feed_id,
-            signers,
-            threshold,
-        } => {
-            let mut stored = trust::live(&input.pre_state, &feed_id)?;
-            stored.signers = signers;
-            stored.threshold = threshold;
-            // Before the write, so a rotation that would leave the feed
-            // unverifiable is refused while the old set is still in place.
-            stored
-                .config(&stored.signer_addresses())
-                .map_err(TrustError::Config)?;
-            Ok(state(&stored))
-        }
-        TrustCall::Retire { feed_id } => {
-            trust::live(&input.pre_state, &feed_id)?;
-            Ok(Response::set_state(RETIRED.to_vec()))
+    match govern::decide(&input.pre_state, &by, call, genesis)? {
+        Decision::Config(config) => Ok(Response::set_state(
+            borsh::to_vec(&config).expect("a config is fixed-size and encodes"),
+        )),
+        Decision::Trust(change) => {
+            let feed_id = change.feed_id();
+            Ok(Response::keep_state().send(
+                SyncMessage::new(
+                    Actor::new(trust_address(&program, &feed_id), program),
+                    &Message::Trust(change),
+                )
+                .with_pda_seeds([trust_seed(&feed_id)]),
+            ))
         }
     }
+}
+
+/// The trust actor changes itself, at the config's request:
+/// [`govern::change`], shared with `kanon-feeds-pull`.
+fn change_trust(input: &ReceiveInput, call: TrustCall) -> Result<Response, Refusal> {
+    Ok(match govern::change(&input.pre_state, call)? {
+        TrustWrite::Store(trust) => {
+            Response::set_state(borsh::to_vec(&trust).expect("a trust encodes"))
+        }
+        TrustWrite::Retire => Response::set_state(RETIRED.to_vec()),
+    })
 }
 
 /// The trust holds an offered order's terms to its registration, then opens

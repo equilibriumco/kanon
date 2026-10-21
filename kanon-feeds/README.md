@@ -41,6 +41,14 @@ match kanon_feeds_push::route(input, &PUSH_GENESIS) {
 }
 ```
 
+**The tag is the program's to keep clear of.** `route` takes any message that
+starts with a half's tag, so a message of the program's own that started with
+those eight bytes would be taken too, and refused with 2201 or 2301. A borsh
+enum starts with its variant index, so an enum of fewer than 24 variants
+(`0x18`, pull's first tag byte) cannot collide. The sample asserts this for its
+own enum in `the_programs_own_messages_are_not_mistaken_for_either_halfs`; a
+program should keep the same test.
+
 That gives the program six authority and registration calls per half:
 - establish, nominate and accept the authority;
 - register, change and retire a feed.
@@ -64,6 +72,12 @@ Response::keep_state().send(kanon_feeds_push::read(&program, kanon_feeds_push::R
 `reply` is the program's own bytes, carried through unread, so the actor knows
 what an answer is for. `route` accepts an answer only from the trust or source
 of the feed it names, and refuses a forged one with a code.
+
+**Return the answer's `Err`.** `Routed::Verified` and `Routed::Asserted` carry a
+`Result`, and the `Err` is the forgery refusal (2207, 2307). A program that
+acts on the `Ok` and ignores the `Err` lets a forged answer's transaction
+succeed. Propagate it as a refusal, as the sample does
+(`verified.map_err(|refusal| refusal.code())?`).
 
 **4. Declare the actors.**
 - **Pull:** a transaction that asks for a pull price declares the feed's trust,
@@ -102,7 +116,7 @@ configured therefore cannot be configured by whoever acts first.
 | --- | --- |
 | 12xx, 15xx–20xx | the pull reference consumer's |
 | 12xx, 20xx | the aggregator-read reference consumer's |
-| 22xx | the pull half's routing |
+| 22xx | the pull half's routing (2208: a registration whose window is empty) |
 | 23xx | the push half's routing |
 
 ## The sample

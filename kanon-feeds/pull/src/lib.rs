@@ -18,9 +18,10 @@
 //! }
 //! ```
 //!
-//! This crate's messages start with [`TAG`], eight bytes no borsh encoding of
-//! the program's own message enum starts with in practice, so the program's
-//! own messages pass through untouched.
+//! This crate's messages start with [`TAG`], so the program's own messages
+//! pass through untouched, provided none of them starts with those eight bytes:
+//! a borsh enum of fewer than 24 variants cannot, since it starts with its
+//! variant index. `kanon-feeds/README.md` says how to check it.
 //!
 //! **2. Ask for a price.** An actor of the program that needs a price sends
 //! [`verify`] to the feed's trust actor. The trust actor verifies the payload
@@ -48,10 +49,10 @@ use borsh::{BorshDeserialize, BorshSerialize};
 use core::fmt;
 use lee_core::account::{AccountId, Actor};
 use lee_core::program::{ReceiveInput, Response, SyncMessage, TimestampValidityWindow};
+use reference_consumer_pull::govern::{self, Decision, GovernError, TrustWrite};
 use reference_consumer_pull::pull_lib::{
     self, verify_price_as_signed, AsSigned, InProgramBackend, VerifyError,
 };
-use reference_consumer_pull::trust::MAX_DATA_SERVICE_ID_LEN;
 use std::collections::BTreeSet;
 
 pub use reference_consumer_pull::{
@@ -135,6 +136,11 @@ pub enum RouteError {
     NotItsTrust,
     /// A [`Verified`] from anything but the trust of the feed it names.
     NotFromItsTrust,
+    /// The registration's window is empty, so no moment would make the price
+    /// fresh. The configuration check refuses such a registration before it is
+    /// stored, so this is that invariant failing, answered rather than
+    /// panicked on: a panic costs the transaction its whole gas limit.
+    NoFreshWindow,
 }
 
 impl RouteError {
@@ -149,6 +155,7 @@ impl RouteError {
             Self::NotFromThisProgram => 2205,
             Self::NotItsTrust => 2206,
             Self::NotFromItsTrust => 2207,
+            Self::NoFreshWindow => 2208,
         }
     }
 }
@@ -167,6 +174,7 @@ impl fmt::Display for RouteError {
             Self::NotFromThisProgram => "only this program's own actors ask its trusts to verify",
             Self::NotItsTrust => "a verification is asked of the trust of the feed it names",
             Self::NotFromItsTrust => "only the trust of the feed it names answers a verification",
+            Self::NoFreshWindow => "the registration's window admits no moment at which the price is fresh",
         })
     }
 }
@@ -219,6 +227,14 @@ impl From<AuthorityError> for Refusal {
 impl From<TrustError> for Refusal {
     fn from(err: TrustError) -> Self {
         Self::Trust(err)
+    }
+}
+impl From<GovernError> for Refusal {
+    fn from(err: GovernError) -> Self {
+        match err {
+            GovernError::Authority(err) => Self::Authority(err),
+            GovernError::Trust(err) => Self::Trust(err),
+        }
     }
 }
 
@@ -330,7 +346,8 @@ fn authority_root(input: &ReceiveInput, call: AuthorityCall) -> Result<Response,
 }
 
 /// The config checks the authority, then changes itself or a feed's trust:
-/// the pull reference consumer's rules, unchanged.
+/// the pull reference consumer's own rules (`govern::decide`), called rather
+/// than copied, so a fix there reaches every program built on this crate.
 fn governed(
     input: &ReceiveInput,
     call: AuthorityCall,
@@ -346,97 +363,29 @@ fn governed(
         }
         _ => return Err(RouteError::NotAGovernedCall.into()),
     };
-    let state = |config: &ConfigAccount| {
-        Response::set_state(borsh::to_vec(config).expect("a config is fixed-size and encodes"))
-    };
-
-    let change = match call {
-        AuthorityCall::EstablishAuthority => {
-            if *genesis == [0u8; 32] {
-                return Err(AuthorityError::NoGenesisAuthority.into());
-            }
-            if by != *genesis {
-                return Err(AuthorityError::NotGenesisKey.into());
-            }
-            return Ok(state(&authority::establish(&input.pre_state, genesis)?));
-        }
-        AuthorityCall::NominateAuthority { nominee } => {
-            if nominee == [0u8; 32] {
-                return Err(AuthorityError::NomineeIsZero.into());
-            }
-            let stored = authority::stored(&input.pre_state)?;
-            return Ok(state(&authority::nominate(&stored, &by, nominee)?));
-        }
-        AuthorityCall::AcceptAuthority => {
-            let stored = authority::stored(&input.pre_state)?;
-            return Ok(state(&authority::accept(&stored, &by)?));
-        }
-        AuthorityCall::RegisterFeedTrust { trust } => {
-            authority::authorise(&authority::stored(&input.pre_state)?, &by)?;
-            if trust.data_service_id.len() > MAX_DATA_SERVICE_ID_LEN {
-                return Err(TrustError::DataServiceIdTooLong {
-                    len: trust.data_service_id.len(),
-                    max: MAX_DATA_SERVICE_ID_LEN,
-                }
-                .into());
-            }
-            trust
-                .config(&trust.signer_addresses())
-                .map_err(TrustError::Config)?;
-            TrustCall::Register(trust)
-        }
-        AuthorityCall::RotateSigners {
-            feed_id,
-            signers,
-            threshold,
-        } => {
-            authority::authorise(&authority::stored(&input.pre_state)?, &by)?;
-            TrustCall::Rotate {
-                feed_id,
-                signers,
-                threshold,
-            }
-        }
-        AuthorityCall::DeregisterFeedTrust { feed_id } => {
-            authority::authorise(&authority::stored(&input.pre_state)?, &by)?;
-            TrustCall::Retire { feed_id }
-        }
-    };
-
-    let feed_id = change.feed_id();
-    Ok(Response::keep_state().send(
-        sync(trust_actor(&program, &feed_id), &Message::Trust(change))
-            .with_pda_seeds([trust_seed(&feed_id)]),
-    ))
-}
-
-/// The trust actor changes itself, at the config's request.
-fn change_trust(input: &ReceiveInput, call: TrustCall) -> Result<Response, Refusal> {
-    let state =
-        |trust: &FeedTrust| Response::set_state(borsh::to_vec(trust).expect("a trust encodes"));
-    match call {
-        TrustCall::Register(new) => match TrustState::read(&input.pre_state)? {
-            TrustState::Unregistered | TrustState::Retired => Ok(state(&new)),
-            TrustState::Registered(_) => Err(TrustError::AlreadyRegistered.into()),
-        },
-        TrustCall::Rotate {
-            feed_id,
-            signers,
-            threshold,
-        } => {
-            let mut stored = trust::live(&input.pre_state, &feed_id)?;
-            stored.signers = signers;
-            stored.threshold = threshold;
-            stored
-                .config(&stored.signer_addresses())
-                .map_err(TrustError::Config)?;
-            Ok(state(&stored))
-        }
-        TrustCall::Retire { feed_id } => {
-            trust::live(&input.pre_state, &feed_id)?;
-            Ok(Response::set_state(RETIRED.to_vec()))
+    match govern::decide(&input.pre_state, &by, call, genesis)? {
+        Decision::Config(config) => Ok(Response::set_state(
+            borsh::to_vec(&config).expect("a config is fixed-size and encodes"),
+        )),
+        Decision::Trust(change) => {
+            let feed_id = change.feed_id();
+            Ok(Response::keep_state().send(
+                sync(trust_actor(&program, &feed_id), &Message::Trust(change))
+                    .with_pda_seeds([trust_seed(&feed_id)]),
+            ))
         }
     }
+}
+
+/// The trust actor changes itself, at the config's request: the consumer's
+/// `govern::change`.
+fn change_trust(input: &ReceiveInput, call: TrustCall) -> Result<Response, Refusal> {
+    Ok(match govern::change(&input.pre_state, call)? {
+        TrustWrite::Store(trust) => {
+            Response::set_state(borsh::to_vec(&trust).expect("a trust encodes"))
+        }
+        TrustWrite::Retire => Response::set_state(RETIRED.to_vec()),
+    })
 }
 
 /// The trust verifies a payload against its own roster and the pair the
@@ -475,8 +424,7 @@ fn verify_at_trust(input: &ReceiveInput, request: &Request) -> Result<Response, 
             }),
         ))
         .timestamp_window(
-            TimestampValidityWindow::try_from(fresh)
-                .expect("max_age_ms > 0, which the registration's configuration check holds"),
+            TimestampValidityWindow::try_from(fresh).map_err(|_| RouteError::NoFreshWindow)?,
         ))
 }
 
@@ -546,6 +494,40 @@ mod tests {
             encode(&Message::Authority(AuthorityCall::EstablishAuthority)),
         );
         assert_eq!(code(&route(&from_program, KEY.value())), Some(2202));
+    }
+
+    #[test]
+    fn a_request_naming_one_feed_delivered_to_anothers_trust_is_refused() {
+        // To feed [9; 32]'s trust, naming feed [1; 32]: refused before the
+        // trust's state is read, so no state of another feed can answer it.
+        let misdelivered = input(
+            trust_actor(&PROGRAM, &[9; 32]),
+            Some(Actor::new(KEY, PROGRAM)),
+            encode(&Message::Verify(Request {
+                feed_id: [1; 32],
+                base_asset: [2; 32],
+                quote_asset: [3; 32],
+                payload: Vec::new(),
+                reply: Vec::new(),
+            })),
+        );
+        assert_eq!(code(&route(&misdelivered, KEY.value())), Some(2206));
+    }
+
+    #[test]
+    fn a_request_from_another_programs_actor_is_refused() {
+        let foreign = input(
+            trust_actor(&PROGRAM, &[1; 32]),
+            Some(Actor::new(KEY, AccountId::new([9; 32]))),
+            encode(&Message::Verify(Request {
+                feed_id: [1; 32],
+                base_asset: [2; 32],
+                quote_asset: [3; 32],
+                payload: Vec::new(),
+                reply: Vec::new(),
+            })),
+        );
+        assert_eq!(code(&route(&foreign, KEY.value())), Some(2205));
     }
 
     #[test]
