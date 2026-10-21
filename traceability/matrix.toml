@@ -424,20 +424,19 @@ note = "Two kinds of IDL. The price account's is RFP-019's, vendored at a named 
 id = "U5"
 status = "partial"
 tasks = ["M4-17"]
-implemented_in = ["kanon-spel/pull", "kanon-spel/push"]
+implemented_in = ["kanon-feeds/pull", "kanon-feeds/push", "kanon-feeds/sample"]
 verified_by = [
-  "test:the_program_publishes_its_own_instructions_and_both_extensions",
-  "test:each_extension_instruction_is_the_reference_consumers_instruction_under_a_prefix",
-  "test:the_accounts_a_program_declares_itself_derive_where_the_extensions_write",
-  "test:a_program_records_the_price_a_captured_payload_verifies_to",
-  "test:a_program_records_the_price_the_aggregator_published",
-  "test:another_feeds_registration_cannot_vouch_for_this_one",
-  "test:another_feeds_source_cannot_be_read_for_this_one",
+  "test:a_pulled_price_is_verified_against_the_trust_and_recorded_with_its_memo",
+  "test:a_pushed_bound_is_asserted_by_the_aggregator_and_recorded",
+  "test:only_the_trusts_own_roster_is_verified_against",
+  "test:a_forged_answer_is_refused_by_the_half_that_never_sent_it",
   "test:a_build_without_a_genesis_key_can_establish_no_authority",
-  "ci:spel-hook",
-  "doc:kanon-spel/README.md",
+  "test:an_unconfigured_build_refuses_to_establish_either_authority",
+  "ci:pull-independence",
+  "ci:guest",
+  "doc:kanon-feeds/README.md",
 ]
-note = "Built in M4-17 as two SPEL extensions, `kanon-spel-pull` and `kanon-spel-push`, through SPEL v0.7.0's extension mechanism: a program that depends on one and carries its marker gets six instructions -- establish, nominate and accept an authority; register, change and retire a feed -- and one call, `verify` or `read`, wrapping the reference consumers' tested libraries. `kanon-spel/fixture/check.sh` took a fresh `spel init` program through it, on run 36111176874. All of that is LEZ v0.2. SPEL has no v0.3 support, so `kanon-spel/` is outside the product workspace and its CI job is disabled; on 0.4 Kanon's programs are written without SPEL (ADR M5-00:02), and whether the extension is redone for 0.4 is to be settled with Logos (tracked in Equilibrium's `logos-kanon-dev#98`)."
+note = "Two libraries a LEZ 0.4 program depends on, `kanon-feeds-pull` and `kanon-feeds-push`, in place of M4-17's SPEL extensions: SPEL has no 0.4 support, and on 0.4 a program is a message handler, so hooking in is a dependency and one `route` call at the top of the handler. Each half gives the program six calls -- establish, nominate and accept an authority; register, change and retire a feed -- with the reference consumers' accounts, seeds and codes, and a price: pull's trust actor verifies a payload against the roster it holds and the pair the program names, push's source has the aggregator assert its published price is at least a bound, and either answers the asking actor with the program's own `reply` bytes. An answer is accepted only from its feed's trust or source. `kanon-feeds/sample` hooks in both; through LEZ's executor beside the real aggregator it records a verified price from every committed capture and an asserted bound, refuses a forged answer, a foreign pair, a rotated-away roster and a stale price, and keeps the two halves' genesis keys apart. `kanon-methods` builds the sample to a riscv32 guest ELF, and `pull-independence` holds `kanon-feeds-pull`'s closure free of the aggregator (F9). Partial only on the requirement's \"SPEL enhanced\": Logos advised going without SPEL for now (`logos-kanon-dev#98`)."
 
 [[row]]
 id = "U6"

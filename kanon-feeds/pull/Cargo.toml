@@ -1,0 +1,18 @@
+# Kanon's pull mode as a library any LEZ 0.4 program depends on (U5): the
+# authority, a trust per feed, and verification against it, routed by a tag
+# from the program's own handler. No aggregator crate is reachable from here
+# (F9); CI's `pull-independence` job checks it.
+[package]
+name = "kanon-feeds-pull"
+description = "Kanon's pull-mode price feeds for any LEZ 0.4 program"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+reference-consumer-pull.workspace = true
+lee_core.workspace = true
+borsh = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+sha2 = { workspace = true, features = ["std"] }

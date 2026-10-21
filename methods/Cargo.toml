@@ -72,4 +72,8 @@ methods = [
   "guest",
   "../reference-consumers/pull/guest",
   "../reference-consumers/aggregator-read/guest",
+  # U5's sample program: built here so it is shown to reach a real guest ELF
+  # with both feed libraries in it. Its own package and lockfile, so adding it
+  # moves none of the three product image ids.
+  "../kanon-feeds/sample/guest",
 ]

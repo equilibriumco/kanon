@@ -64,6 +64,7 @@ readonly DENY_WORKSPACES=(
   methods/guest
   reference-consumers/pull/guest
   reference-consumers/aggregator-read/guest
+  kanon-feeds/sample/guest
   m0/cost-baseline/methods-software/guest
   m0/cost-baseline/methods-accelerated/guest
   m0/cost-baseline/methods-mixed/guest

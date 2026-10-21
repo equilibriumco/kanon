@@ -14,8 +14,6 @@
 #   pull-independence  pull reaches no aggregator crate, so pull-only needs no feed
 #   guest         product code cross-compiles to riscv32
 #   licenses      cargo deny, every workspace: product, m0, guests
-#   spel-hook     a fresh `spel init` program hooks in both feed modes through
-#                 the SPEL extensions, and its guest builds (M4-17)
 #   traceability  the requirement matrix resolves to real evidence
 #   sequencer     a standalone LEZ sequencer comes up, and the push path
 #                 verifies and publishes across it (`e2e/`, its own workspace)
@@ -133,6 +131,7 @@ jobs:
             --manifest-path reference-consumers/pull/guest/Cargo.toml -- --check
           cargo fmt --all \
             --manifest-path reference-consumers/aggregator-read/guest/Cargo.toml -- --check
+          cargo fmt --all --manifest-path kanon-feeds/sample/guest/Cargo.toml -- --check
 
       # RISC0_SKIP_BUILD is required, not a shortcut. `cargo clippy` exports a
       # rustc wrapper that the guest build inherits, and clippy-driver has no
@@ -172,6 +171,8 @@ jobs:
           cargo clippy --release --workspace --all-targets --locked \
             --manifest-path reference-consumers/aggregator-read/guest/Cargo.toml \
             -- -D warnings
+          cargo clippy --release --workspace --all-targets --locked \
+            --manifest-path kanon-feeds/sample/guest/Cargo.toml -- -D warnings
 
   build-test:
     name: build and test
@@ -188,15 +189,6 @@ jobs:
 
       - name: cargo build
         run: cargo build --release --workspace --locked
-
-      # For `kanon-spel/sample`'s IDL test, which resolves the sample's
-      # dependencies the way SPEL's discovery does: `cargo metadata --offline`.
-      # That resolves every target platform's dependencies, and the build above
-      # downloads only this one's, so offline it fails on a crate no Linux build
-      # needs (`android_system_properties` was the first). `cargo fetch`
-      # downloads for every platform, which is what it needs.
-      - name: cargo fetch
-        run: cargo fetch --locked
 
       # `m0/` needs no exclusion here: it is a separate workspace, so
       # `--workspace` does not reach it. Its tests assert exact cycle counts and
@@ -321,7 +313,7 @@ jobs:
       # its own authority, in accounts it owns, and F9 has nothing to say about
       # that. What it refuses is a dependency on the push mode's price account,
       # so the closure is what the gate reads and not the word "register". Twice, because the
-      # consumer is two packages: the logic in the root workspace, and the SPEL
+      # consumer is two packages: the logic in the root workspace, and the
       # program in its own guest workspace. The program is the artefact somebody
       # copies, so it is the one this requirement is really about.
       - name: pull's closure is the verifier and the clock, and nothing else of ours
@@ -330,7 +322,7 @@ jobs:
 
           # Two workspaces, because a walk reaches one resolution. The root
           # workspace holds `pull-lib` and the consumer's logic. The consumer's
-          # SPEL program is an excluded workspace with its own lockfile and its
+          # program is an excluded workspace with its own lockfile and its
           # own `[patch.crates-io]`, so the third walk below is the only thing
           # that reaches it.
           #
@@ -387,9 +379,7 @@ jobs:
           # `kanon-idl` is the load-bearing part: the canonical price account
           # reaches this repository through that crate and through no other, so it
           # stays outside a pull consumer's closure while the account types a
-          # program cannot do without come in. SPEL left with LEZ v0.3 (M5-00),
-          # and with it the pull extension's walk: `kanon-spel/` is outside the
-          # v0.3 workspace; SPEL will not support v0.3 (back with the v0.4 port).
+          # program cannot do without come in.
           diff <(printf '%s\n' \
                    kanon-clock \
                    lee_core \
@@ -397,6 +387,18 @@ jobs:
                    reference-consumer-pull \
                    verifier-core) \
                <(closure -p reference-consumer-pull)
+
+          # The library a third party's program hooks pull in with (U5): the
+          # consumer's logic and itself, so a program built on it is as free of
+          # the aggregator as the reference consumer.
+          diff <(printf '%s\n' \
+                   kanon-clock \
+                   kanon-feeds-pull \
+                   lee_core \
+                   pull-lib \
+                   reference-consumer-pull \
+                   verifier-core) \
+               <(closure -p kanon-feeds-pull)
 
           # The program itself. `crypto-bigint`, `k256` and `sha2` are the
           # accelerated replacements this guest's `[patch.crates-io]` substitutes
@@ -463,12 +465,11 @@ jobs:
       - name: build the product guests
         run: cargo build --release --locked -p kanon-methods
 
-      # The macro-generated half of the SPEL program: the dispatcher, the account
-      # constraints and the validator SPEL derives from them. None of it exists
-      # before expansion, so no test in the product workspace can reach it, and
-      # the build above proves only that it compiles. The guest is an excluded
-      # workspace, which is why this needs its own manifest rather than a
-      # `--workspace` run.
+      # Each guest's own entry point: the genesis keys it is built with, and that
+      # an unconfigured build refuses to establish an authority. No test in the
+      # product workspace reaches a guest's binary, and the build above proves
+      # only that it compiles. The guest is an excluded workspace, which is why
+      # this needs its own manifest rather than a `--workspace` run.
       - name: test the guests' generated code
         run: |
           cargo test --release --locked \
@@ -479,6 +480,8 @@ jobs:
           cargo test --release --locked \
             --manifest-path reference-consumers/aggregator-read/guest/Cargo.toml \
             --bin aggregator_read_consumer
+          cargo test --release --locked \
+            --manifest-path kanon-feeds/sample/guest/Cargo.toml --bin kanon_feeds_sample
 
   licenses:
     name: cargo deny
@@ -508,6 +511,7 @@ jobs:
             methods/guest \
             reference-consumers/pull/guest \
             reference-consumers/aggregator-read/guest \
+            kanon-feeds/sample/guest \
             m0/cost-baseline/methods-software/guest \
             m0/cost-baseline/methods-accelerated/guest \
             m0/cost-baseline/methods-mixed/guest \
@@ -556,65 +560,6 @@ jobs:
             echo "::endgroup::"
           done
           exit "$status"
-
-  # U5: "SPEL enhanced so a new program can hook in pull and push feed modes
-  # easily". `kanon-spel/fixture/check.sh` says what it checks: a program SPEL's
-  # own `spel init` scaffolds, outside this repository, takes both extensions by
-  # git at this commit, compiles, publishes their instructions in the IDL
-  # `spel generate-idl` writes, and builds as a real guest ELF.
-  spel-hook:
-    name: SPEL hook
-    # Frozen with SPEL (M5-00). SPEL has no LEZ v0.3 support, so on this line
-    # nothing builds against it: the committed IDL and `kanon-spel/` describe the
-    # v0.2 program as built on milestone4. SPEL will not support v0.3; re-enable with the v0.4 port.
-    if: ${{ false }}
-    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@1.97.1
-
-      # LEZ v0.2.4's `wallet`, which `spel` depends on, links the system's PC/SC
-      # library for Keycard support, and the runner image does not ship it.
-      - name: Install the PC/SC library
-        # The self-hosted runners have it installed and no passwordless sudo, so
-        # it is only installed where it is missing and sudo will not prompt.
-        run: |
-          if pkg-config --exists libpcsclite; then
-            echo "PC/SC library present: $(pkg-config --modversion libpcsclite)"
-          elif sudo -n true 2>/dev/null; then
-            sudo apt-get -o Acquire::ForceIPv4=true update
-            sudo apt-get -o Acquire::ForceIPv4=true install -y --no-install-recommends libpcsclite-dev
-          else
-            echo "::error::libpcsclite-dev is not installed on this runner, and installing it needs root. Install it on the runner machine."
-            exit 1
-          fi
-
-      - name: Build spel at the pinned tag
-        env:
-          RISC0_SKIP_BUILD: 1
-        run: |
-          set -euo pipefail
-          tag=$(sed -n 's/^spel-framework = .*tag = "\(v[^"]*\)".*/\1/p' Cargo.toml)
-          test -n "$tag" || { echo "no spel-framework tag in Cargo.toml" >&2; exit 1; }
-          cargo install --locked --git https://github.com/logos-co/spel.git \
-            --tag "$tag" --root "$RUNNER_TEMP/spel" spel
-
-      # For the guest ELF, built for the zkVM target with the toolchain
-      # `cargo risczero build` uses; `check.sh` says why not through its
-      # container. 3.0.5 and guest Rust 1.97.0, as the product's guests.
-      - name: Install RISC Zero toolchain
-        uses: ./.github/actions/risc0-toolchain
-        with:
-          version: 3.0.5
-          rust: 1.97.0
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: A fresh spel init program hooks in both modes
-        env:
-          BUILD_GUEST: 1
-        run: SPEL="$RUNNER_TEMP/spel/bin/spel" kanon-spel/fixture/check.sh
 
   traceability:
     name: traceability matrix

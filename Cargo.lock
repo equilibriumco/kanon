@@ -1421,6 +1421,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "kanon-feeds-pull"
+version = "0.1.0"
+dependencies = [
+ "borsh",
+ "lee_core",
+ "reference-consumer-pull",
+ "sha2",
+]
+
+[[package]]
+name = "kanon-feeds-push"
+version = "0.1.0"
+dependencies = [
+ "borsh",
+ "lee_core",
+ "reference-consumer-aggregator-read",
+ "sha2",
+]
+
+[[package]]
+name = "kanon-feeds-sample"
+version = "0.1.0"
+dependencies = [
+ "aggregator-program",
+ "borsh",
+ "hex",
+ "kanon-feeds-pull",
+ "kanon-feeds-push",
+ "lee_core",
+ "serde_json",
+ "verifier-core",
+]
+
+[[package]]
 name = "kanon-idl"
 version = "0.1.0"
 dependencies = [
