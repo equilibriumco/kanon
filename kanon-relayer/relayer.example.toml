@@ -78,18 +78,18 @@ gateways = [
 # first read, because the daemon sends the watched account to it.
 sequencer_url = "https://testnet.lez.logos.co"
 
-# The deployed aggregator's program account, as `TESTNET.md` publishes it: on
-# LEZ v0.3, the account its program header lives in. Not derived from a build:
+# The deployed aggregator's program account, as `TESTNET.md` publishes it:
+# since LEZ v0.3, the account its program header lives in. Not derived from a build:
 # the daemon submits to what is deployed, which is not necessarily what this
 # checkout would compile.
 #
 # **Replace this value.** It is the v0.2 testnet rehearsal's id, which names
-# nothing on a v0.3 chain. M5's v0.3 deployment is on a local sequencer
-# (`TESTNET.md`), so there is no public one to point at until the v0.4 port.
+# nothing on a v0.3 or 0.4 chain. M5's 0.4 deployment is on a local sequencer
+# (`TESTNET.md`), so there is no public one to point at until a 0.4 testnet.
 # Use the header account `wallet program-loader deploy` printed, in hex.
 program_id = "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7"
 
-# The most cycles a submission may run, for every feed. LEZ v0.3 charges gas
+# The most cycles a submission may run, for every feed. LEZ charges gas
 # as cycles and refuses a transaction without a limit. Leave it unset: each
 # submission then declares what its feed's roster needs, about 650000 per
 # signer plus 320000 (3570000 for five), because the limit is also what a block reserves
@@ -181,7 +181,7 @@ deviation_bps = 50
 
 # Watching the balance the daemon submits from. Optional, and off when absent.
 #
-# On LEZ v0.3 every submission pays a fee from the signing key, so this is the
+# On LEZ every submission pays a fee from the signing key, so this is the
 # balance that runs out. There is still no default: what a round spends depends
 # on the roster, the cadence and the fee market. Size it from a week of the
 # daemon's own balance lines -- RELAYER.md, "Paying for submissions".

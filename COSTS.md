@@ -28,15 +28,18 @@ the BTC capture, five signers.
 
 **What relaying costs.** A five-signer submission is 3,077,359 execution gas
 plus at least 729 storage gas (its message: the payload),
-so **24,624,704 base units** at the minimum base fee. F7's five
+so **24,624,704 base units** at the minimum base fee, for the captured BTC
+payload: recovery costs what the signatures make it, so another payload runs a
+fraction of a percent either side (`the_table_is_not_particular_to_one_feed`
+bounds the other captured feeds within 1%). F7's five
 feeds, registered with a fifteen-minute window and relayed on the example
 configuration's fourteen-minute heartbeat, are 514 submissions a day:
 **12,657,097,856 base units a day**, before any deviation-triggered update, and
 more whenever the base fee is above its floor. A LEZ base unit is a Bedrock one.
 That rests on LEZ v0.3.0's source, where the sequencer hands a deposit's amount
 to the bridge's mint unchanged, and on one local rehearsal that minted 1,000,000
-and 250,000 exactly (`RUNBOOK.md`, *Fund the relayer*); it has not yet been seen
-on the testnet. Bedrock amounts carry no decimals. What is still open is how
+and 250,000 exactly (`RUNBOOK.md`, *Fund the relayer*); it has not been
+re-checked on 0.4, nor seen on the testnet. Bedrock amounts carry no decimals. What is still open is how
 much mining yields against this figure, not the rate between the two. The window
 sets the cadence: a three-minute one needs a heartbeat inside it, 2,880
 submissions a day and 70,919,147,520 base units, 5.6 times as much. A refused
