@@ -61,7 +61,15 @@ pub fn sample(idl: &Idl, ty: &Type, counter: &mut u8, variant: Option<usize>) ->
             }
             Value::Array((0..2).map(|_| sample(idl, vec, counter, None)).collect())
         }
-        Type::Option { option } => sample(idl, option, counter, None),
+        // Absent for every other one, so a struct of two options holds one of
+        // each and both encodings meet the Rust type.
+        Type::Option { option } => {
+            if next() % 2 == 0 {
+                Value::Null
+            } else {
+                sample(idl, option, counter, None)
+            }
+        }
         Type::Defined { defined } => {
             let def = idl.def(defined).expect("defined");
             match def.kind {

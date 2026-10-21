@@ -108,9 +108,11 @@ are accepted in these forms:
 - an account id takes base58 or hex;
 - a list takes JSON or a comma-separated string.
 
-`kanon-idl` reads what the chain hands back too. `decode <TYPE> <HEX|BASE64>`
+`kanon-idl` reads what the chain hands back too. `decode <TYPE> <DATA>`
 decodes an account's state, and `event <SELECTOR> <DATA>` decodes an event as
-LEZ's indexer serves it, with its data in base64.
+LEZ's indexer serves it. `DATA` is base64, as the indexer writes it, or hex
+with a `0x` prefix, as `encode` prints it. The prefix is required, because
+`deadbeef` is valid in both and reads as different bytes.
 
 ### `kanon`, the operator CLI
 

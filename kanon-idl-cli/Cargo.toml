@@ -36,7 +36,6 @@ lee_core.workspace = true
 borsh = { workspace = true, features = ["derive"] }
 kanon-idl.workspace = true
 verifier-core = { workspace = true, features = ["test-fixtures"] }
-hex = "0.4"
 # The consumers whose IDLs are tested here, and through whose test harnesses
 # (included by path) each IDL-built call runs.
 reference-consumer-pull.workspace = true

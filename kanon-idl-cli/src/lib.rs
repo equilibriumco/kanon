@@ -390,6 +390,7 @@ impl Idl {
                     }
                 }
             }
+            self.acyclic(&actor.name, &mut Vec::new())?;
         }
         for call in &self.calls {
             self.leaf(&call.message)?;
@@ -403,6 +404,7 @@ impl Idl {
             for actor in &call.actors {
                 self.actor(actor)?;
             }
+            unique(call.actors.iter(), &format!("call {}'s actors", call.name))?;
             for input in &call.inputs {
                 self.check_type(&input.ty)?;
             }
@@ -422,6 +424,23 @@ impl Idl {
                 bail!("event {}'s selector is not its formula's", event.name);
             }
         }
+        Ok(())
+    }
+
+    /// That no actor's address derives, through others, from itself.
+    fn acyclic(&self, name: &str, path: &mut Vec<String>) -> Result<(), Error> {
+        if path.iter().any(|seen| seen == name) {
+            bail!("actor {name} derives from itself");
+        }
+        path.push(name.to_owned());
+        if let Account::Pda(pda) = &self.actor(name)?.account {
+            for part in &pda.value {
+                if let SeedPart::Actor(other) = part {
+                    self.acyclic(other, path)?;
+                }
+            }
+        }
+        path.pop();
         Ok(())
     }
 
@@ -446,6 +465,11 @@ impl Idl {
                     bail!("no type {name}");
                 }
                 Ok(())
+            }
+            // An option's absence is `null`, so `Some(None)` would read back
+            // as `None`: one option cannot hold another.
+            Type::Option { option } if matches!(option.as_ref(), Type::Option { .. }) => {
+                bail!("{ty} nests an option, which JSON cannot tell from its absence")
             }
             Type::Array { array: (inner, _) }
             | Type::Vec { vec: inner }
@@ -634,9 +658,6 @@ impl Idl {
                 for part in &pda.value {
                     if let SeedPart::Actor(other) = part {
                         if !derived.contains(other) {
-                            if derived.len() > self.actors.len() {
-                                bail!("actor {name} derives from itself");
-                            }
                             derived.push(other.clone());
                         }
                     }
@@ -677,6 +698,11 @@ impl Idl {
     ///
     /// When there is no such call, an input is missing, unknown, or not a value
     /// of its type.
+    ///
+    /// # Panics
+    ///
+    /// Only on a broken invariant: it looks up inputs and actors only after
+    /// checking each is given, and the IDL was checked when it was parsed.
     pub fn call(
         &self,
         name: &str,
@@ -695,11 +721,15 @@ impl Idl {
                 bail!("call {name} needs input {input}");
             }
         }
+        // From here every name is one `inputs()` returned and the loops above
+        // found given, and every actor one `check()` resolved, so the lookups
+        // below cannot miss.
+        let given = |input: &str| inputs.get(input).expect("checked: every input is given");
         let mut read = Vec::new();
         for field in &call.inputs {
             if let Some(from) = &field.from {
                 let mut segments = from.split('.');
-                let mut value = &inputs[segments.next().unwrap_or_default()];
+                let mut value = given(segments.next().unwrap_or_default());
                 for segment in segments {
                     value = value.get(segment).ok_or_else(|| {
                         Error::new(format!("call {name}'s {from} has no {segment}"))
@@ -710,7 +740,7 @@ impl Idl {
         }
         let mut by_name: Typed<'_> = types
             .iter()
-            .map(|(name, ty)| (name.as_str(), (ty, &inputs[name])))
+            .map(|(name, ty)| (name.as_str(), (ty, given(name))))
             .collect();
         for (field, value) in read {
             by_name.insert(field.name.as_str(), (&field.ty, value));
@@ -722,7 +752,7 @@ impl Idl {
             Some(fields) => {
                 let mut object = Map::new();
                 for field in fields {
-                    object.insert(field.name.clone(), inputs[&field.name].clone());
+                    object.insert(field.name.clone(), given(&field.name).clone());
                 }
                 let mut wrapped = Map::new();
                 wrapped.insert(leaf.name.clone(), Value::Object(object));
@@ -745,15 +775,16 @@ impl Idl {
         for actor in &self.derivation(call)? {
             self.resolve(actor, program, &by_name, &mut resolved, 0)?;
         }
-        let actors = call.actors.iter().map(|actor| resolved[actor]).collect();
+        let id = |actor: &String| *resolved.get(actor).expect("checked: every actor resolves");
+        let actors = call.actors.iter().map(id).collect();
         let signers = call
             .actors
             .iter()
             .filter(|actor| self.actor(actor).is_ok_and(|actor| actor.signs))
-            .map(|actor| resolved[actor].account)
+            .map(|actor| id(actor).account)
             .collect();
         Ok(Built {
-            to: resolved[&call.to],
+            to: id(&call.to),
             actors,
             message,
             signers,
@@ -776,17 +807,17 @@ impl Idl {
         }
         let actor = self.actor(name)?;
         let program = match &actor.program {
-            Some(input) => account_id(typed[input.as_str()].1)?,
+            Some(input) => account_id(input_of(typed, input).1)?,
             None => *program,
         };
         let account = match &actor.account {
-            Account::Input(input) => account_id(typed[input.as_str()].1)?,
+            Account::Input(input) => account_id(input_of(typed, input).1)?,
             Account::Pda(pda) => {
                 let mut value = Vec::new();
                 for part in &pda.value {
                     match part {
                         SeedPart::Input(input) => {
-                            let (ty, input) = typed[input.as_str()];
+                            let (ty, input) = input_of(typed, input);
                             value.extend(self.encode(ty, input)?);
                         }
                         SeedPart::Actor(other) => value.extend(
@@ -1030,6 +1061,14 @@ impl Idl {
         )?;
         Ok((&event.name, value))
     }
+}
+
+/// An input `inputs()` named for an actor in the call's derivation, which
+/// `call()` checked was given before resolving any actor.
+fn input_of<'a>(typed: &Typed<'a>, input: &str) -> (&'a Type, &'a Value) {
+    *typed
+        .get(input)
+        .expect("checked: every input an actor derives from is given")
 }
 
 fn add_input(

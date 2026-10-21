@@ -4,8 +4,8 @@
 //! kanon-idl <IDL> calls
 //! kanon-idl <IDL> call <NAME> --program <ID> [--<INPUT> <VALUE>]...
 //! kanon-idl <IDL> encode <TYPE> <JSON>
-//! kanon-idl <IDL> decode <TYPE> <HEX|BASE64>
-//! kanon-idl <IDL> event <SELECTOR> <HEX|BASE64>
+//! kanon-idl <IDL> decode <TYPE> <0xHEX|BASE64>
+//! kanon-idl <IDL> event <SELECTOR> <0xHEX|BASE64>
 //! ```
 //!
 //! `call` prints the transaction's parts as JSON -- the actor the message is
@@ -23,8 +23,8 @@ const USAGE: &str = "usage:
   kanon-idl <IDL> calls
   kanon-idl <IDL> call <NAME> --program <ID> [--<INPUT> <VALUE>]...
   kanon-idl <IDL> encode <TYPE> <JSON>
-  kanon-idl <IDL> decode <TYPE> <HEX|BASE64>
-  kanon-idl <IDL> event <SELECTOR> <HEX|BASE64>";
+  kanon-idl <IDL> decode <TYPE> <0xHEX|BASE64>
+  kanon-idl <IDL> event <SELECTOR> <0xHEX|BASE64>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -41,6 +41,9 @@ fn main() -> ExitCode {
 }
 
 fn run(args: &[String]) -> Result<String, String> {
+    if matches!(args.first().map(String::as_str), Some("--help" | "-h")) {
+        return Ok(USAGE.to_owned());
+    }
     let [path, command, rest @ ..] = args else {
         return Err(USAGE.to_owned());
     };
@@ -53,7 +56,7 @@ fn run(args: &[String]) -> Result<String, String> {
             let value: Value =
                 serde_json::from_str(value).map_err(|error| format!("not JSON: {error}"))?;
             idl.encode(&named(ty), &value)
-                .map(hex::encode)
+                .map(|bytes| format!("0x{}", hex::encode(bytes)))
                 .map_err(|error| error.to_string())
         }
         ("decode", [ty, data]) => {
@@ -85,12 +88,16 @@ fn named(name: &str) -> Type {
     }
 }
 
-/// Hex, as `kanon-idl` prints bytes, or base64, as LEZ's indexer does.
+/// `0x`-prefixed hex, as `encode` prints bytes, or else base64, as LEZ's
+/// indexer serves them. The prefix is required: `deadbeef` is valid as both,
+/// and the two read as different bytes.
 fn bytes(data: &str) -> Result<Vec<u8>, String> {
-    let digits = data.strip_prefix("0x").unwrap_or(data);
-    hex::decode(digits)
-        .or_else(|_| base64::engine::general_purpose::STANDARD.decode(data))
-        .map_err(|_| format!("{data:?} is neither hex nor base64"))
+    match data.strip_prefix("0x") {
+        Some(digits) => hex::decode(digits).map_err(|_| format!("{data:?} is not hex")),
+        None => base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .map_err(|_| format!("{data:?} is not base64; prefix hex with 0x")),
+    }
 }
 
 fn pretty(value: &Value) -> String {
@@ -127,6 +134,9 @@ fn call(idl: &Idl, name: &str, options: &[String]) -> Result<String, String> {
             .next()
             .ok_or_else(|| format!("{flag} needs a value"))?;
         if key == "program" {
+            if program.is_some() {
+                return Err(format!("{flag} is given twice"));
+            }
             program = Some(account_id(&Value::String(raw.clone())).map_err(|e| e.to_string())?);
             continue;
         }
@@ -140,7 +150,9 @@ fn call(idl: &Idl, name: &str, options: &[String]) -> Result<String, String> {
         } else {
             serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.clone()))
         };
-        inputs.insert(key, value);
+        if inputs.insert(key, value).is_some() {
+            return Err(format!("{flag} is given twice"));
+        }
     }
     let program = program.ok_or("--program <ID> names the program's account")?;
     let built = idl

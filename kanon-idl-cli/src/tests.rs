@@ -166,6 +166,67 @@ fn an_idl_in_another_format_or_codec_is_refused() {
     }
 }
 
+/// An IDL of one actor-addressed call, with `actors`, `calls` and `types`
+/// replaced as given.
+fn with(actors: &Value, calls: &Value, types: &Value) -> Result<Idl, Error> {
+    Idl::parse(
+        &json!({
+            "idl": "kanon-lez-0.4",
+            "name": "t",
+            "version": "0",
+            "encoding": "borsh",
+            "message": "M",
+            "pda": { "seed": super::SEED_FORMULA, "address": super::ADDRESS_FORMULA },
+            "actors": actors,
+            "calls": calls,
+            "types": types,
+        })
+        .to_string(),
+    )
+}
+
+fn one_variant() -> Value {
+    json!([{ "name": "M", "kind": "enum", "variants": [{ "name": "A" }] }])
+}
+
+#[test]
+fn an_option_of_an_option_is_refused() {
+    // Its `Some(None)` would print as `null`, and encode back as `None`.
+    let nested = json!([{
+        "name": "M",
+        "kind": "struct",
+        "fields": [{ "name": "f", "type": { "option": { "option": "u8" } } }],
+    }]);
+    assert!(with(&json!([]), &json!([]), &nested).is_err());
+    let single = json!([{
+        "name": "M",
+        "kind": "struct",
+        "fields": [{ "name": "f", "type": { "option": "u8" } }],
+    }]);
+    assert!(with(&json!([]), &json!([]), &single).is_ok());
+}
+
+#[test]
+fn a_call_that_declares_an_actor_twice_is_refused() {
+    let actors = json!([{ "name": "s", "account": { "input": "signer" }, "signs": true }]);
+    let call =
+        |declared: Value| json!([{ "name": "c", "message": ["A"], "to": "s", "actors": declared }]);
+    assert!(with(&actors, &call(json!(["s"])), &one_variant()).is_ok());
+    assert!(with(&actors, &call(json!(["s", "s"])), &one_variant()).is_err());
+}
+
+#[test]
+fn an_actor_whose_address_derives_from_itself_is_refused() {
+    let pda = |name: &str, from: &str| json!({ "name": name, "account": { "pda": { "name": name, "value": [{ "actor": from }] } } });
+    let fine = json!([
+        { "name": "a", "account": { "pda": { "name": "a", "value": [] } } },
+        pda("b", "a"),
+    ]);
+    assert!(with(&fine, &json!([]), &one_variant()).is_ok());
+    let cycle = json!([pda("a", "b"), pda("b", "a")]);
+    assert!(with(&cycle, &json!([]), &one_variant()).is_err());
+}
+
 #[test]
 fn the_pda_formulas_are_computed_as_stated() {
     // sha256(u32_le(1) || "N" || 0x00), and the address over it for the

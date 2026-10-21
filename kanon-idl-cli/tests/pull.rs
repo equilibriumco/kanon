@@ -261,3 +261,12 @@ fn each_actors_state_is_the_type_the_program_keeps_there() {
         [RETIRED]
     );
 }
+
+#[test]
+fn the_consumer_declares_no_events_because_it_emits_none() {
+    // Read off the handler's source, as the aggregator's events are: a
+    // consumer that starts emitting one fails here until its IDL says so.
+    assert_eq!(idl().events.len(), 0);
+    let source = include_str!("../../reference-consumers/pull/src/program.rs");
+    assert!(!source.contains(".event("), "the handler emits an event");
+}
