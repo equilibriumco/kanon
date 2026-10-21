@@ -1172,16 +1172,39 @@ cmd_stop() {
 # as fresh as the last `refresh_log`; once the container is gone, `stop` has
 # copied the final one into that file. So the container is preferred when it is
 # there and the file is the fallback, which also covers the host runtime.
+cmd_logs() {
+  local lines="${2:-50}"
+  # Gated on the runtime and not merely on a container existing. A container
+  # left behind by an earlier run is still findable by name, and preferring it
+  # would print a dead container's output while a host sequencer is live, with
+  # nothing to say which one the reader is looking at.
+  local id
+  id="$(started_container)" || true
+  if [ "$RUNTIME" = container ] && [ -n "$id" ] \
+    && docker inspect "$id" >/dev/null 2>&1; then
+    docker logs --tail "$lines" "$id" 2>&1
+  else
+    tail -n "$lines" "$STATE_DIR/sequencer.log"
+  fi
+}
+
 # What to read when the indexer stops indexing, which it can do silently (CI's
 # `events` job; adr/unnumbered-M5-00-kanon-on-lez-0-4.md). It indexes only what
 # Bedrock has made immutable, through an HTTP client that sets no timeout, so
 # two samples tell the two candidates apart: if Bedrock's `lib_slot` moves
 # between them while the indexer's tip does not, the indexer is stuck, and its
 # sockets to Bedrock show whether on an open request; if `lib_slot` does not
-# move either, Bedrock stopped finalising. The sequencer's height says the chain
-# itself is still producing. Read-only, and safe on a healthy stack.
+# move either, Bedrock stopped finalising -- and the indexer may be stuck too,
+# which its sockets still show. On this single-node stack a slot is about a
+# second and the immutable tip follows it slot by slot (measured: 10 slots in
+# 10 s), so the default 30 s gap is some thirty intervals: a tip that has not
+# moved has stopped, not slowed. The sequencer's height says the chain itself
+# is still producing. Read-only, and safe on a healthy stack.
 cmd_diagnose() {
   local gap="${2:-30}" round socks
+  case "$gap" in
+    ''|*[!0-9]*) die "diagnose takes a gap in whole seconds, not '$gap'" ;;
+  esac
   for round in 1 2; do
     printf '== sample %s at %s\n' "$round" "$(date -u +%FT%TZ)"
     printf 'bedrock:   %s\n' \
@@ -1199,21 +1222,6 @@ cmd_diagnose() {
   done
 }
 
-cmd_logs() {
-  local lines="${2:-50}"
-  # Gated on the runtime and not merely on a container existing. A container
-  # left behind by an earlier run is still findable by name, and preferring it
-  # would print a dead container's output while a host sequencer is live, with
-  # nothing to say which one the reader is looking at.
-  local id
-  id="$(started_container)" || true
-  if [ "$RUNTIME" = container ] && [ -n "$id" ] \
-    && docker inspect "$id" >/dev/null 2>&1; then
-    docker logs --tail "$lines" "$id" 2>&1
-  else
-    tail -n "$lines" "$STATE_DIR/sequencer.log"
-  fi
-}
 
 usage() {
   cat >&2 <<'USAGE'

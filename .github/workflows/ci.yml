@@ -838,6 +838,7 @@ jobs:
       # Ignored by default because it needs this stack; named exactly so the
       # other ignored test, which writes to the public testnet, never runs here.
       - name: The aggregator's events reach the indexer
+        id: events-test
         env:
           KANON_BIN: ${{ github.workspace }}/kanon-cli/target/debug/kanon
         run: |
@@ -845,12 +846,13 @@ jobs:
             cargo test --manifest-path e2e/Cargo.toml --locked --test sequencer_e2e \
             the_aggregators_events_reach_the_indexer -- --ignored --exact
 
-      # When the test fails, while the stack is still up: whether Bedrock's
+      # When the test fails -- not when an earlier step did, which would leave
+      # nothing to diagnose -- while the stack is still up: whether Bedrock's
       # immutable tip (`lib_slot`) still moves while the indexer's stays put,
       # and the indexer's sockets to Bedrock. `scripts/lez-sequencer.sh` says
       # what each answer would mean.
       - name: Diagnose a stalled indexer
-        if: failure()
+        if: failure() && steps.events-test.conclusion == 'failure'
         run: scripts/lez-sequencer.sh diagnose 30 || true
 
       # The indexer's whole log, less the per-request lines: what it indexed,
