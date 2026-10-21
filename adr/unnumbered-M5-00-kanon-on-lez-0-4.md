@@ -4,11 +4,11 @@
   [M5-00:01](unnumbered-M5-00-kanon-on-lez-v0-3.md); the rest of M5-00:01
   stands.
 - **Milestone**: M5, task M5-00
-- **Requirements**: F1, F5, F6, F8, F9, SEC1, SEC2, U6, U7, P1–P3
+- **Requirements**: F1, F5, F6, F8, F9, SEC1, SEC2, U4, U6, U7, P1–P3
 - **Artefacts**: `aggregator-program/src/program.rs`, `aggregator-program/src/read.rs`,
   `reference-consumers/*/src/program.rs`, the three guests, `kanon-sdk/src/call.rs`,
   each crate's `tests/support/chain.rs`, `methods/tests/phases.rs`,
-  `aggregator-program/src/event.rs`
+  `aggregator-program/src/event.rs`, the three IDLs and `kanon-idl-cli/`
 
 ## Context
 
@@ -158,6 +158,19 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
     indexer and decodes each to what was written. They cost cycles,
     not fees of their own: with them a price write costs 1,152 to 1,302
     cycles more than before, and a registration 1,609.
+14. **The IDLs are in a format of Kanon's own, written by hand.** SPEL
+    generated them up to v0.2 and has no 0.3 or 0.4 support, and Logos advised
+    going without it for now (`logos-kanon-dev#98`). Its format would not fit
+    anyway: it describes instructions over account lists, and a 0.4 call is a
+    message to one actor plus the actors it touches. `kanon-lez-0.4`
+    (`IDL.md`) says, per call, the borsh variant path, the actor it is sent
+    to and the actors it declares, with each PDA's seed and address formula
+    stated in full; plus the state types, the events and their selectors.
+    It keeps SPEL's type spelling. Generating it would mean reflection Rust
+    does not have, or a derive macro of our own; instead `kanon-idl-cli`'s
+    tests hold each file to its program, and every one of them was seen to
+    fail when the IDL was mutated. That crate is also the IDL-driven CLI
+    M4-12 names, `kanon-idl`, in place of `spel`.
 
 ## Consequences
 

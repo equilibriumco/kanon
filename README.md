@@ -202,7 +202,8 @@ exists there.
 | `methods/` | the RISC Zero guest build for product code; `methods/guest/` is the guest workspace |
 | `pull-lib/` | public-mode pull: inline verification inside a consumer program |
 | `aggregator-program/` | push mode: the program that verifies and publishes |
-| `kanon-idl/` | the RFP-019 price account, re-exported from the crate that defines it, and the aggregator's IDL as delivered for LEZ v0.2 |
+| `kanon-idl/` | the RFP-019 price account, re-exported from the crate that defines it, and the aggregator's IDL |
+| `kanon-idl-cli/` | `kanon-idl`: reads a program's IDL and builds its calls, decodes its state and events; and the tests that hold each IDL to its program |
 | `kanon-clock/` | reading LEZ's every-block clock off chain |
 | `kanon-sdk/` | the SDK over both modes |
 | `kanon-relayer/` | the headless relayer daemon |
@@ -223,7 +224,7 @@ exists there.
 | `FEEDS.md` | the five feeds F7 names, who signs them, and how often a round lands |
 | `TESTNET.md` | the deployments, newest first, and how to check each: today M5 on a local 0.4 sequencer, then v0.3.0, then the v0.2 public-testnet rehearsal |
 | `RELAYER.md` | running the daemon: configuration, every code it logs, and what to do about each |
-| `IDL.md` | the aggregator's IDL as delivered for LEZ v0.2, which is wrong for v0.3 and 0.4; whether it is regenerated for 0.4 is to be settled with Logos (tracked in Equilibrium's `logos-kanon-dev#98`) |
+| `IDL.md` | the IDLs of the aggregator and both consumers, in Kanon's LEZ 0.4 format since SPEL has no 0.4 support: what they say, what keeps them true, and the `kanon-idl` CLI |
 | `CLI.md` | every `kanon` command, the exit codes they use, and what `--json` promises |
 | `CENTRALISATION.md` | what one operator, one key or one data provider controls, and where to check each claim |
 | `MANIPULATION-ANALYSIS.md` | the `maxAge` recommendation for both modes, and what signer compromise, replay and roster lag can and cannot do |
@@ -368,7 +369,7 @@ wallet and SPEL from source, none of which it then uses. `adr/0028` has the reas
 | `sequencer` | a standalone LEZ sequencer comes up from a prebuilt image, and both modes, the relayer and the CLI run across it (`e2e/`) |
 | `module` | the relayer loads, runs and unloads as a Logos Core module in a headless host |
 | `mini-app` | the dashboard's tests, and the app in the builder's host and in Basecamp |
-| `idl-cli`, `spel-hook` | disabled: they check the v0.2 IDL and extension, frozen while SPEL's place on 0.4 is settled (`logos-kanon-dev#98`) |
+| `spel-hook` | disabled: it checks the v0.2 SPEL extension, frozen while its 0.4 replacement is settled (`logos-kanon-dev#98`) |
 
 `build-test` is the one job whose inputs are not fixed. `verifier-core/src/properties.rs`
 generates them: the threshold, the payload framing and the scale conversion are claims
