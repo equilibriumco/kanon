@@ -18,21 +18,17 @@
 //! job of the conformance test alongside it.
 //!
 //! `aggregator-idl.json` is the adaptor's own IDL, and the one artefact here that
-//! this repository defines. It is generated from the guest program's source by
-//! `aggregator-program`'s `generate-idl` binary rather than written, so it cannot
-//! describe a surface the program does not have, and the tests beside that
-//! generator assert the surface twice over: that the committed artefact is
-//! current, and that the instruction discriminants and argument order it
-//! publishes are the ones the wire codec produces.
+//! this repository defines. It is in Kanon's `kanon-lez-0.4` format, written by
+//! hand, because SPEL, which generated it up to LEZ v0.2, has no 0.4 support.
+//! `kanon-idl-cli` reads it, and the tests there hold it to the program: every
+//! call against `kanon-sdk`'s builder, every type against its Rust type.
 //!
 //! # Published, and how to use it
 //!
-//! `IDL.md` at the repository root is the adaptor IDL's standalone deliverable
-//! (M4-12): where it comes from, what keeps it true, and how to use it --
-//! through `spel-cli`, which reads it and becomes a command line for the program,
-//! and through `kanon`, the operator CLI built on the same instruction enum.
-//! SPEL's typed-client generator is the part that does not work here yet; that
-//! document says why and what would change it.
+//! `IDL.md` at the repository root is the IDL's standalone deliverable (M4-12):
+//! the format, what keeps it true, and how to use it -- through `kanon-idl`,
+//! which reads it and becomes a command line for the program, and through
+//! `kanon`, the operator CLI built on the same message enum.
 #![forbid(unsafe_code)]
 
 use borsh::{BorshDeserialize, BorshSerialize};

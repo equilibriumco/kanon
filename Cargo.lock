@@ -1430,6 +1430,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "kanon-idl-cli"
+version = "0.1.0"
+dependencies = [
+ "aggregator-program",
+ "base64",
+ "borsh",
+ "bs58",
+ "hex",
+ "kanon-idl",
+ "kanon-sdk",
+ "lee_core",
+ "reference-consumer-aggregator-read",
+ "reference-consumer-pull",
+ "serde",
+ "serde_json",
+ "sha2",
+ "verifier-core",
+]
+
+[[package]]
 name = "kanon-methods"
 version = "0.1.0"
 dependencies = [

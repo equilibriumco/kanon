@@ -32,6 +32,9 @@ members = [
   "aggregator-program",
   "kanon-clock",
   "kanon-idl",
+  # The IDL-driven CLI over `kanon-idl`'s artefacts (M4-12), and the parity
+  # tests that hold each IDL to its program.
+  "kanon-idl-cli",
   "kanon-sdk",
   "reference-consumers/aggregator-read",
   "reference-consumers/pull",
