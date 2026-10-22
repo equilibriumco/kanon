@@ -190,12 +190,19 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
   discarded, where LP-0012 asked that they survive a failure, so a refusal's
   only record is its exit code. The sequencer's RPC has no event method;
   only the indexer serves them, and an indexer left at its default
-  `event_filter` keeps none. And the indexer applies blocks only with an
-  external `r0vm` to run and RISC0 dev mode off -- which LEZ's own `Justfile`
-  suggests turning on for it -- whether or not it is built with `prove`;
-  otherwise it indexes a few blocks past a program's deployment and stops,
-  logging nothing. Five local runs, one per combination, and CI's first run
-  of the `events` job, which had no `r0vm`. The image carries one for it.
+  `event_filter` keeps none. And the indexer can stop indexing silently: it
+  indexes a few blocks, then nothing, while the sequencer and Bedrock carry
+  on, and it logs nothing. Without an external `r0vm` it stopped every time
+  (CI's first `events` runs; the image now carries one), and in the local
+  runs with RISC0 dev mode on, which LEZ's own `Justfile` suggests for it. With
+  `r0vm` and dev mode off it still stopped in 3 of 10 CI runs on unchanged
+  code (after 2, 7 and 10 blocks) and in none of 8 local runs, so that is not
+  a fix, and the earlier claim that it was is withdrawn. The cause is open.
+  The one silent wait in its loop is on its stream from Bedrock, which it
+  reads through an HTTP client built with no timeout; the other candidate is
+  Bedrock's immutable tip not advancing. `scripts/lez-sequencer.sh diagnose`
+  tells the two apart, and the `events` job runs it on a failure; the job no
+  longer gates a merge until this is understood.
 - **Awkward, for Logos.** 0.4's guidance is "ask the owner, don't read its
   data", but RFP-019's price account is defined as bytes a consumer reads. On
   0.4 the bytes are an off-chain contract only; on chain a consumer depends on

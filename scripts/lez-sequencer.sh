@@ -767,6 +767,11 @@ bedrock_log_tail() {
 # address, and under `--network host` that is the machine's. The sequencer is
 # bound to loopback. It cannot be put on docker's bridge instead, because its
 # config names Bedrock as `localhost:18080`.
+# The indexer's log filter: `KANON_INDEXER_LOG` when set, so its HTTP client can
+# be logged on its own (`info,reqwest=trace`, for a stall: see `diagnose`)
+# without the sequencer's log growing too; otherwise `RUST_LOG`, then `info`.
+indexer_log() { printf '%s' "${KANON_INDEXER_LOG:-${RUST_LOG:-info}}"; }
+
 indexer_up() {
   local data="$STATE_DIR/home/indexer"
   mkdir -p "$data"
@@ -779,7 +784,7 @@ indexer_up() {
       --volume "$data:$CONTAINER_HOME/indexer" \
       --env RISC0_DEV_MODE=0 \
       --env RISC0_SERVER_PATH=/lez/target/release/r0vm \
-      --env RUST_LOG="${RUST_LOG:-info}" \
+      --env RUST_LOG="$(indexer_log)" \
       --entrypoint /lez/target/release/indexer_service \
       "$(image_ref)" \
       "$CONTAINER_INDEXER_CONFIG" --port "$INDEXER_PORT" --data-dir "$CONTAINER_HOME/indexer")" \
@@ -791,7 +796,7 @@ indexer_up() {
     bin="$dir/target/release/indexer_service"
     [ -x "$bin" ] || die "no indexer binary at $bin; run: $0 build"
     (
-      RISC0_DEV_MODE=0 RUST_LOG="${RUST_LOG:-info}" \
+      RISC0_DEV_MODE=0 RUST_LOG="$(indexer_log)" \
         "$bin" "$dir/lez/indexer/service/configs/debug/indexer_config.json" \
         --port "$INDEXER_PORT" --data-dir "$data" >"$STATE_DIR/indexer.log" 2>&1 &
       printf '%s' "$!" >"$STATE_DIR/indexer.pid"
@@ -1188,6 +1193,62 @@ cmd_logs() {
   fi
 }
 
+# What to read when the indexer stops indexing, which it can do silently (CI's
+# `events` job; adr/unnumbered-M5-00-kanon-on-lez-0-4.md). It indexes only what
+# Bedrock has made immutable, through an HTTP client that sets no timeout, so
+# two samples tell the two candidates apart: if Bedrock's `lib_slot` moves
+# between them while the indexer's tip does not, the indexer is stuck, and its
+# sockets to Bedrock show whether on an open request; if `lib_slot` does not
+# move either, Bedrock stopped finalising -- and the indexer may be stuck too,
+# which its sockets still show. On this single-node stack a slot is about a
+# second and the immutable tip follows it slot by slot (measured: 10 slots in
+# 10 s), so the default 30 s gap is some thirty intervals: a tip that has not
+# moved has stopped, not slowed. The sequencer's height says the chain itself
+# is still producing. Read-only, and safe on a healthy stack.
+cmd_diagnose() {
+  local gap="${2:-30}" round socks
+  case "$gap" in
+    ''|*[!0-9]*) die "diagnose takes a gap in whole seconds, not '$gap'" ;;
+  esac
+  for round in 1 2; do
+    printf '== sample %s at %s\n' "$round" "$(date -u +%FT%TZ)"
+    printf 'bedrock:   %s\n' \
+      "$(curl -fsS -m 5 "http://localhost:$BEDROCK_PORT/cryptarchia/info" 2>/dev/null || echo unreachable)"
+    printf 'sequencer: %s\n' "$(rpc_call getLastBlockId 2>/dev/null || echo unreachable)"
+    printf 'indexer:   %s\n' \
+      "$(curl -fsS -m 5 -X POST "http://127.0.0.1:$INDEXER_PORT" \
+        -H 'content-type: application/json' \
+        -d '{"jsonrpc":"2.0","id":1,"method":"getLastFinalizedBlockId","params":[]}' 2>/dev/null \
+        || echo unreachable)"
+    socks="$(ss -tnpoH "( dport = :$BEDROCK_PORT )" 2>/dev/null | grep indexer || true)"
+    printf 'indexer sockets to bedrock (state, recv-q, send-q, local, peer, process, timer):\n%s\n' \
+      "${socks:-  none}"
+    [ "$round" = 2 ] || sleep "$gap"
+  done
+  # With `KANON_INDEXER_LOG` naming `hyper_util::client::legacy::pool=debug`,
+  # every request to Bedrock logs "reuse idle connection" when it takes the
+  # connection and "pooling idle connection" when its response returns it. A
+  # last line of the first kind, with none of the second after it, is a
+  # request Bedrock never answered.
+  local requests
+  requests="$(indexer_log_text | grep 'client::legacy::pool' \
+    | grep -E 'reuse idle|pooling idle' | tail -6 | sed 's/^/  /' || true)"
+  printf "indexer's last requests to bedrock:\n%s\n" \
+    "${requests:-  none logged; set KANON_INDEXER_LOG}"
+}
+
+# The indexer's log, wherever it is: docker's for a container, else the file.
+indexer_log_text() {
+  local id
+  id="$(cat "$STATE_DIR/indexer.container" 2>/dev/null)" || true
+  if [ "$RUNTIME" = container ] && [ -n "$id" ]; then
+    docker logs "$id" 2>&1
+  else
+    cat "$STATE_DIR/indexer.log" 2>/dev/null
+  fi
+}
+
+
 usage() {
   cat >&2 <<'USAGE'
 usage: scripts/lez-sequencer.sh <command>
@@ -1203,6 +1264,10 @@ usage: scripts/lez-sequencer.sh <command>
   smoke   assert the running sequencer serves RPC and is producing blocks
   stop    stop it and delete the run state
   logs    tail the sequencer log
+  diagnose [SECONDS]
+          when the indexer has stopped: Bedrock's finality, the sequencer's
+          and the indexer's tips, and the indexer's sockets to Bedrock, sampled
+          twice SECONDS apart (default 30)
 
 Both `build` and `fetch` leave a LEZ checkout behind, and `start` needs one
 either way: the debug config is read from it.
@@ -1230,6 +1295,7 @@ environment:
                           Bedrock node.
   KANON_INDEXER_PORT      the indexer's RPC port (default 8779); its URL is
                           written to $KANON_SEQUENCER_STATE/indexer
+  KANON_INDEXER_LOG       the indexer's RUST_LOG (default: RUST_LOG, then info)
 USAGE
   exit 64
 }
@@ -1245,5 +1311,6 @@ case "${1:-}" in
   smoke) cmd_smoke ;;
   stop) cmd_stop ;;
   logs) cmd_logs "$@" ;;
+  diagnose) cmd_diagnose "$@" ;;
   *) usage ;;
 esac
