@@ -767,6 +767,11 @@ bedrock_log_tail() {
 # address, and under `--network host` that is the machine's. The sequencer is
 # bound to loopback. It cannot be put on docker's bridge instead, because its
 # config names Bedrock as `localhost:18080`.
+# The indexer's log filter: `KANON_INDEXER_LOG` when set, so its HTTP client can
+# be logged on its own (`info,reqwest=trace`, for a stall: see `diagnose`)
+# without the sequencer's log growing too; otherwise `RUST_LOG`, then `info`.
+indexer_log() { printf '%s' "${KANON_INDEXER_LOG:-${RUST_LOG:-info}}"; }
+
 indexer_up() {
   local data="$STATE_DIR/home/indexer"
   mkdir -p "$data"
@@ -779,7 +784,7 @@ indexer_up() {
       --volume "$data:$CONTAINER_HOME/indexer" \
       --env RISC0_DEV_MODE=0 \
       --env RISC0_SERVER_PATH=/lez/target/release/r0vm \
-      --env RUST_LOG="${RUST_LOG:-info}" \
+      --env RUST_LOG="$(indexer_log)" \
       --entrypoint /lez/target/release/indexer_service \
       "$(image_ref)" \
       "$CONTAINER_INDEXER_CONFIG" --port "$INDEXER_PORT" --data-dir "$CONTAINER_HOME/indexer")" \
@@ -791,7 +796,7 @@ indexer_up() {
     bin="$dir/target/release/indexer_service"
     [ -x "$bin" ] || die "no indexer binary at $bin; run: $0 build"
     (
-      RISC0_DEV_MODE=0 RUST_LOG="${RUST_LOG:-info}" \
+      RISC0_DEV_MODE=0 RUST_LOG="$(indexer_log)" \
         "$bin" "$dir/lez/indexer/service/configs/debug/indexer_config.json" \
         --port "$INDEXER_PORT" --data-dir "$data" >"$STATE_DIR/indexer.log" 2>&1 &
       printf '%s' "$!" >"$STATE_DIR/indexer.pid"
@@ -1220,6 +1225,27 @@ cmd_diagnose() {
       "${socks:-  none}"
     [ "$round" = 2 ] || sleep "$gap"
   done
+  # With `KANON_INDEXER_LOG` naming `hyper_util::client::legacy::pool=debug`,
+  # every request to Bedrock logs "reuse idle connection" when it takes the
+  # connection and "pooling idle connection" when its response returns it. A
+  # last line of the first kind, with none of the second after it, is a
+  # request Bedrock never answered.
+  local requests
+  requests="$(indexer_log_text | grep 'client::legacy::pool' \
+    | grep -E 'reuse idle|pooling idle' | tail -6 | sed 's/^/  /' || true)"
+  printf "indexer's last requests to bedrock:\n%s\n" \
+    "${requests:-  none logged; set KANON_INDEXER_LOG}"
+}
+
+# The indexer's log, wherever it is: docker's for a container, else the file.
+indexer_log_text() {
+  local id
+  id="$(cat "$STATE_DIR/indexer.container" 2>/dev/null)" || true
+  if [ "$RUNTIME" = container ] && [ -n "$id" ]; then
+    docker logs "$id" 2>&1
+  else
+    cat "$STATE_DIR/indexer.log" 2>/dev/null
+  fi
 }
 
 
@@ -1269,6 +1295,7 @@ environment:
                           Bedrock node.
   KANON_INDEXER_PORT      the indexer's RPC port (default 8779); its URL is
                           written to $KANON_SEQUENCER_STATE/indexer
+  KANON_INDEXER_LOG       the indexer's RUST_LOG (default: RUST_LOG, then info)
 USAGE
   exit 64
 }
