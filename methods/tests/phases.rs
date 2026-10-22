@@ -408,8 +408,8 @@ const PUBLISHED: [(&str, &[u64]); 6] = [
     ("submit, update, 5 signers", &[3_059_690, 17_669]),
     ("submit, update, 3 signers", &[1_849_652, 17_669]),
     ("register a feed", &[16_086, 22_177, 21_564, 10_694]),
-    ("pull settle, 5 signers", &[22_464, 3_065_900, 14_202]),
-    ("aggregator-read settle", &[16_260, 24_396, 12_326, 14_061]),
+    ("pull settle, 5 signers", &[22_466, 3_065_875, 14_202]),
+    ("aggregator-read settle", &[16_263, 24_401, 12_326, 14_064]),
 ];
 
 #[test]

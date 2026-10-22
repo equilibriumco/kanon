@@ -71,6 +71,7 @@
 
 pub mod address;
 pub mod authority;
+pub mod govern;
 pub mod instruction;
 pub mod order;
 pub mod program;

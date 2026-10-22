@@ -36,15 +36,16 @@ members = [
   # tests that hold each IDL to its program.
   "kanon-idl-cli",
   "kanon-sdk",
+  # Kanon's two modes as libraries any LEZ 0.4 program hooks in (U5), and a
+  # program built on both.
+  "kanon-feeds/pull",
+  "kanon-feeds/push",
+  "kanon-feeds/sample",
   "reference-consumers/aggregator-read",
   "reference-consumers/pull",
   "traceability",
 ]
 exclude = [
-  # M5-00: SPEL has no LEZ v0.3 support, and Logos will not add it. The
-  # extensions (U5) stay as built on milestone4 for v0.2 until the v0.4 port.
-  "kanon-spel",
-
   # The measurement workspace, with its own `Cargo.lock` and its own pins.
   "m0",
 
@@ -113,6 +114,8 @@ kanon-sdk = { path = "kanon-sdk", version = "0.1.0" }
 # table.
 reference-consumer-pull = { path = "reference-consumers/pull", version = "0.1.0" }
 reference-consumer-aggregator-read = { path = "reference-consumers/aggregator-read", version = "0.1.0" }
+kanon-feeds-pull = { path = "kanon-feeds/pull", version = "0.1.0" }
+kanon-feeds-push = { path = "kanon-feeds/push", version = "0.1.0" }
 
 # LEZ, at the revision the product is built, tested and deployed against. 0.4 is
 # the actor model on LEZ's `dev` branch, with no tag yet, so this is a `dev`

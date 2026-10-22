@@ -1,0 +1,17 @@
+# Kanon's push mode as a library any LEZ 0.4 program depends on (U5): the
+# authority, a price source per feed, and a read of the aggregator's published
+# price through it, routed by a tag from the program's own handler.
+[package]
+name = "kanon-feeds-push"
+description = "Kanon's push-mode price feeds for any LEZ 0.4 program"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+reference-consumer-aggregator-read.workspace = true
+lee_core.workspace = true
+borsh = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+sha2 = { workspace = true, features = ["std"] }

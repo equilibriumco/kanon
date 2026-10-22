@@ -3,6 +3,7 @@
 //! reach.
 
 use super::*;
+use crate::trust::{FeedTrust, TrustState, MAX_DATA_SERVICE_ID_LEN};
 use lee_core::account::AccountId;
 use pull_lib::{BackendError, ConfigError, DecodeError, VerifyError};
 #[test]

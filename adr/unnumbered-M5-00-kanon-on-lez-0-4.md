@@ -4,11 +4,12 @@
   [M5-00:01](unnumbered-M5-00-kanon-on-lez-v0-3.md); the rest of M5-00:01
   stands.
 - **Milestone**: M5, task M5-00
-- **Requirements**: F1, F5, F6, F8, F9, SEC1, SEC2, U4, U6, U7, P1–P3
+- **Requirements**: F1, F5, F6, F8, F9, SEC1, SEC2, U4, U5, U6, U7, P1–P3
 - **Artefacts**: `aggregator-program/src/program.rs`, `aggregator-program/src/read.rs`,
   `reference-consumers/*/src/program.rs`, the three guests, `kanon-sdk/src/call.rs`,
   each crate's `tests/support/chain.rs`, `methods/tests/phases.rs`,
-  `aggregator-program/src/event.rs`, the three IDLs and `kanon-idl-cli/`
+  `aggregator-program/src/event.rs`, the three IDLs and `kanon-idl-cli/`,
+  `kanon-feeds/`
 
 ## Context
 
@@ -137,8 +138,8 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
     guest runs, so `methods/tests/phases.rs` runs each transaction through
     the executor with every delivery executed on the product ELF in the zkVM,
     and pins each delivery's cycles. A five-signer update is 3,077,359 (v0.3:
-    3,091,165), a pull settlement 3,102,566, an aggregator-read settlement
-    67,043 across four deliveries, a registration 70,521 across four. The
+    3,091,165), a pull settlement 3,102,543, an aggregator-read settlement
+    67,054 across four deliveries, a registration 70,521 across four. The
     gas a submission declares (M5-00:01, decision 12) still covers every
     roster size within a quarter.
 
@@ -171,6 +172,21 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
     tests hold each file to its program, and every one of them was seen to
     fail when the IDL was mutated. That crate is also the IDL-driven CLI
     M4-12 names, `kanon-idl`, in place of `spel`.
+15. **The SPEL extensions become two libraries, `kanon-feeds-pull` and
+    `kanon-feeds-push`** (U5). A 0.4 program is a message handler, so
+    hooking a mode in is a dependency and one `route` call at the top of the
+    handler; each half's messages carry an 8-byte tag
+    (`sha256("kanon::feeds::pull")[..8]`, and `…push`) so the program's own
+    pass through. Each gives the reference consumer's authority and
+    registrations, reused rather than copied. The price is the new part: an
+    actor cannot read the trust's or the source's state, so it asks, and the
+    trust (pull: verify against its roster) or the source (push: have the
+    aggregator assert a bound) answers the asking actor with a `Verified` or
+    `Asserted` carrying the program's own `reply` bytes. `route` accepts an
+    answer only from the feed's trust or source. Two code blocks, 2200 and
+    2300, so a program with both halves can tell which refused. M4-17's
+    `kanon-spel/` and its `spel-hook` job are removed; `kanon-feeds/sample`
+    and its guest are the proof that a program hooks in.
 
 ## Consequences
 

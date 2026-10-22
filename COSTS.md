@@ -21,8 +21,8 @@ the BTC capture, five signers.
 | operation | gas | where it goes |
 | --- | ---: | --- |
 | push update (aggregator) | 3,077,359 | 97.81% signature recovery and keccak256 |
-| pull settlement (consumer verifies) | 3,102,566 | the same verification, in the consumer |
-| push read (the aggregator asserts the price for the consumer) | 67,043 | no verification at all |
+| pull settlement (consumer verifies) | 3,102,543 | the same verification, in the consumer |
+| push read (the aggregator asserts the price for the consumer) | 67,054 | no verification at all |
 | register a feed | 70,521 | |
 | largest submission a feed allows: 12 signers, 32 KiB payload | 7,476,923 | under the 10,000,000 cap |
 
@@ -52,8 +52,8 @@ them and adds ten calls of unknown cost `c` (`[M3-09:01]`):
 | operation | today | c = 0 | c = 1,000 | c = 10,000 |
 | --- | ---: | ---: | ---: | ---: |
 | push update | 3,077,359 | 67,119 (45.8x) | 77,119 (39.9x) | 167,119 (18.4x) |
-| pull settlement | 3,102,566 | 92,326 (33.6x) | 102,326 (30.3x) | 192,326 (16.1x) |
-| push read | 67,043 | 67,043 (1.0x: it verifies nothing) | | |
+| pull settlement | 3,102,543 | 92,303 (33.6x) | 102,303 (30.3x) | 192,303 (16.1x) |
+| push read | 67,054 | 67,054 (1.0x: it verifies nothing) | | |
 
 On LEZ that is a saving in fees, not only in cycles: at `c` = 1,000 a day of
 the relaying above would cost about a fortieth as much. A pull consumer
@@ -126,8 +126,8 @@ BTC capture:
 | submit, update, 5 signers | 3,059,690 + 17,669 | 3,077,359 |
 | submit, update, 3 signers | 1,849,652 + 17,669 | 1,867,321 |
 | register a feed | 16,086 + 22,177 + 21,564 + 10,694 | 70,521 |
-| pull settle, 5 signers | 22,464 + 3,065,900 + 14,202 | 3,102,566 |
-| aggregator-read settle | 16,260 + 24,396 + 12,326 + 14,061 | 67,043 |
+| pull settle, 5 signers | 22,466 + 3,065,875 + 14,202 | 3,102,543 |
+| aggregator-read settle | 16,263 + 24,401 + 12,326 + 14,064 | 67,054 |
 
 What the table says:
 

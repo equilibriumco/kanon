@@ -212,7 +212,7 @@ exists there.
 | `kanon-cli/` | `kanon`: the operator and user command line |
 | `kanon-app/` | the Basecamp mini-app dashboard. Not a cargo crate |
 | `reference-consumers/` | the two reference consumers, one per mode |
-| `kanon-spel/` | the SPEL extensions for both modes, as built for LEZ v0.2; frozen, since SPEL has no v0.3 support and the 0.4 programs are written without it -- whether it is redone for 0.4 is to be settled with Logos (tracked in Equilibrium's `logos-kanon-dev#98`) |
+| `kanon-feeds/` | both modes as libraries any LEZ 0.4 program hooks in (U5), and a sample program built on them; `kanon-feeds/README.md` says how |
 | `examples/` | runnable examples for the documented developer journeys |
 | `traceability/` | the RFP-020 requirement matrix and the check that keeps it true |
 | `e2e/` | the end-to-end tests against a standalone sequencer. A workspace of its own, see below |
@@ -369,7 +369,6 @@ wallet and SPEL from source, none of which it then uses. `adr/0028` has the reas
 | `sequencer` | a standalone LEZ sequencer comes up from a prebuilt image, and both modes, the relayer and the CLI run across it (`e2e/`) |
 | `module` | the relayer loads, runs and unloads as a Logos Core module in a headless host |
 | `mini-app` | the dashboard's tests, and the app in the builder's host and in Basecamp |
-| `spel-hook` | disabled: it checks the v0.2 SPEL extension, frozen while its 0.4 replacement is settled (`logos-kanon-dev#98`) |
 
 `build-test` is the one job whose inputs are not fixed. `verifier-core/src/properties.rs`
 generates them: the threshold, the payload framing and the scale conversion are claims
