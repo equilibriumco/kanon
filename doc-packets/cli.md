@@ -45,9 +45,9 @@ binary, and the exit codes to `CLI.md`.
     and `kanon roster`, whether the signers a gateway serves are the feed's
     roster.
   - **The operator scripts**: `fund-from-bedrock.py` funds an account, since
-    LEZ's testnets have had no faucet; `fee-ledger.py` records what relaying costs; and
-    `monthly-report.py` fills the monthly operating report from both watches
-    and the ledger.
+    LEZ's testnets have had no faucet; `fee-ledger.py` records what relaying
+    costs; and `monthly-report.py` fills the monthly operating report from both
+    watches and the ledger.
 
 ### 2. Scope
 
@@ -382,6 +382,8 @@ hour. `RUNBOOK.md` says what to do when either fires.
 | `KANON_PROGRAM_ID` | `kanon` | the aggregator's program id: its header account, hex | `63c1e7f6…f9e600` |
 | `KANON_KEY_FILE` | `kanon` | the signing key, 64 hex, readable by its owner only | `./admin.key` |
 | `KANON_GAS_LIMIT` | `kanon` | overrides the gas a command declares | unset |
+| `KANON_SEQUENCER_RUNTIME` | `scripts/lez-sequencer.sh` | `container` (default) runs the sequencer from its image; `host` runs it as a host process, where there is no Docker, after `build` | `host` |
+| `KANON_SEQUENCER_MODE` | `scripts/lez-sequencer.sh` | `standalone` (default): the sequencer alone; `indexed`: with LEZ's single-node Bedrock and indexer, for reading events back | `standalone` |
 | `KANON_GENESIS_ADMIN` | the guest build | the account id that may run `kanon init` | `5b0e…b392` |
 | `LEE_WALLET_HOME_DIR` | LEZ `wallet` | the wallet's config and keys | `./wallet-home` |
 | `LEE_WALLET_PASSWORD` | LEZ `wallet` | the password its key store is encrypted with; read from here or a TTY | |
