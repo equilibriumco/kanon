@@ -49,7 +49,8 @@ ones quoted here to it.
 - **Runtime target:** local (a standalone LEZ 0.4 sequencer), until a 0.4
   testnet carries the deployment.
 - **Prerequisites:** `cli.md`'s, and a feed registered and published as its
-  steps 1 to 6 leave one.
+  steps 1 to 6 leave one. The capture below is a separate run of those steps,
+  so its program id is not the one `cli.md` shows.
 
 ### 3. Happy path
 
