@@ -304,9 +304,10 @@ async fn a_stop_during_the_back_off_does_not_wait_it_out() {
     // near t=0, and the back-off starts there rather than after a heartbeat --
     // the second correction Copilot made on #82, against a comment that still
     // described the old lifecycle. A five-second first delay, jittered down to no
-    // less than 3750 ms, means a stop at 200 ms is inside it by construction
-    // rather than by arithmetic.
-    let dead = fake_gateway::dead_url().await;
+    // less than 3750 ms, means a stop at 500 ms is inside it by construction
+    // rather than by arithmetic, with room on a loaded runner for the first
+    // round to have failed before it.
+    let dead = fake_gateway::dead_url();
     let relayer = Relayer::new(timed_config(
         std::slice::from_ref(&dead),
         6_000,
@@ -317,7 +318,7 @@ async fn a_stop_during_the_back_off_does_not_wait_it_out() {
     let started = std::time::Instant::now();
     let outcome = relayer
         .run(async {
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
         })
         .await;
     let elapsed = started.elapsed();
@@ -328,7 +329,7 @@ async fn a_stop_during_the_back_off_does_not_wait_it_out() {
         "the round should have failed against a dead gateway"
     );
     assert!(
-        elapsed < Duration::from_millis(1_000),
+        elapsed < Duration::from_millis(1_500),
         "the stop took {elapsed:?}, so it waited out a back-off of at least 3750 ms \
          instead of being honoured during it"
     );
@@ -463,7 +464,7 @@ async fn a_restart_inherits_nothing_from_the_run_before_it() {
     // The second run has to reach an attempt, or the assertion is vacuous --
     // `failures` would be zero simply because nothing had happened yet. Copilot
     // on #82.
-    let dead = fake_gateway::dead_url().await;
+    let dead = fake_gateway::dead_url();
     let config = timed_config(
         std::slice::from_ref(&dead),
         400,

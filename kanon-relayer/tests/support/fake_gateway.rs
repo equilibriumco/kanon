@@ -116,13 +116,21 @@ where
     FakeGateway { url, task, served }
 }
 
-/// A port that was bound and released, so nothing is listening.
-pub async fn dead_url() -> String {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
+/// A port nothing listens on, which refuses every connection at once.
+///
+/// Bound and never listened on, and held for the rest of the test process.
+/// A port bound and released was free for the next test to bind, and tests in
+/// one binary run in parallel: a fake gateway serving real packages could be
+/// handed it and answer, and a round meant to fail would succeed
+/// (`a_stop_during_the_back_off_does_not_wait_it_out`, once in CI).
+pub fn dead_url() -> String {
+    let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
+    socket
+        .bind("127.0.0.1:0".parse().expect("an address"))
         .expect("a loopback port");
-    let addr = listener.local_addr().expect("the bound address");
-    drop(listener);
+    let addr = socket.local_addr().expect("the bound address");
+    // Leaked on purpose: closing it would release the port.
+    std::mem::forget(socket);
     format!("http://{addr}")
 }
 
