@@ -75,7 +75,7 @@ async fn one_round(relayer: &Relayer) {
 // round has to happen on the thread that installed it.
 #[tokio::test(flavor = "current_thread")]
 async fn a_round_whose_gateway_is_down_logs_why_with_the_gateway_in_its_own_field() {
-    let dead = fake_gateway::dead_url().await;
+    let dead = fake_gateway::dead_url();
     let chain = fake_sequencer::at(1_800_000_000_000).await;
     let relayer = relayer(&dead, &chain.url);
 

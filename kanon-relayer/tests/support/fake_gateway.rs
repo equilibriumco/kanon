@@ -7,7 +7,7 @@
 #![allow(dead_code)] // Each suite drives a different subset of the misbehaviour.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -116,14 +116,38 @@ where
     FakeGateway { url, task, served }
 }
 
-/// A port that was bound and released, so nothing is listening.
-pub async fn dead_url() -> String {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("a loopback port");
-    let addr = listener.local_addr().expect("the bound address");
-    drop(listener);
-    format!("http://{addr}")
+/// A port nothing listens on, which refuses every connection at once.
+///
+/// Bound and never listened on, and held for the rest of the test process.
+/// A port bound and released was free for the next test to bind, and tests in
+/// one binary run in parallel: a fake gateway serving real packages could be
+/// handed it and answer, and a round meant to fail would succeed
+/// (`a_stop_during_the_back_off_does_not_wait_it_out`, once in CI). Bound and
+/// not listening is the version that does both: a listener that never accepts
+/// would let the kernel complete the handshake into its backlog, and a round
+/// against it would hang until its timeout rather than fail at once.
+///
+/// One port for every caller in a process, since all of them want the same
+/// thing, and one socket held rather than one per call.
+pub fn dead_url() -> String {
+    static DEAD: OnceLock<String> = OnceLock::new();
+    DEAD.get_or_init(|| {
+        let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
+        // What keeps the port ours: `SO_REUSEADDR` stays off, as `new_v4`
+        // leaves it. Linux lets a second socket bind a port when both set it
+        // and the holder is not listening -- which this one never is -- and
+        // the other fixtures bind through `TcpListener`, which sets it. So
+        // `socket.set_reuseaddr(true)` here would quietly bring back the flake
+        // this fixture exists to prevent, and no test would fail to say so.
+        socket
+            .bind("127.0.0.1:0".parse().expect("an address"))
+            .expect("a loopback port");
+        let addr = socket.local_addr().expect("the bound address");
+        // Leaked on purpose: closing it would release the port.
+        std::mem::forget(socket);
+        format!("http://{addr}")
+    })
+    .clone()
 }
 
 /// A listener that accepts and then never writes a response.
