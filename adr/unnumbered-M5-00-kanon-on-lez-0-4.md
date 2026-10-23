@@ -213,12 +213,14 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
   runs with RISC0 dev mode on, which LEZ's own `Justfile` suggests for it. With
   `r0vm` and dev mode off it still stopped in 3 of 10 CI runs on unchanged
   code (after 2, 7 and 10 blocks) and in none of 8 local runs, so that is not
-  a fix, and the earlier claim that it was is withdrawn. The cause is open.
-  The one silent wait in its loop is on its stream from Bedrock, which it
-  reads through an HTTP client built with no timeout; the other candidate is
-  Bedrock's immutable tip not advancing. `scripts/lez-sequencer.sh diagnose`
-  tells the two apart, and the `events` job runs it on a failure; the job no
-  longer gates a merge until this is understood.
+  a fix, and the earlier claim that it was is withdrawn. The cause is open
+  (`logos-kanon-dev#133`). Two stalls diagnosed in CI rule out two
+  candidates: Bedrock kept finalising, and the indexer was not hung on a
+  request -- it kept polling Bedrock and every request was answered, having
+  indexed block 1 and nothing after. What is left is whether the sequencer's
+  later blocks reached its channel on Bedrock at all, which
+  `scripts/lez-sequencer.sh diagnose` now reports; the `events` job runs it on
+  a failure, and no longer gates a merge until this is understood.
 - **Awkward, for Logos.** 0.4's guidance is "ask the owner, don't read its
   data", but RFP-019's price account is defined as bytes a consumer reads. On
   0.4 the bytes are an off-chain contract only; on chain a consumer depends on

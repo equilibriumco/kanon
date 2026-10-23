@@ -125,6 +125,9 @@ readonly MODE="${KANON_SEQUENCER_MODE:-standalone}"
 # Fixed by LEZ's debug configs: the sequencer's and the indexer's
 # `bedrock_config` both name `localhost:18080`, and Bedrock's own listens there.
 readonly BEDROCK_PORT=18080
+# The channel the debug configs post the sequencer's blocks to, and the indexer
+# reads them from: both LEZ configs name it.
+readonly CHANNEL_ID=0101010101010101010101010101010101010101010101010101010101010101
 # The devnet makes a block every two seconds or so (1 s slots, activation 1/2),
 # so a minute without one is a stall, not bad luck.
 readonly BEDROCK_BLOCK_TIMEOUT=60
@@ -1194,13 +1197,17 @@ cmd_logs() {
 }
 
 # What to read when the indexer stops indexing, which it can do silently (CI's
-# `events` job; adr/unnumbered-M5-00-kanon-on-lez-0-4.md). It indexes only what
-# Bedrock has made immutable, through an HTTP client that sets no timeout, so
-# two samples tell the two candidates apart: if Bedrock's `lib_slot` moves
-# between them while the indexer's tip does not, the indexer is stuck, and its
-# sockets to Bedrock show whether on an open request; if `lib_slot` does not
-# move either, Bedrock stopped finalising -- and the indexer may be stuck too,
-# which its sockets still show. On this single-node stack a slot is about a
+# `events` job; logos-kanon-dev#133). It indexes the sequencer's blocks from its
+# channel on Bedrock, below Bedrock's immutable tip, so two samples tell the
+# candidates apart. If `lib_slot` does not move, Bedrock stopped finalising.
+# If the channel's `tip_message` does not move while the sequencer keeps
+# publishing -- each block goes out "on pin" the tip it expects -- the
+# sequencer's blocks are not landing on Bedrock, and the indexer has nothing
+# new to find. If both move and the indexer's tip does not, the indexer is
+# stuck; its sockets, and its last requests below, show whether waiting on
+# Bedrock. (The first CI diagnosis ruled out finality; the second, with the
+# requests logged, showed the indexer polling and answered, block 1 indexed
+# and nothing after.) On this single-node stack a slot is about a
 # second and the immutable tip follows it slot by slot (measured: 10 slots in
 # 10 s), so the default 30 s gap is some thirty intervals: a tip that has not
 # moved has stopped, not slowed. The sequencer's height says the chain itself
@@ -1214,6 +1221,9 @@ cmd_diagnose() {
     printf '== sample %s at %s\n' "$round" "$(date -u +%FT%TZ)"
     printf 'bedrock:   %s\n' \
       "$(curl -fsS -m 5 "http://localhost:$BEDROCK_PORT/cryptarchia/info" 2>/dev/null || echo unreachable)"
+    printf 'channel:   %s\n' \
+      "$(curl -fsS -m 5 "http://localhost:$BEDROCK_PORT/channel/$CHANNEL_ID" 2>/dev/null \
+        | grep -o '"tip_message":"[0-9a-f]*"\|"tip_slot":[0-9]*' | tr '\n' ' ' || echo unreachable)"
     printf 'sequencer: %s\n' "$(rpc_call getLastBlockId 2>/dev/null || echo unreachable)"
     printf 'indexer:   %s\n' \
       "$(curl -fsS -m 5 -X POST "http://127.0.0.1:$INDEXER_PORT" \
@@ -1235,6 +1245,24 @@ cmd_diagnose() {
     | grep -E 'reuse idle|pooling idle' | tail -6 | sed 's/^/  /' || true)"
   printf "indexer's last requests to bedrock:\n%s\n" \
     "${requests:-  none logged; set KANON_INDEXER_LOG}"
+  # The pin each block was published on is the channel tip the sequencer
+  # expected; one that stops changing while blocks keep going out is a channel
+  # Bedrock is no longer extending.
+  local published
+  published="$(sequencer_log_text | grep -o 'Publishing block [0-9]* on pin [0-9a-f]*' \
+    | tail -8 | sed 's/^/  /' || true)"
+  printf "sequencer's last blocks published to bedrock:\n%s\n" "${published:-  none logged}"
+}
+
+# The sequencer's whole log, wherever it is, for `diagnose` to search.
+sequencer_log_text() {
+  local id
+  id="$(started_container)" || true
+  if [ "$RUNTIME" = container ] && [ -n "$id" ] && docker inspect "$id" >/dev/null 2>&1; then
+    docker logs "$id" 2>&1
+  else
+    cat "$STATE_DIR/sequencer.log" 2>/dev/null
+  fi
 }
 
 # The indexer's log, wherever it is: docker's for a container, else the file.
