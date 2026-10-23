@@ -5,13 +5,14 @@ Doc packet for logos-co/logos-docs, `resources/templates/doc-packet.md`
 (M5-04, RFP-020 Supportability 5). Filed there as an issue labelled
 `type:journey`; this copy is the source.
 
-The happy path's output was captured on 2026-10-01 against a local LEZ v0.3
-sequencer with a feed deployed and published as `cli.md` describes.
+The happy path's output was captured on 2026-10-22 against a local LEZ 0.4
+sequencer (`dev` at `f6afdd28`, standalone) with a feed deployed and published
+as `cli.md` describes, from the commit under *Scope*.
 
-The repository commit under *Scope* is the code the commands were checked
-against (`kanon-cli/tests/operator_doc.rs` holds them to the binary); the
-outputs were captured on its ancestors the same day. The cost
-figures are `COSTS.md`'s v0.3 phase table, asserted by `methods/tests/phases.rs`.
+`kanon-cli/tests/operator_doc.rs` holds the `kanon` invocations to the binary.
+The cost figures are `COSTS.md`'s 0.4 phase table, asserted by
+`methods/tests/phases.rs`, and `traceability/tests/cost_quotes.rs` holds the
+ones quoted here to it.
 -->
 
 ## Minimum required information
@@ -35,15 +36,21 @@ figures are `COSTS.md`'s v0.3 phase table, asserted by `methods/tests/phases.rs`
   - **The reference consumers**, `reference-consumers/aggregator-read` (push)
     and `reference-consumers/pull`, are two programs holding the same limit
     order, one per mode. They are the pattern to copy.
+  - **`kanon-feeds-pull` and `kanon-feeds-push`** give a program of your own
+    either mode without copying: the reference consumers' authority and feed
+    registrations, and a price, behind one `route` call in its handler
+    (`kanon-feeds/README.md`).
 
 ### 2. Scope
 
 - **Repositories:** `https://github.com/equilibriumco/logos-kanon-dev` at
-  `70478204aeb7` -- **private today**; and LEZ at `v0.3.0`, as `cli.md` says.
-- **Runtime target:** local (a standalone LEZ v0.3 sequencer), until the
-  testnet deployment.
+  `aedf72bf5ee6` -- **private today**; and LEZ on `dev` at `f6afdd28` (0.4),
+  as `cli.md` says.
+- **Runtime target:** local (a standalone LEZ 0.4 sequencer), until a 0.4
+  testnet carries the deployment.
 - **Prerequisites:** `cli.md`'s, and a feed registered and published as its
-  steps 1 to 6 leave one.
+  steps 1 to 6 leave one. The capture below is a separate run of those steps,
+  so its program id is not the one `cli.md` shows.
 
 ### 3. Happy path
 
@@ -55,13 +62,13 @@ payload and verify it against the same registration.
 ```sh
 cargo run --manifest-path examples/read-a-price/Cargo.toml -- \
   http://127.0.0.1:3055 \
-  b47fe5292f5684d3808dcd9729d8fc439a4061be3b41571f0c7b3e6c31d29267 \
+  d53a16baf7b8a7bbf413aaaaf654c1805a844873ef4e1a8fc15c2a7fc262b5c2 \
   BTC https://oracle-gateway-1.a.redstone.finance
 ```
 
 ```
-push  83862.21639921 at 1790852880000 ms
-pull  83847.65407305 at 1790852910000 ms, 5 signers
+push  81985.4449229 at 1792665200000 ms
+pull  81985.60750058 at 1792665230000 ms, 5 signers
 ```
 
 Push answers what the aggregator last published. Pull answers what RedStone
@@ -97,6 +104,10 @@ cargo test --manifest-path e2e/Cargo.toml --test pull_consumer_e2e
 test the_pull_path_verifies_and_settles_across_a_real_sequencer ... ok
 ```
 
+To give a program of your own either mode, depend on `kanon-feeds-pull` or
+`kanon-feeds-push` and route its messages first; `kanon-feeds/README.md` walks
+through it, and `kanon-feeds/sample` is a program built on both.
+
 ### 4. Verification
 
 - **Success command:** the `read-a-price` run in step 1.
@@ -104,12 +115,12 @@ test the_pull_path_verifies_and_settles_across_a_real_sequencer ... ok
   feed's decimals, and exit 0. A mode that refuses prints a `refused:` line
   naming the cause in the SDK's own terms, and the run exits 1: `Stale` when
   the published price is older than the feed's window, which means nothing has
-  pushed recently; `Unavailable` when nothing ever has. Captured, a few hours
-  after the last publication:
+  pushed recently; `Unavailable` when nothing ever has. Captured just past the
+  feed's fifteen-minute window, with no relayer running:
 
   ```
-  push  refused: Stale { timestamp_ms: 1790852880000, now_ms: 1790887141542 }
-  pull  84679.02215904 at 1790887140000 ms, 5 signers
+  push  refused: Stale { timestamp_ms: 1792665200000, now_ms: 1792666106531 }
+  pull  81965.1016095 at 1792666100000 ms, 5 signers
   Error: "a mode refused; see the line above"
   ```
 
@@ -146,14 +157,15 @@ takes them from an account it owns and governs itself, never from the payload.
    includes it, charges what it ran, and applies nothing. Fetch closer to
    sending.
 
-Out of scope: rosters over twelve signers, and the SPEL extensions that add
-either mode's instructions to a program. SPEL does not support LEZ 0.4 yet.
+Out of scope: rosters over twelve signers. SPEL, which carried the modes as
+extensions up to LEZ v0.2, does not support 0.4; `kanon-feeds` replaces those
+extensions.
 
 ### 7. Additional context
 
 - **Existing docs or specs:** `README.md` (*Using Kanon*, step 7),
-  `reference-consumers/*/src/program.rs`, `COSTS.md`,
-  `MANIPULATION-ANALYSIS.md`, ADR M5-00:02.
+  `reference-consumers/*/src/program.rs`, `kanon-feeds/README.md`, `IDL.md`,
+  `COSTS.md`, `MANIPULATION-ANALYSIS.md`, ADR M5-00:02.
 - **Estimated time to complete:** minutes once `cli.md`'s chain is up.
 - **Security notes:** a consumer that takes its roster or its pair from the
   transaction rather than from state it controls verifies nothing: the payload
