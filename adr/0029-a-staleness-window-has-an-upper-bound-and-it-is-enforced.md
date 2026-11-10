@@ -77,7 +77,7 @@ default changed. Keeping them apart matters because the first is not open to rev
 the second is.
 
 **A feed may still be as strict as it likes.** The ceiling constrains one direction
-only. A live feed belongs well under this bound, and nothing here argues for
+only. A production feed belongs well under this bound, and nothing here argues for
 running at fifteen minutes.
 
 ## Consequences
