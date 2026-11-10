@@ -21,8 +21,9 @@ The claims are listed first, each with where to check it. The reasoning follows.
 In push mode the account a consumer reads is written by one signer: the
 operator's. Nothing in the program lets a second party correct it, and nothing
 lets a consumer tell a price the operator chose not to submit from one that did
-not exist. **Liveness is entirely the operator's**, which is what the SLA is for
-and why the relayer's logs are a deliverable rather than a convenience.
+not exist. **Liveness is entirely the operator's**, which is what an operator's
+SLA would be for and why the relayer's logs are a deliverable rather than a
+convenience.
 
 What the operator cannot do is invent a price. A submission carries RedStone's
 signatures and the program verifies them against the registered signer set before

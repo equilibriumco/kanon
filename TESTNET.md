@@ -2,6 +2,11 @@
 
 What is deployed, where, and how to check it without trusting this file.
 
+Every deployment recorded here is on a test network -- a local sequencer or a
+public testnet -- and is a demonstration, not a service. The code is unaudited
+(README, *Status and disclaimer*), none of these is a production deployment, and
+operating one is outside the scope of the work delivered here.
+
 ## M5: LEZ 0.4, on a local sequencer
 
 M5 runs on LEZ 0.4, `dev` at `f6afdd28`, the revision every product lockfile
@@ -253,7 +258,8 @@ run it.** Every step is idempotent, so a re-run continues rather than repeats.
 and `PauseFeed` and `DeregisterFeed` are reachable the same way. This registration
 is therefore **reproducible rather than custodial**: it demonstrates that the
 adaptor deploys, proves and executes on a chain we do not control. It is not a
-production registration, and the operated deployment is M5's (S1, M5-01, M5-02).
+production registration, and the deployment exercised end to end is M5's
+(S1, M5-01, M5-02).
 
 Replacing the key is a **redeploy, not a migration**: the guest compiles the admin
 account id in as `KANON_GENESIS_ADMIN`, so a different key means a different image

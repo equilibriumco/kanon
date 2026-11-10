@@ -1,4 +1,4 @@
-# Manipulation analysis, and the minimum `maxAge` to run in production
+# Manipulation analysis, and the minimum `maxAge` a deployment should enforce
 
 SEC3 asks for two things. The first is a minimum recommended `maxAge`, documented
 for both modes. The second is a manipulation analysis that covers signer

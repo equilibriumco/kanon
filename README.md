@@ -1,6 +1,8 @@
 # Kanon: RedStone oracle adaptor for LEZ
 
-RFP-020. Built by Equilibrium for Logos. Dual licensed MIT and Apache-2.0.
+Built by Equilibrium Engineering Oy under the Logos RFP Program, RFP-020. Dual
+licensed MIT and Apache-2.0. **Unaudited; not for production use** -- see
+*Status and disclaimer* below.
 
 Two ways for a LEZ program to use a RedStone price:
 
@@ -19,6 +21,35 @@ operation costs is `COSTS.md`. `TRACEABILITY.md` maps every RFP-020 requirement
 to the code and the tests behind it.
 
 The M0 measurement report is `m0/M0-report.pdf`, with its harnesses under `m0/`.
+
+## Status and disclaimer
+
+**Unaudited software -- not for production use.** This adaptor was developed
+under the Logos RFP Program (RFP-020) and is provided as open-source software
+under the MIT and Apache-2.0 licences, WITHOUT WARRANTY OF ANY KIND. It has not
+undergone an independent security audit. Do not deploy it on any mainnet or
+production network, or use it with assets of value, without your own
+independent security audit and testing.
+
+Anyone who deploys, hosts, operates or uses this software, or any service based
+on it, does so entirely at their own risk and on their own legal and regulatory
+responsibility. This project is developed and published independently by
+Equilibrium Engineering Oy. It is not developed, operated, endorsed, audited or
+certified by Logos Collective Association, which assumes no responsibility for
+it. Operating the RedStone relayer requires acceptance of the RedStone Terms of
+Use by the party running the relayer.
+
+The work delivered here is development and testnet work, and operating a
+deployment is outside its scope. Every chain this repository runs against is a
+local or public test network, `TESTNET.md` records which, and `kanon-relayer` is
+a program it builds and tests rather than a service it provides. Whoever runs
+one is its operator; where RFP-020's *Servicing and SLA* section is referred to,
+it describes what such an operator would undertake, not something undertaken
+here.
+
+`SECURITY.md` is how to report a vulnerability, and `AUDIT.md` is where an
+auditor starts: the on-chain scope, the invariants and the tests behind them,
+and the weaknesses listed as accepted.
 
 ## Using Kanon
 
@@ -188,11 +219,16 @@ carry.
 ### Where it is deployed
 
 On a local LEZ 0.4 sequencer, for M5: `TESTNET.md` records the deployment,
-its addresses, and the relayer operating it, and keeps the v0.3.0 one before it.
-The public testnet still runs v0.3.1, so the public deployment waits for a 0.4
-testnet (`TESTNET.md` has Logos's target date). `TESTNET.md`
-also keeps the 2026-09-11 deployment on the v0.2 testnet, which no longer
-exists there.
+its addresses, and the relayer run against it for the test, and keeps the
+v0.3.0 one before it. The public testnet still runs v0.3.1, so the public
+deployment waits for a 0.4 testnet (`TESTNET.md` has Logos's target date).
+`TESTNET.md` also keeps the 2026-09-11 deployment on the v0.2 testnet, which no
+longer exists there.
+
+Every one of them is a test deployment on a test network, made to demonstrate
+the adaptor and then left where it stands. None is operated as a service, and
+running a relayer or any other infrastructure is outside the scope of the work
+delivered here.
 
 ## Layout
 
@@ -229,6 +265,7 @@ exists there.
 | `CENTRALISATION.md` | what one operator, one key or one data provider controls, and where to check each claim |
 | `MANIPULATION-ANALYSIS.md` | the `maxAge` recommendation for both modes, and what signer compromise, replay and roster lag can and cannot do |
 | `AUDIT.md` | where an audit starts: the on-chain scope, what must hold and the tests that hold it, the weaknesses already accepted, and the bundle |
+| `SECURITY.md` | the security policy: how to report a vulnerability privately, and what this repository does and does not undertake about one |
 | `deny.toml` | the licence gate: an allowlist, enforced in CI over every workspace |
 | `scaffold.toml` | what the `lgs` toolchain needs to see a project here; the pins are checked against `Cargo.lock` in CI |
 | `shell.nix` | dev shell: host Rust toolchain and the build prerequisites |
@@ -384,7 +421,9 @@ PROPTEST_CASES=20000 cargo test --release -p verifier-core properties  # a soak,
 ## Licensing
 
 Dual MIT and Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`), with third-party
-components and the RedStone boundary recorded in `NOTICE`.
+components and the RedStone boundary recorded in `NOTICE`. Both licences
+disclaim warranty, and *Status and disclaimer* above says what that means for a
+deployment: the code is unaudited and is not for production use.
 
 RFP-020's open-source requirement makes this a constraint rather than a preference,
 so it is enforced rather than asserted: `deny.toml` is an allowlist and

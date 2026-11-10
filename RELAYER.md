@@ -3,6 +3,12 @@
 M4-09. What an operator does, what healthy looks like, and what every line it
 logs means.
 
+This repository builds and tests the daemon; running one is outside the scope of
+the work delivered here. Whoever runs it is its operator, at their own risk and
+on their own legal and regulatory responsibility, and accepts the RedStone Terms
+of Use by consuming RedStone's gateways through it. The code is unaudited and
+not for production use -- README, *Status and disclaimer*.
+
 ## What it does, and what it does not
 
 **It fetches signed RedStone packages from the DDL gateways, reconstructs the
