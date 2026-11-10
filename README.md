@@ -39,10 +39,13 @@ certified by Logos Collective Association, which assumes no responsibility for
 it. Operating the RedStone relayer requires acceptance of the RedStone Terms of
 Use by the party running the relayer.
 
-The work delivered here is development and testnet work. No deployment in this
-repository is operated as a service: every chain it runs against is a local or
-public test network, `TESTNET.md` records which, and `kanon-relayer` is a
-program this repository tests rather than one it runs for anyone.
+The work delivered here is development and testnet work, and operating a
+deployment is outside its scope. Every chain this repository runs against is a
+local or public test network, `TESTNET.md` records which, and `kanon-relayer` is
+a program it builds and tests rather than a service it provides. Whoever runs
+one is its operator; where RFP-020's *Servicing and SLA* section is referred to,
+it describes what such an operator would undertake, not something undertaken
+here.
 
 `SECURITY.md` is how to report a vulnerability, and `AUDIT.md` is where an
 auditor starts: the on-chain scope, the invariants and the tests behind them,
@@ -224,7 +227,8 @@ longer exists there.
 
 Every one of them is a test deployment on a test network, made to demonstrate
 the adaptor and then left where it stands. None is operated as a service, and
-nothing here runs a relayer or any other infrastructure on anyone's behalf.
+running a relayer or any other infrastructure is outside the scope of the work
+delivered here.
 
 ## Layout
 

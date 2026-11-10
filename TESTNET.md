@@ -4,8 +4,8 @@ What is deployed, where, and how to check it without trusting this file.
 
 Every deployment recorded here is on a test network -- a local sequencer or a
 public testnet -- and is a demonstration, not a service. The code is unaudited
-(README, *Status and disclaimer*); none of it is operated for anyone, and
-nothing here is a production deployment.
+(README, *Status and disclaimer*), none of these is a production deployment, and
+operating one is outside the scope of the work delivered here.
 
 ## M5: LEZ 0.4, on a local sequencer
 

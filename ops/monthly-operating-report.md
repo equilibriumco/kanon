@@ -1,7 +1,9 @@
 # Kanon operating report, {{month}}
 
-The month's servicing of the five day-one feeds on {{network}}, for Logos
-(RFP-020 *Servicing and SLA*). The measured sections are filled by
+The template an operator fills for a month's servicing of the five day-one feeds
+on {{network}}, in the shape RFP-020's *Servicing and SLA* section describes.
+Filing it is the operator's, and this repository provides the template rather
+than the service. The measured sections are filled by
 `scripts/monthly-report.py` from the operator's own logs; the others are the
 operator's to write. Nothing below the measured sections is generated.
 
