@@ -793,9 +793,9 @@ guest ELF is what the counts measure.
   that contention only ever adds time. Any delta smaller than the stated spread
   should be read as zero, which is why software keccak's cost is described as
   approximately nothing rather than as a negative number.
-- **Proving hardware differs from production.** Absolute times come from consumer
-  and general-purpose server CPUs plus one 6 GiB consumer GPU, none of which is a
-  proving host. Cycle counts, segment counts, and proof sizes are
+- **Proving hardware differs from a dedicated proving host.** Absolute times
+  come from consumer and general-purpose server CPUs plus one 6 GiB consumer
+  GPU, none of which is a proving host. Cycle counts, segment counts, and proof sizes are
   hardware-independent and reproduced byte-identically across three machines, so
   those transfer; times do not. The keccak-accelerator conclusion is safe against
   this because its decisive evidence, the 223 KB proof-size penalty, is

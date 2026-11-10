@@ -7,6 +7,11 @@ exit codes, paying for submissions), `CLI.md` is every `kanon` command,
 `CENTRALISATION.md` is what each key controls. Every `kanon` invocation here is
 held to the binary by `kanon-cli/tests/operator_doc.rs`.
 
+The operator is whoever chooses to run a deployment, not this repository, which
+runs none. The code is unaudited and not for production use (README, *Status
+and disclaimer*); what follows describes the operations a deployment needs, on
+a test network, and not a service anyone here provides.
+
 Throughout:
 
 ```sh

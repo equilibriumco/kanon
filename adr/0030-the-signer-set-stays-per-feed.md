@@ -45,7 +45,7 @@ The cost of being wrong is not symmetric. Per-feed sets that turn out to be iden
 waste four copies of five addresses and four admin transactions. A global set that turns
 out to be wrong cannot represent the estate at all, and the repair is a migration of the
 account layout with feeds already registered against it — reached by the same route in
-either case, since finding out means a feed's set diverging in production.
+either case, since finding out means a feed's set diverging on a live chain.
 
 ## Decision
 
