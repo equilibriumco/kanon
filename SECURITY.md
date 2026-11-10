@@ -5,7 +5,7 @@ not intended for production use without an independent security audit.
 
 ## Reporting a vulnerability
 
-Report suspected vulnerabilities privately to [security contact TBD]. Do not
+Report suspected vulnerabilities privately to <security@equilibrium.co>. Do not
 open public issues for security reports.
 
 We aim to acknowledge reports within five business days. As an open-source
