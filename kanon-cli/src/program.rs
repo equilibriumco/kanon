@@ -12,7 +12,6 @@
 //! build --release --locked -p kanon-methods` prints the same eight words as
 //! `AGGREGATOR_ID`.
 
-use borsh::BorshDeserialize as _;
 use lee_core::program::{ProgramHeader, PROGRAM_LOADER_ACCOUNT_ID};
 
 use crate::chain::{Endpoint, TIMEOUT};
@@ -59,9 +58,12 @@ pub async fn run(endpoint: &Endpoint, json: bool) -> Result<(), Failure> {
                 hex(program.value())
             ))
         })?;
-    let header = ProgramHeader::try_from_slice(&data).map_err(|error| {
+    // Since LEZ v0.4.0-rc3 (#943) the loader's state is a tagged `LoaderEntry`,
+    // so a segment can never be read as a header; decode it through the
+    // loader's own reader rather than as a bare `ProgramHeader`.
+    let header = ProgramHeader::from_loader_actor_state(&data).ok_or_else(|| {
         Failure::Refused(format!(
-            "the loader's state at {} is not a program header: {error}",
+            "the loader's state at {} is not a program header (a segment, or not a loader entry)",
             hex(program.value())
         ))
     })?;
