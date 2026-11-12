@@ -17,7 +17,7 @@ the whole analysis. Most of what follows is a consequence of these seven.
 
 | | property | where |
 | --- | --- | --- |
-| 1 | "Now" comes from the pinned every-block clock account `/LEZ/ClockProgramAccount/0000001`. Kanon refuses every other account before it reads the contents. A zero or undecodable reading refuses and does not guess. | [ADR 13][adr13], [ADR 18][adr18], `kanon-clock/src/lib.rs` |
+| 1 | "Now" comes from the pinned clock account `/LEZ/ClockProgramAccount/0000000`, the only one LEZ keeps since `v0.4.0-rc3`. Kanon refuses every other account before it reads the contents. A zero or undecodable reading refuses and does not guess. | [ADR 13][adr13], [ADR 18][adr18], `kanon-clock/src/lib.rs` |
 | 2 | A package timestamp must fall in `[now − max_age_ms, now + 180_000]`. Both ends are inclusive, and both ends saturate. | [ADR 18][adr18], `verifier-core/src/feed.rs` |
 | 3 | `max_age_ms` is per feed and set at registration. Registration refuses zero, and refuses more than `MAX_MAX_AGE_MS`, which is fifteen minutes. | [ADR 18][adr18], [ADR 29][adr29] |
 | 4 | Kanon accepts every package that carries the requested feed, or refuses the payload. It ignores a package that cannot change the answer. The one exception is a signer whose slot is already full. | [ADR 15][adr15] |
@@ -365,9 +365,6 @@ packet, and not only here.
   provisional until three things happen: M2-00 captures the publish intervals, a
   relayer exists to time, and someone measures the skew between a RedStone signer's
   clock and the sequencer's.
-- One question that [ADR 13][adr13] deferred to M2: does an oracle read the
-  every-block clock account, or the 10-block or 50-block variant? No M2 task owns
-  this question.
 - Manipulation of the price formation of RedStone, upstream of the signers. Kanon
   verifies that a quorum of authorised signers said something. It cannot verify that
   what they said was correct.

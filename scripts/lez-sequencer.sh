@@ -104,9 +104,10 @@ readonly PORT="${KANON_SEQUENCER_PORT:-3055}"
 readonly FUNDING_PUBLIC_KEY="2e03b2eff5a45478e7e79668d2a146cf2c5c7925bce927f2b1c67f2ab4fc0d26"
 # Where the image keeps the config the sequencer is pointed at. The image's own
 # copy of the file `fetch` extracts, so the two runtimes read the same bytes --
-# LEZ's committed debug config, unmodified, which is the property ADR 12 chose
-# host networking to keep.
-readonly CONTAINER_CONFIG=/lez/lez/sequencer/service/configs/debug/sequencer_config.json
+# LEZ's committed local-network config, unmodified, which is the property ADR 12
+# chose host networking to keep. It was `configs/debug/sequencer_config.json`
+# until LEZ #980 moved it, byte for byte, to `networks/local.json`.
+readonly CONTAINER_CONFIG=/lez/lez/sequencer/service/networks/local.json
 # The image's WORKDIR, and where the run state is bind-mounted. Named because
 # `--home` has to be given the path as the *sequencer* sees it, not as the host
 # does.
@@ -847,7 +848,7 @@ cmd_start() {
   # scaffold's hardcoded paths; here it is simply where the config is. The
   # container reads the same file from inside the image, which is why the two
   # paths differ by a prefix and not by content.
-  HOST_CONFIG="$dir/lez/sequencer/service/configs/debug/sequencer_config.json"
+  HOST_CONFIG="$dir/lez/sequencer/service/networks/local.json"
 
   # The whole stack: an indexer or a host Bedrock left running writes under the
   # state directory `reset_state_dir` is about to empty.
@@ -923,7 +924,7 @@ cmd_start() {
     assert_image_runnable
   else
     [ -f "$HOST_CONFIG" ] || die \
-      "no debug sequencer config at $HOST_CONFIG; run: $0 fetch (or $0 build)"
+      "no local sequencer config at $HOST_CONFIG; run: $0 fetch (or $0 build)"
     HOST_BIN="$(sequencer_bin)"
   fi
 

@@ -31,16 +31,20 @@ use verifier_core::time::TimeSource;
 /// manifest of a crate that verifies nothing.
 pub use verifier_core::time::TimeError;
 
-/// The every-block clock account.
+/// The clock account.
 ///
-/// LEZ's clock program maintains three accounts, refreshed every 1, 10 and 50
-/// blocks. This is the every-block one, and the only one accepted here: the
-/// other two are a freshness-against-contention trade to settle with a
-/// measurement, and until that measurement exists, accepting them would mean
-/// accepting a clock up to fifty blocks stale without saying so.
-pub const CLOCK_ACCOUNT_ID: [u8; 32] = *b"/LEZ/ClockProgramAccount/0000001";
+/// LEZ's clock program keeps one account, ticked as the last transaction of
+/// every block, and this is it. Before `v0.4.0-rc3` (LEZ #988) there were three,
+/// refreshed every 1, 10 and 50 blocks, and this crate accepted only the
+/// every-block one at `/LEZ/ClockProgramAccount/0000001`; that account and the
+/// two slower ones are gone from genesis.
+///
+/// Upstream names this constant `CLOCK_PROGRAM_ACCOUNT_ID`, and names the
+/// clock *program's* id `clock_account_id()`; the names here follow what each
+/// id is.
+pub const CLOCK_ACCOUNT_ID: [u8; 32] = *b"/LEZ/ClockProgramAccount/0000000";
 
-/// The clock program's own account, whose shard of [`CLOCK_ACCOUNT_ID`] holds
+/// The clock program's own account, whose state on [`CLOCK_ACCOUNT_ID`] holds
 /// the clock.
 ///
 /// On LEZ v0.3 an account holds one shard per program, so reading the clock
@@ -151,11 +155,12 @@ mod tests {
 
     #[test]
     fn any_other_account_is_refused_before_its_contents_are_read() {
-        // Including the 10- and 50-block clocks, which are real accounts holding
-        // real timestamps — and therefore the plausible mistake, where a random
-        // account id is the obvious one.
+        // Including the three clock accounts LEZ had before `v0.4.0-rc3`: a
+        // caller pinned to an older revision would plausibly pass one of them,
+        // which makes them the likely mistake, where a random id is the obvious one.
         let data = account(42, 1_770_000_000_000);
         for id in [
+            *b"/LEZ/ClockProgramAccount/0000001",
             *b"/LEZ/ClockProgramAccount/0000010",
             *b"/LEZ/ClockProgramAccount/0000050",
             [0u8; 32],

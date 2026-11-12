@@ -116,7 +116,7 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
 
     let payload = payload(args, &registered).await?;
 
-    // The clock program's state on the every-block clock account, through the
+    // The clock program's state on the clock account, through the
     // SDK rather than by taking a dependency on `kanon-clock`.
     let clock_at = kanon_sdk::clock_actor();
     let clock = clock(&client, sequencer, &clock_at).await?;
@@ -277,7 +277,7 @@ async fn payload(
     Ok(kanon_sdk::payload::payload(&on_roster.kept))
 }
 
-/// The chain's clock: the clock program's state on the every-block clock
+/// The chain's clock: the clock program's state on the clock
 /// account, which is the time the chain holds a submission's window to.
 ///
 /// Read rather than taken from this machine's clock, and that is the point:

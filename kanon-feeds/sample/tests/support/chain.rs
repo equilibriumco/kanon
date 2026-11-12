@@ -145,9 +145,17 @@ impl Chain {
             chain: self,
             signers: signers.iter().copied().collect(),
         };
-        let outcome = WholeExecution::new(context, TransactionEntry::Sync(root), &[])
-            .expect("the executor starts")
-            .execute(&mut runtime);
+        let outcome = WholeExecution::new(
+            context,
+            TransactionEntry::Sync(root),
+            // What LEZ's own public path passes: no claims, and no fee
+            // transfer inside the engine (the sequencer settles fees outside).
+            Vec::new(),
+            None,
+            &[],
+        )
+        .expect("the executor starts")
+        .execute(&mut runtime);
         self.existing.extend(signers.iter().copied());
         let outcome = outcome.map_err(|failed| match failed {
             Failed::Refused(code) => code,

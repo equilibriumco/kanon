@@ -107,14 +107,16 @@ fn a_consumers_own_configuration_verifies_a_captured_payload() {
 
 #[test]
 fn a_clock_account_the_consumer_chose_is_refused_before_any_recovery() {
-    // The decision this crate's shape rests on. The 10- and 50-block accounts
-    // hold real timestamps, so they are the plausible mistake rather than a
-    // random id -- and an account of the consumer's own is the attack.
+    // The decision this crate's shape rests on. The clock accounts LEZ had
+    // before `v0.4.0-rc3` held real timestamps, so a caller on an older pin
+    // would plausibly pass one -- the likely mistake rather than a random id --
+    // and an account of the consumer's own is the attack.
     let v = vectors::named("BTC");
     let signers = v.signers.clone();
     let config = config(&v, &signers);
 
     for id in [
+        *b"/LEZ/ClockProgramAccount/0000001",
         *b"/LEZ/ClockProgramAccount/0000010",
         *b"/LEZ/ClockProgramAccount/0000050",
         [0u8; 32],

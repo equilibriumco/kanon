@@ -71,7 +71,7 @@ kanon-relayer = { path = "../kanon-relayer" }
 # LEZ's account types, under the name the product spells them. Same tag,
 # character for character, for the reason the root manifest gives: cargo does not
 # unify a `tag` source with a `rev` source even when both name one commit.
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "f6afdd285d274b3406b93877b16d85fd849c2df3" }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
 
 # The client half of LEZ: `lee` carries the transaction and message types, and
 # `program_loader_core` the loader's instructions, which is how a program is
@@ -83,8 +83,8 @@ lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git
 # patches and the cost figures were measured on. The two cannot share a graph,
 # and a harness is the one to give way. A transaction the sequencer executes is
 # a stronger check of the envelope than comparing it with `common`'s was.
-lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "f6afdd285d274b3406b93877b16d85fd849c2df3" }
-program_loader_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "f6afdd285d274b3406b93877b16d85fd849c2df3" }
+lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
+program_loader_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
 # The guest binary's format, to take the user ELF out of it: the loader stores
 # that and the protocol supplies the kernel.
 risc0-binfmt = "3.0.4"

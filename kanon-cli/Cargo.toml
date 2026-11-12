@@ -56,8 +56,8 @@ borsh = "1.8.0"
 # the three that sign. Declared when they were first named, which is now: #85
 # removed them for sitting in this lockfile ahead of need, and `git grep lee --
 # kanon-cli/src/` is no longer empty.
-lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "f6afdd285d274b3406b93877b16d85fd849c2df3" }
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "f6afdd285d274b3406b93877b16d85fd849c2df3" }
+lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
 
 # The feed configuration `register` builds and the verifier's own validation of
 # it, so a feed this accepts is one a pull consumer can use. Reached through the

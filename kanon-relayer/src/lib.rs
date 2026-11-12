@@ -1092,7 +1092,7 @@ impl Relayer {
     }
 
     /// The chain's own milliseconds, from the clock program's state on the
-    /// every-block clock account: the time the chain holds a submission's
+    /// clock account: the time the chain holds a submission's
     /// window to.
     ///
     /// The host's clock is not this. A price is stale against the chain's time,

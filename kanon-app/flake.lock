@@ -1223,17 +1223,17 @@
     "lez-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1792282430,
-        "narHash": "sha256-6CgUqVM+xQYVI4ZTx7nYJtZIc7MRj5fZ5hSEpXSADTs=",
+        "lastModified": 1794360994,
+        "narHash": "sha256-ElqO2Xg5FLs1EeKtPvYt85QnPn04HCM2NF70dptbVlo=",
         "owner": "logos-blockchain",
         "repo": "logos-execution-zone",
-        "rev": "f6afdd285d274b3406b93877b16d85fd849c2df3",
+        "rev": "bafd07be0701398f9bc435f73ab05e9a7936c301",
         "type": "github"
       },
       "original": {
         "owner": "logos-blockchain",
         "repo": "logos-execution-zone",
-        "rev": "f6afdd285d274b3406b93877b16d85fd849c2df3",
+        "rev": "bafd07be0701398f9bc435f73ab05e9a7936c301",
         "type": "github"
       }
     },

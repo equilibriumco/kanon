@@ -9,17 +9,28 @@
 //! price account's IDL against the type that defines it: a comment cannot fail
 //! CI.
 
-use clock_core::{ClockAccountData, CLOCK_01_PROGRAM_ACCOUNT_ID};
+// Upstream calls the clock *account* `CLOCK_PROGRAM_ACCOUNT_ID`, and the clock
+// *program* `clock_account_id()`; renamed on import so each name says what it is.
+use clock_core::{ClockAccountData, CLOCK_PROGRAM_ACCOUNT_ID as UPSTREAM_CLOCK_ACCOUNT};
 use kanon_clock::{LezClock, CLOCK_ACCOUNT_ID, CLOCK_PROGRAM_ACCOUNT_ID};
 use verifier_core::time::TimeSource;
 
 #[test]
-fn the_declared_account_id_is_the_every_block_clocks() {
+fn the_declared_account_id_is_the_clocks() {
     assert_eq!(
         CLOCK_ACCOUNT_ID,
-        *CLOCK_01_PROGRAM_ACCOUNT_ID.as_ref(),
+        *UPSTREAM_CLOCK_ACCOUNT.as_ref(),
         "the pinned clock account moved upstream"
     );
+}
+
+#[test]
+fn the_declared_pair_is_upstreams_clock_actor() {
+    // The account and the program together, as upstream addresses the clock:
+    // what a reader asks the sequencer for has to be exactly this actor.
+    let actor = clock_core::clock_actor();
+    assert_eq!(*actor.account_id.value(), CLOCK_ACCOUNT_ID);
+    assert_eq!(*actor.program_account_id.value(), CLOCK_PROGRAM_ACCOUNT_ID);
 }
 
 #[test]
