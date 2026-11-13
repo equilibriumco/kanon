@@ -23,10 +23,10 @@ verifier-core.workspace = true
 
 # The clock, and the reason it is a dependency rather than a parameter: the
 # consumer names an account rather than handing over a time. That refuses any
-# account but the pinned every-block one, which is the mistake worth catching --
-# the other two hold plausible timestamps. It is weaker than the aggregator's
-# check, which gets id and data as fields of one account the dispatcher supplied;
-# here they are separate arguments. `src/lib.rs` has the whole of it.
+# account but the pinned clock account, which is the mistake worth catching --
+# before LEZ v0.4.0-rc3 two others held plausible timestamps. It is weaker than
+# the aggregator's check, which gets id and data as fields of one account the
+# dispatcher supplied; here they are separate arguments. `src/lib.rs` has the whole of it.
 kanon-clock.workspace = true
 
 [dev-dependencies]
