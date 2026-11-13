@@ -385,15 +385,15 @@ fn a_failure_under_json_is_a_json_object_rather_than_a_sentence() {
 
 #[test]
 fn program_reads_the_header_the_loader_holds() {
-    use borsh::BorshSerialize as _;
-
+    // Encoded by the loader's own writer, so the fixture is what a chain holds
+    // and cannot drift from it: a bare borsh header was right until LEZ #943
+    // tagged the loader's state, and this test kept passing on the old shape.
     let header = lee_core::program::ProgramHeader {
         image_id: [1, 2, 3, 4, 5, 6, 7, 0xdead_beef],
         program_first_segment: lee_core::account::AccountId::new([0x5e; 32]),
         immutable: false,
     };
-    let mut data = Vec::new();
-    header.serialize(&mut data).expect("a header borshes");
+    let data = header.to_loader_actor_state();
     let chain = fake_sequencer::serving(Answer::Data(data));
 
     let output = kanon(&[
@@ -426,6 +426,24 @@ fn program_reads_the_header_the_loader_holds() {
     // loader's is held by the decode above, not by this.)
     let program = kanon_chain::account_bytes(PROGRAM).expect("hex");
     assert_eq!(chain.asked(), vec![fake_sequencer::wire(&program)]);
+}
+
+#[test]
+fn program_refuses_a_segment_where_a_header_should_be() {
+    // What the loader's tag is for: a segment's bytes are not a header, even
+    // when they would decode as one untagged.
+    let segment = lee_core::program::ProgramSegment {
+        bytecode: vec![0xaa; 64],
+        next_segment: None,
+    };
+    let chain = fake_sequencer::serving(Answer::Data(segment.to_loader_actor_state()));
+    let output = kanon(&["program", "--sequencer", &chain.url, "--program", PROGRAM]);
+    assert_eq!(code(&output), 2, "stderr: {}", stderr(&output));
+    assert!(
+        stderr(&output).contains("is not a program header"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]

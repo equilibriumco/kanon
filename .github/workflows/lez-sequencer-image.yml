@@ -172,7 +172,7 @@ jobs:
           src="$HOME/.cache/kanon-lez/$rev"
           out="$RUNNER_TEMP/payload"
 
-          mkdir -p "$out/target/release" "$out/lez/sequencer/service/configs" \
+          mkdir -p "$out/target/release" "$out/lez/sequencer/service/networks" \
             "$out/lez/indexer/service/configs" "$out/bedrock"
           # Both sequencers and the indexer: an indexed stack
           # (`KANON_SEQUENCER_MODE=indexed`) runs the second and third.
@@ -181,8 +181,9 @@ jobs:
           done
           cp -L "$(command -v r0vm)" "$out/target/release/r0vm"
           "$out/target/release/r0vm" --version
-          cp -r "$src/lez/sequencer/service/configs/debug" \
-                "$out/lez/sequencer/service/configs/debug"
+          # LEZ #980 moved the sequencer's local config to `networks/local.json`.
+          cp "$src/lez/sequencer/service/networks/local.json" \
+             "$out/lez/sequencer/service/networks/local.json"
           cp -r "$src/lez/indexer/service/configs/debug" \
                 "$out/lez/indexer/service/configs/debug"
           cp -r "$src/bedrock/." "$out/bedrock/"

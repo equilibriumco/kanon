@@ -36,6 +36,10 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
 
 1. **LEZ is pinned to a `dev` commit by `rev`** (`f6afdd28`), spelled the same
    in every manifest, and moved deliberately: `dev` still renames things.
+   *Moved 2026-11-12* to the release candidate `v0.4.0-rc3` (`bafd07be`), still
+   by `rev`, since a tag can be moved and a commit cannot. What the move changed
+   for Kanon was the clock: LEZ #988 left one clock account,
+   `/LEZ/ClockProgramAccount/0000000`, where there had been three.
 
 2. **Three actors, and chains of messages between them.** The aggregator keeps
    a feed's registration, a feed's price, and the admin config, each on its own

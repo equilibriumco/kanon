@@ -128,12 +128,13 @@
 //! # The clock is not a parameter, and what that does and does not buy
 //!
 //! [`verify_price`] takes the clock *account* and builds the reading itself,
-//! refusing any account but the pinned every-block one (ADR 13), rather than
+//! refusing any account but the pinned clock account (ADR 13), rather than
 //! accepting a `TimeSource` the consumer supplies.
 //!
-//! What that establishes: the consumer has named the every-block account and not
-//! one of the other two, which hold real timestamps up to ten and fifty blocks
-//! stale and are therefore the plausible mistake rather than an obvious one.
+//! What that establishes: the consumer has named the clock account and no other.
+//! Before LEZ v0.4.0-rc3 there were two others, holding real timestamps up to ten
+//! and fifty blocks stale, which made them the plausible mistake; rc3 (LEZ #988)
+//! left one, and the old ids are still refused.
 //!
 //! **What it cannot establish is that the bytes came from that account.** The id
 //! and the data arrive as two independent slices, so a consumer that passes

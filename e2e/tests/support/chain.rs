@@ -347,7 +347,7 @@ pub async fn deploy(binary: &[u8], header_key: &[u8; 32]) -> AccountId {
     header
 }
 
-/// The chain's own time: the clock program's shard of the every-block clock.
+/// The chain's own time: the clock program's state on the clock account.
 pub async fn chain_now_ms() -> u64 {
     let clock = kanon_sdk::clock_actor();
     let data = shard_now(clock.program_account_id, clock.account_id).await;

@@ -9,9 +9,12 @@ operating one is outside the scope of the work delivered here.
 
 ## M5: LEZ 0.4, on a local sequencer
 
-M5 runs on LEZ 0.4, `dev` at `f6afdd28`, the revision every product lockfile
-pins, against a local standalone sequencer built from it
-(`scripts/lez-sequencer.sh`). The public testnet still runs v0.3.1; Logos
+M5 runs on LEZ 0.4. The deployment recorded below was made at `dev`
+`f6afdd28`, against a local standalone sequencer built from it
+(`scripts/lez-sequencer.sh`). The product lockfiles have since moved to the
+release candidate `v0.4.0-rc3` (`bafd07be`); that move changed the clock
+account and the guests' LEZ dependency, and this deployment has not been
+repeated at it. The public testnet still runs v0.3.1; Logos
 targets 0.4 there for the end of November 2026, and the public deployment waits
 for it (that date is Logos's, and stated here only). What is recorded here is the M5-01 deployment and the M5-02 relayer, run
 against the local chain on 2026-10-20 from `03f9906`.

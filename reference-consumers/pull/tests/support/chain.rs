@@ -156,9 +156,17 @@ impl Chain {
             chain: self,
             signers: signers.iter().copied().collect(),
         };
-        let outcome = WholeExecution::new(context, TransactionEntry::Sync(root), &[])
-            .expect("the executor starts")
-            .execute(&mut runtime);
+        let outcome = WholeExecution::new(
+            context,
+            TransactionEntry::Sync(root),
+            // What LEZ's own public path passes: no claims, and no fee
+            // transfer inside the engine (the sequencer settles fees outside).
+            Vec::new(),
+            None,
+            &[],
+        )
+        .expect("the executor starts")
+        .execute(&mut runtime);
         // A failed transaction is still included, and still bumps its
         // signers' nonces, so they exist either way.
         self.existing.extend(signers.iter().copied());

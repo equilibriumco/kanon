@@ -129,8 +129,8 @@ kanon-feeds-push = { path = "kanon-feeds/push", version = "0.1.0" }
 #
 # `m0/` keeps its own pin: it tracks the LEZ its published figures were measured
 # against. The workspace split is what lets those be different answers.
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "f6afdd285d274b3406b93877b16d85fd849c2df3" }
-clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "f6afdd285d274b3406b93877b16d85fd849c2df3" }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
+clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
 
 # Only for `kanon-clock`'s conformance test, which encodes a clock account the
 # way upstream does and checks that the declared layout reads it. Pinned to what

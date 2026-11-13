@@ -36,8 +36,8 @@ pub mod push;
 
 pub use call::Call;
 
-/// Where the chain's time lives: the clock program's actor on the every-block
-/// clock account, as a caller asks the sequencer for it and hands the bytes to
+/// Where the chain's time lives: the clock program's actor on the clock
+/// account, as a caller asks the sequencer for it and hands the bytes to
 /// [`LezClock::from_account`].
 #[must_use]
 pub fn clock_actor() -> lee_core::account::Actor {

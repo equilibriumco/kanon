@@ -15,7 +15,7 @@ Two ways for a LEZ program to use a RedStone price:
   aggregator is involved.
 
 Both modes verify with one implementation, `verifier-core`. Kanon runs on **LEZ
-0.4** (`dev` at `f6afdd28`, which has no tag yet); how the port changed the
+0.4** (`v0.4.0-rc3`, `bafd07be`, a release candidate); how the port changed the
 programs is ADR M5-00:02 (and M5-00:01 for v0.3 before it), and what each
 operation costs is `COSTS.md`. `TRACEABILITY.md` maps every RFP-020 requirement
 to the code and the tests behind it.
@@ -240,7 +240,7 @@ delivered here.
 | `aggregator-program/` | push mode: the program that verifies and publishes |
 | `kanon-idl/` | the RFP-019 price account, re-exported from the crate that defines it, and the aggregator's IDL |
 | `kanon-idl-cli/` | `kanon-idl`: reads a program's IDL and builds its calls, decodes its state and events; and the tests that hold each IDL to its program |
-| `kanon-clock/` | reading LEZ's every-block clock off chain |
+| `kanon-clock/` | reading LEZ's clock account off chain |
 | `kanon-sdk/` | the SDK over both modes |
 | `kanon-relayer/` | the headless relayer daemon |
 | `kanon-module/` | the relayer as a Logos Core module, with the reads the dashboard uses |

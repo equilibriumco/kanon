@@ -151,6 +151,9 @@ fn transact(
     WholeExecution::new(
         context,
         TransactionEntry::Sync(RootCall { to, message }),
+        // As LEZ's public path calls it: no claims, no fee transfer in the engine.
+        Vec::new(),
+        None,
         &[],
     )
     .expect("the executor starts")

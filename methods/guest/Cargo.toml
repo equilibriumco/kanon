@@ -26,7 +26,7 @@ aggregator-program = { path = "../../aggregator-program", version = "0.1.0" }
 
 # LEZ, spelled with the `rev` the root workspace uses: cargo only unifies the two
 # when the source and revision match character for character.
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "f6afdd285d274b3406b93877b16d85fd849c2df3" }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
 borsh = { version = "1", features = ["derive"] }
 
 # The mixed configuration: accelerate recovery, leave keccak256 in software.
