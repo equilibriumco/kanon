@@ -1,7 +1,6 @@
 # Kanon: RedStone oracle adaptor for LEZ
 
-Built by Equilibrium Engineering Oy under the Logos RFP Program, RFP-020. Dual
-licensed MIT and Apache-2.0. **Unaudited; not for production use** -- see
+Dual licensed MIT and Apache-2.0. **Unaudited; not for production use** -- see
 *Status and disclaimer* below.
 
 Two ways for a LEZ program to use a RedStone price:
@@ -24,11 +23,11 @@ The M0 measurement report is `m0/M0-report.pdf`, with its harnesses under `m0/`.
 
 ## Status and disclaimer
 
-**Unaudited software -- not for production use.** This adaptor was developed
-under the Logos RFP Program (RFP-020) and is provided as open-source software
-under the MIT and Apache-2.0 licences, WITHOUT WARRANTY OF ANY KIND. It has not
-undergone an independent security audit. Do not deploy it on any mainnet or
-production network, or use it with assets of value, without your own
+**Unaudited software -- not for production use.** Developed by Equilibrium
+under the Logos RFP Program (RFP-020). This adaptor is provided as open-source
+software under the MIT and Apache-2.0 licences, WITHOUT WARRANTY OF ANY KIND.
+It has not undergone an independent security audit. Do not deploy it on any
+mainnet or production network, or use it with assets of value, without your own
 independent security audit and testing.
 
 Anyone who deploys, hosts, operates or uses this software, or any service based
