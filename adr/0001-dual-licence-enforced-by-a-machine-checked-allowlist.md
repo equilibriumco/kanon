@@ -46,7 +46,7 @@ crate would otherwise slip past on the target it does not appear on.
 
 Every exception is **per-crate**, named and commented. An exception grants a licence
 to one crate, so it cannot widen into a general allowance by accident. The three
-Logos crates that ship without a `license` field — `twap_oracle_core`,
+upstream crates that ship without a `license` field — `twap_oracle_core`,
 `spel-framework-core`, `spel-framework-macros` — get `[[licenses.clarify]]` entries
 rather than a widened allowlist, for the same reason: a clarification names one crate
 and can be checked.
@@ -63,14 +63,14 @@ published vectors where byte-level conformance has to be checked.
 - **OS1 is not `verified`, and the gate is the reason why.** The requirement asks for no
   copyleft dependency, transitive ones included; the gate passes because copyleft is
   admitted by named exception rather than absent. Passing CI therefore proves the gate
-  ran, not that the requirement is met, so the row stays `partial` until Logos rules on
+  ran, not that the requirement is met, so the row stays `partial` until the client rules on
   it. The exceptions are narrower than they look — the LGPL crates are confined to the
   measurement workspace's proving path, and the MPL one is build-time only — and that
   distinction is the substance of the question, so it belongs in the row rather than in
   a reviewer's head.
 - A new transitive dependency with an unlisted licence breaks the build. That is the
   intended cost; the alternative is finding out at delivery.
-- The LGPL-3.0 position is written down and raised with Logos rather than waved
+- The LGPL-3.0 position is written down and raised with the client rather than waved
   through (`m0/versions.md`, *Open: the LGPL-3.0 dependency*). It is not something
   this repository can fix — it is upstream in `risc0-circuit-rv32im` — and it affects
   every LEZ program's host tooling, not only this one.

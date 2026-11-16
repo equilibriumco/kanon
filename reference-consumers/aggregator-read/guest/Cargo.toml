@@ -21,26 +21,20 @@ license = "MIT OR Apache-2.0"
 [dependencies]
 risc0-zkvm = { version = "=3.0.5", default-features = false, features = ["std"] }
 
-# The consumer's logic. This binary is the SPEL entry point that dispatches on
-# it, because the guest is what LEZ executes.
+# The consumer's logic. This binary hands its handler to LEZ's
+# `actor_entrypoint!`, because the guest is what LEZ executes.
 reference-consumer-aggregator-read = { path = "..", version = "0.1.0" }
 
-# SPEL, and LEZ's account types under the name SPEL refers to them by. Spelled
-# with the tag the root workspace uses: `nssa_core` *is* `lee_core`, and cargo
-# only unifies them when the source and tag match character for character.
-spel-framework = { git = "https://github.com/logos-co/spel.git", tag = "v0.6.0" }
-
-# `#[lez_program]` with no `instruction` argument generates the instruction enum
-# in this file, and the enum it generates derives serde.
-serde = { version = "1", features = ["derive"] }
-nssa_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.0", package = "lee_core" }
+# LEZ, spelled with the `rev` the root workspace uses: cargo only unifies the
+# two when the source and revision match character for character.
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
 
 # One pin, and the two it leaves out are the point. `k256` and `crypto-bigint`
 # accelerate secp256k1 recovery, and this consumer recovers nothing: it reads an
 # account somebody else already verified. `sha2` is a different matter.
-# `compute_pda` combines a multi-seed PDA with a software SHA-256, and a
-# settlement runs three of those: the source account's declared constraint and
-# the two derivations `read::price_account_address` performs. Leaving it
+# Every derived address is a SHA-256 over its seed and another inside LEZ's
+# PDA derivation, and a settlement derives four: the order, the source, and the
+# two `read::price_account_address` performs. Leaving it
 # unpinned would spend cycles on a hash the machine can do in a precompile, and
 # would put a pin difference inside M3-09's per-mode precompile delta, which is
 # a comparison of modes. `tests/accelerator_pins.rs` asserts the split in
@@ -49,9 +43,8 @@ nssa_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.gi
 sha2 = { git = "https://github.com/risc0/RustCrypto-hashes", tag = "sha2-v0.10.6-risczero.0" }
 
 [dev-dependencies]
-# Test-only, and it reaches no shipped build: the handler tests build a source
-# account's bytes directly, because `source::register` cannot run here (this
-# build's `GENESIS_AUTHORITY` is all zeroes, so no config can be established).
+# Test-only, and it reaches no shipped build: the genesis test encodes an
+# instruction.
 borsh = { version = "1", default-features = false, features = ["derive"] }
 
 [profile.release]

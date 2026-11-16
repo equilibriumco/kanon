@@ -69,7 +69,7 @@ env:
 jobs:
   publish:
     name: build and publish
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     # The whole point of this workflow is to absorb the long build once, so the
     # ceiling is generous. A run that hits this is a real problem rather than a
     # tuning question.
@@ -82,6 +82,17 @@ jobs:
       # would pin the wrong thing.
       - uses: dtolnay/rust-toolchain@stable
 
+      # `r0vm`, for the indexer: at f6afdd28 it applies blocks only when it can
+      # run an external `r0vm` (with `prove` too), and stops at the first block
+      # that runs a deployed program when it cannot. 3.0.5 is the risc0 LEZ's
+      # lockfile resolves.
+      - name: Install r0vm
+        uses: ./.github/actions/risc0-toolchain
+        with:
+          version: 3.0.5
+          rust: 1.97.0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
       # Both come from the script, which owns them: the revision it resolves from
       # the lockfiles, and the image format it requires. Stamping a format this
       # workflow decided for itself would be a second copy to keep in step, and
@@ -90,6 +101,7 @@ jobs:
         id: lez
         run: |
           echo "rev=$(scripts/lez-sequencer.sh pin)" >> "$GITHUB_OUTPUT"
+          echo "tag=$(scripts/lez-sequencer.sh tag)" >> "$GITHUB_OUTPUT"
           echo "format=$(scripts/lez-sequencer.sh format)" >> "$GITHUB_OUTPUT"
 
       - name: Log in to ghcr
@@ -117,7 +129,7 @@ jobs:
         id: exists
         run: |
           set -euo pipefail
-          rev="${{ steps.lez.outputs.rev }}"
+          rev="${{ steps.lez.outputs.tag }}"
 
           if [ "${{ inputs.force }}" = "true" ]; then
             echo "skip=false" >> "$GITHUB_OUTPUT"
@@ -138,33 +150,16 @@ jobs:
             echo "::notice::$IMAGE:$rev already exists; nothing to do"
           fi
 
-      # The expensive half is compiling LEZ, and most rebuilds do not need it.
-      # A format bump is a *Dockerfile* change -- a package added to the apt list,
-      # a path moved, a label or a STOPSIGNAL -- while the payload it wraps is a
-      # property of the LEZ revision, which the tag already pins. So when an image
-      # for this revision exists, its payload is extracted and reused: `fetch`
-      # copies `/lez` out into exactly the layout `build` leaves behind, which is
-      # the whole reason those two commands are interchangeable.
-      #
-      # Without this, stamping a label costs a 45-minute compile, and a mechanism
-      # that expensive is one nobody will use.
-      #
-      # `force` still compiles from source, because that is the only thing that
-      # re-establishes that the revision still builds. Reusing the payload
-      # otherwise means a published binary can perpetuate itself across
-      # Dockerfile changes without ever being rebuilt, which is the trade being
-      # made here and is why `force` exists.
+      # Always a build. The tag carries the image format (`<rev>-f<format>`),
+      # so a format bump is a new image rather than a relabelled old one, and
+      # there is no published payload of this format to reuse. That used to be
+      # the way round a 45-minute compile; the self-hosted runners keep LEZ's
+      # incremental build in their shared cache, so a rebuild at an unchanged
+      # revision takes minutes, and re-establishes that the revision still
+      # builds every time instead of only under `force`.
       - name: Obtain the sequencer for the pinned revision
         if: steps.exists.outputs.skip != 'true'
-        run: |
-          set -euo pipefail
-          if [ "${{ inputs.force }}" != "true" ] \
-            && docker image inspect "$IMAGE:${{ steps.lez.outputs.rev }}" >/dev/null 2>&1; then
-            echo "::notice::reusing the payload already published for ${{ steps.lez.outputs.rev }}"
-            scripts/lez-sequencer.sh fetch
-          else
-            scripts/lez-sequencer.sh build
-          fi
+        run: scripts/lez-sequencer.sh build
 
       # Everything `start` needs, and nothing else: the binary, the debug config
       # it is pointed at, and Bedrock's compose file.
@@ -177,10 +172,20 @@ jobs:
           src="$HOME/.cache/kanon-lez/$rev"
           out="$RUNNER_TEMP/payload"
 
-          mkdir -p "$out/target/release" "$out/lez/sequencer/service/configs" "$out/bedrock"
-          cp "$src/target/release/sequencer_service" "$out/target/release/"
-          cp -r "$src/lez/sequencer/service/configs/debug" \
-                "$out/lez/sequencer/service/configs/debug"
+          mkdir -p "$out/target/release" "$out/lez/sequencer/service/networks" \
+            "$out/lez/indexer/service/configs" "$out/bedrock"
+          # Both sequencers and the indexer: an indexed stack
+          # (`KANON_SEQUENCER_MODE=indexed`) runs the second and third.
+          for bin in sequencer_service sequencer_service_bedrock indexer_service; do
+            cp "$src/target/release/$bin" "$out/target/release/"
+          done
+          cp -L "$(command -v r0vm)" "$out/target/release/r0vm"
+          "$out/target/release/r0vm" --version
+          # LEZ #980 moved the sequencer's local config to `networks/local.json`.
+          cp "$src/lez/sequencer/service/networks/local.json" \
+             "$out/lez/sequencer/service/networks/local.json"
+          cp -r "$src/lez/indexer/service/configs/debug" \
+                "$out/lez/indexer/service/configs/debug"
           cp -r "$src/bedrock/." "$out/bedrock/"
 
           echo "payload=$out" >> "$GITHUB_OUTPUT"
@@ -221,7 +226,7 @@ jobs:
           # linked against whatever this same runner provided.
           # `DEBIAN_FRONTEND=noninteractive` because the alternative to a package
           # that wants to ask something is a build that waits for an answer
-          # nobody can give. None of the six below prompts today; the point is
+          # nobody can give. None of the seven below prompts today; the point is
           # that a build which hangs for ever is a much worse failure than one
           # that errors, and this rules out that whole class for the price of one
           # assignment.
@@ -233,6 +238,9 @@ jobs:
           # timeout before falling back. Six packages, sixteen and a half minutes,
           # and it did eventually succeed -- which is what makes it worth pinning
           # down rather than re-running until it looks fine.
+          # libpcsclite1 since LEZ 0.4: `dev`'s sequencer links the PC/SC library
+          # (Keycard support, through `pcsc-sys`), and an image without it
+          # failed its own `--help` check below.
           RUN printf 'Acquire::ForceIPv4 "true";\n' > /etc/apt/apt.conf.d/99force-ipv4 \
            && DEBIAN_FRONTEND=noninteractive apt-get update \
            && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -242,11 +250,12 @@ jobs:
                 zlib1g \
                 libzstd1 \
                 libbrotli1 \
+                libpcsclite1 \
            && rm -rf /var/lib/apt/lists/*
 
           # One copy, two uses: `fetch` extracts this tree, and the entrypoint
           # below runs the binary out of it in place.
-          COPY target/release/sequencer_service /lez/target/release/sequencer_service
+          COPY target/release /lez/target/release
           COPY lez /lez/lez
           COPY bedrock /lez/bedrock
 
@@ -268,7 +277,7 @@ jobs:
           # second place for them to be wrong.
           ENTRYPOINT ["/lez/target/release/sequencer_service"]
           DOCKERFILE
-          docker build -t "$IMAGE:${{ steps.lez.outputs.rev }}" \
+          docker build -t "$IMAGE:${{ steps.lez.outputs.tag }}" \
             "${{ steps.stage.outputs.payload }}"
 
       # The image is now something that runs, so this asserts that it does before
@@ -280,10 +289,14 @@ jobs:
         if: steps.exists.outputs.skip != 'true'
         run: |
           set -euo pipefail
-          docker run --rm "$IMAGE:${{ steps.lez.outputs.rev }}" --help
+          docker run --rm "$IMAGE:${{ steps.lez.outputs.tag }}" --help
+          for bin in sequencer_service_bedrock indexer_service r0vm; do
+            docker run --rm --entrypoint "/lez/target/release/$bin" \
+              "$IMAGE:${{ steps.lez.outputs.tag }}" --help >/dev/null
+          done
 
       - name: Push
         if: steps.exists.outputs.skip != 'true'
         run: |
-          docker push "$IMAGE:${{ steps.lez.outputs.rev }}"
-          echo "::notice::published $IMAGE:${{ steps.lez.outputs.rev }}"
+          docker push "$IMAGE:${{ steps.lez.outputs.tag }}"
+          echo "::notice::published $IMAGE:${{ steps.lez.outputs.tag }}"

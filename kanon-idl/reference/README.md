@@ -11,7 +11,7 @@ The canonical LEZ oracle price account, as published by Logos.
 | | |
 | --- | --- |
 | source | `logos-blockchain/lez-programs`, `artifacts/twap_oracle-idl.json` |
-| commit | `4363f13912e0ba8627e70575161862ab337c1169` (2026-08-05) |
+| commit | `f3dfe819004b29868d8f1c7f73cfdbccd967df3b` (2026-09-15); byte-identical to the copy first vendored at `4363f139` (2026-08-05) |
 | defined in | `programs/twap_oracle/core/src/lib.rs` |
 
 RFP-019 requires the canonical price account struct to be "specified as a SPEL IDL
@@ -57,7 +57,9 @@ design, which is why RFP-019 chose this shape.
 
 What it cost to take the dependency is recorded in `adr/0009-re-export-the-canonical-price-account-and-vendor-its-idl.md`
 and `adr/0008-exact-pins-and-tracking-the-estate.md`: the product moved to risc0 3.0.5
-and LEZ v0.2.0 to match, and the cycle counts on both were re-measured there.
+and LEZ v0.2.0 to match, and the cycle counts on both were re-measured there. The
+product has since moved to LEZ v0.2.4 with lez-programs `f3dfe819`, whose copy of
+this artefact is unchanged.
 
 ### Refreshing it
 

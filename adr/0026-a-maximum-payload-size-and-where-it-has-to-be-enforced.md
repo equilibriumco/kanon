@@ -1,6 +1,7 @@
 # 26. A maximum payload size, and where it has to be enforced
 
-- **Status**: accepted
+- **Status**: accepted; amended by `unnumbered-M5-00-kanon-on-lez-v0-3.md` (decision 10), which sets
+  `MAX_SIGNERS` and `MAX_RECOVERIES` to 12 for LEZ v0.3's gas cap; the figures below are the milestone1 ones
 - **Milestone**: M1 (`M1-12`)
 - **Requirements**: P1
 - **Artefacts**: `verifier-core/src/decode.rs`, `methods/tests/cost.rs`, `COSTS.md`

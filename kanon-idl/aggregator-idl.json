@@ -1,604 +1,292 @@
 {
-  "accounts": [
+  "idl": "kanon-lez-0.4",
+  "name": "kanon_aggregator",
+  "version": "0.1.0",
+  "encoding": "borsh",
+  "docs": "Kanon's push aggregator on LEZ 0.4: verifies signed RedStone payloads and publishes the canonical price account. A transaction delivers one borsh-encoded `Message` to one actor (an account, as seen by a program) and declares every public actor its execution touches. IDL.md describes the format.",
+  "message": "Message",
+  "pda": {
+    "seed": "sha256(u32_le(len(name)) || name || value)",
+    "address": "sha256(\"/LEE/v0.2/AccountId/PDA/\" || 8 zero bytes || program || seed)"
+  },
+  "event_selector": "sha256(\"kanon::\" || name)[0..8]",
+  "actors": [
+    {
+      "name": "signer",
+      "docs": "The aggregator's actor on the signing key's own account. An admin call is addressed here: the signature authorises the delivery, and the program reads the caller's identity from it.",
+      "account": { "input": "signer" },
+      "signs": true
+    },
+    {
+      "name": "admin_config",
+      "docs": "The admin authority, one per deployment.",
+      "account": { "pda": { "name": "KANON_ADMIN_CONFIG", "value": [] } },
+      "state": { "type": "AdminAccount" }
+    },
+    {
+      "name": "feed",
+      "docs": "A feed's registration, at the address its id derives.",
+      "account": { "pda": { "name": "KANON_FEED_ACCOUNT", "value": [{ "input": "feed_id" }] } },
+      "state": {
+        "type": "FeedAccount",
+        "empty": "never registered",
+        "raw": { "KANON_FEED_RETIRED": "registered once, now retired" }
+      }
+    },
+    {
+      "name": "price",
+      "docs": "A feed's canonical price account (RFP-019), derived from the feed account's address.",
+      "account": { "pda": { "name": "KANON_PRICE_ACCOUNT", "value": [{ "actor": "feed" }] } },
+      "state": { "type": "OraclePriceAccount", "empty": "nothing published yet" }
+    }
+  ],
+  "calls": [
+    {
+      "name": "submit_price",
+      "docs": "Verify a signed RedStone payload against the feed's registration and publish its price. Permissionless: authenticity comes from the signatures inside the payload.",
+      "message": ["SubmitPrice"],
+      "inputs": [{ "name": "feed_id", "type": { "array": ["u8", 32] } }],
+      "to": "feed",
+      "actors": ["feed", "price"]
+    },
+    {
+      "name": "register_feed",
+      "docs": "Register a feed, or re-register a retired one. The admin authority signs.",
+      "message": ["Admin", "RegisterFeed"],
+      "to": "signer",
+      "actors": ["signer", "admin_config", "feed", "price"]
+    },
+    {
+      "name": "update_signer_set",
+      "docs": "Replace a feed's signer set and threshold.",
+      "message": ["Admin", "UpdateSignerSet"],
+      "to": "signer",
+      "actors": ["signer", "admin_config", "feed"]
+    },
+    {
+      "name": "deregister_feed",
+      "docs": "Retire a feed. Its price account keeps its last price.",
+      "message": ["Admin", "DeregisterFeed"],
+      "to": "signer",
+      "actors": ["signer", "admin_config", "feed"]
+    },
+    {
+      "name": "pause_feed",
+      "docs": "Stop a feed accepting submissions.",
+      "message": ["Admin", "PauseFeed"],
+      "to": "signer",
+      "actors": ["signer", "admin_config", "feed"]
+    },
+    {
+      "name": "unpause_feed",
+      "docs": "Let a paused feed accept submissions again.",
+      "message": ["Admin", "UnpauseFeed"],
+      "to": "signer",
+      "actors": ["signer", "admin_config", "feed"]
+    },
+    {
+      "name": "initialise_admin",
+      "docs": "Establish the authority, as the build's genesis key.",
+      "message": ["Admin", "InitialiseAdmin"],
+      "to": "signer",
+      "actors": ["signer", "admin_config"]
+    },
+    {
+      "name": "nominate_admin",
+      "docs": "Nominate a key to take the authority.",
+      "message": ["Admin", "NominateAdmin"],
+      "to": "signer",
+      "actors": ["signer", "admin_config"]
+    },
+    {
+      "name": "accept_admin",
+      "docs": "Take the authority, signed by the nominee.",
+      "message": ["Admin", "AcceptAdmin"],
+      "to": "signer",
+      "actors": ["signer", "admin_config"]
+    },
+    {
+      "name": "revoke_admin",
+      "docs": "Give the authority up for good.",
+      "message": ["Admin", "RevokeAdmin"],
+      "to": "signer",
+      "actors": ["signer", "admin_config"]
+    },
+    {
+      "name": "assert_price",
+      "docs": "Refuse unless this feed's price account holds a RedStone price for the pair, at or above `at_least_q64`, and bound the transaction's timestamp to when that price is no older than `max_age_ms`. Writes nothing: it is how another program reads a price, as a sync message; a transaction may send it too.",
+      "message": ["AssertPrice"],
+      "inputs": [{ "name": "feed_id", "type": { "array": ["u8", 32] } }],
+      "to": "price",
+      "actors": ["price"]
+    }
+  ],
+  "internal": [
+    { "message": ["Authority"], "docs": "The signer's actor asks the admin config to check the authority and carry the call out." },
+    { "message": ["Feed"], "docs": "The admin config changes a feed's registration." },
+    { "message": ["Publish"], "docs": "A feed publishes a verified price to its price account." },
+    { "message": ["PairIs"], "docs": "A feed being registered asks its price account to confirm it has published nothing for another pair." }
+  ],
+  "events": [
+    { "name": "PricePublished", "selector": "3e2b16f591c35a5f" },
+    { "name": "FeedRegistered", "selector": "9514601c9b7f6f3a" },
+    { "name": "SignerSetUpdated", "selector": "a45e669f0a1df6d6" },
+    { "name": "FeedDeregistered", "selector": "f36ad1eeb343b09c" },
+    { "name": "FeedPaused", "selector": "b5b8b4043f0c503e" },
+    { "name": "FeedUnpaused", "selector": "9bf2cd720a2d753d" },
+    { "name": "AdminInitialised", "selector": "b2f7b5c99af674d1" },
+    { "name": "AdminNominated", "selector": "1f522be5b14202c1" },
+    { "name": "AdminAccepted", "selector": "6f69d519ab0c6515" },
+    { "name": "AdminRevoked", "selector": "a3eddc31903db83e" }
+  ],
+  "types": [
+    {
+      "name": "Message",
+      "kind": "enum",
+      "variants": [
+        { "name": "SubmitPrice", "fields": [{ "name": "payload", "type": { "vec": "u8" } }] },
+        { "name": "Admin", "tuple": [{ "defined": "AdminCall" }] },
+        { "name": "Authority", "tuple": [{ "defined": "AdminCall" }] },
+        { "name": "Feed", "tuple": [{ "defined": "FeedCall" }] },
+        { "name": "Publish", "tuple": [{ "defined": "OraclePriceAccount" }] },
+        {
+          "name": "PairIs",
+          "fields": [
+            { "name": "base", "type": { "array": ["u8", 32] } },
+            { "name": "quote", "type": { "array": ["u8", 32] } }
+          ]
+        },
+        {
+          "name": "AssertPrice",
+          "fields": [
+            { "name": "base_asset", "type": { "array": ["u8", 32] } },
+            { "name": "quote_asset", "type": { "array": ["u8", 32] } },
+            { "name": "at_least_q64", "type": "u128" },
+            { "name": "max_age_ms", "type": "u64" }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "AdminCall",
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "RegisterFeed",
+          "fields": [
+            { "name": "feed_id", "type": { "array": ["u8", 32] } },
+            { "name": "base_asset", "type": { "array": ["u8", 32] } },
+            { "name": "quote_asset", "type": { "array": ["u8", 32] } },
+            { "name": "decimals", "type": "u8" },
+            { "name": "max_age_ms", "type": "u64" },
+            { "name": "signers", "type": { "vec": { "array": ["u8", 20] } } },
+            { "name": "threshold", "type": "u8" }
+          ]
+        },
+        {
+          "name": "UpdateSignerSet",
+          "fields": [
+            { "name": "feed_id", "type": { "array": ["u8", 32] } },
+            { "name": "signers", "type": { "vec": { "array": ["u8", 20] } } },
+            { "name": "threshold", "type": "u8" }
+          ]
+        },
+        { "name": "DeregisterFeed", "fields": [{ "name": "feed_id", "type": { "array": ["u8", 32] } }] },
+        { "name": "PauseFeed", "fields": [{ "name": "feed_id", "type": { "array": ["u8", 32] } }] },
+        { "name": "UnpauseFeed", "fields": [{ "name": "feed_id", "type": { "array": ["u8", 32] } }] },
+        { "name": "InitialiseAdmin" },
+        { "name": "NominateAdmin", "fields": [{ "name": "new_admin", "type": { "array": ["u8", 32] } }] },
+        { "name": "AcceptAdmin" },
+        { "name": "RevokeAdmin" }
+      ]
+    },
+    {
+      "name": "FeedCall",
+      "kind": "enum",
+      "variants": [
+        { "name": "Register", "tuple": [{ "defined": "FeedAccount" }] },
+        {
+          "name": "Rotate",
+          "fields": [
+            { "name": "feed_id", "type": { "array": ["u8", 32] } },
+            { "name": "signers", "type": { "vec": { "array": ["u8", 20] } } },
+            { "name": "threshold", "type": "u8" }
+          ]
+        },
+        { "name": "Retire", "fields": [{ "name": "feed_id", "type": { "array": ["u8", 32] } }] },
+        { "name": "Pause", "fields": [{ "name": "feed_id", "type": { "array": ["u8", 32] } }] },
+        { "name": "Unpause", "fields": [{ "name": "feed_id", "type": { "array": ["u8", 32] } }] }
+      ]
+    },
     {
       "name": "AdminAccount",
-      "type": {
-        "fields": [
-          {
-            "name": "admin",
-            "type": {
-              "option": {
-                "array": [
-                  "u8",
-                  32
-                ]
-              }
-            }
-          },
-          {
-            "name": "pending",
-            "type": {
-              "option": {
-                "array": [
-                  "u8",
-                  32
-                ]
-              }
-            }
-          }
-        ],
-        "kind": "struct"
-      }
+      "kind": "struct",
+      "fields": [
+        { "name": "admin", "type": { "option": { "array": ["u8", 32] } } },
+        { "name": "pending", "type": { "option": { "array": ["u8", 32] } } }
+      ]
     },
     {
       "name": "FeedAccount",
-      "type": {
-        "fields": [
-          {
-            "name": "feed_id",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "base_asset",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "quote_asset",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "decimals",
-            "type": "u8"
-          },
-          {
-            "name": "max_age_ms",
-            "type": "u64"
-          },
-          {
-            "name": "signers",
-            "type": {
-              "vec": {
-                "array": [
-                  "u8",
-                  20
-                ]
-              }
-            }
-          },
-          {
-            "name": "threshold",
-            "type": "u8"
-          },
-          {
-            "name": "paused",
-            "type": "bool"
-          }
-        ],
-        "kind": "struct"
-      }
-    }
-  ],
-  "errors": [],
-  "instruction_type": "aggregator_program::Instruction",
-  "instructions": [
-    {
-      "accounts": [
-        {
-          "init": false,
-          "name": "feed",
-          "signer": false,
-          "writable": false
-        },
-        {
-          "init": false,
-          "name": "price_account",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "account",
-                "path": "feed"
-              },
-              {
-                "kind": "const",
-                "value": "KANON_PRICE_ACCOUNT"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": true
-        },
-        {
-          "init": false,
-          "name": "clock",
-          "signer": false,
-          "writable": false
-        }
-      ],
-      "args": [
-        {
-          "name": "payload",
-          "type": {
-            "vec": "u8"
-          }
-        }
-      ],
-      "name": "submit_price"
+      "kind": "struct",
+      "fields": [
+        { "name": "feed_id", "type": { "array": ["u8", 32] } },
+        { "name": "base_asset", "type": { "array": ["u8", 32] } },
+        { "name": "quote_asset", "type": { "array": ["u8", 32] } },
+        { "name": "decimals", "type": "u8" },
+        { "name": "max_age_ms", "type": "u64" },
+        { "name": "signers", "type": { "vec": { "array": ["u8", 20] } } },
+        { "name": "threshold", "type": "u8" },
+        { "name": "paused", "type": "bool" }
+      ]
     },
     {
-      "accounts": [
-        {
-          "init": false,
-          "name": "feed",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "arg",
-                "path": "feed_id"
-              },
-              {
-                "kind": "const",
-                "value": "KANON_FEED_ACCOUNT"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": true
-        },
-        {
-          "init": false,
-          "name": "admin",
-          "signer": true,
-          "writable": false
-        },
-        {
-          "init": false,
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": "KANON_ADMIN_CONFIG"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": false
-        },
-        {
-          "init": false,
-          "name": "price_account",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "account",
-                "path": "feed"
-              },
-              {
-                "kind": "const",
-                "value": "KANON_PRICE_ACCOUNT"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": false
-        }
-      ],
-      "args": [
-        {
-          "name": "feed_id",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        },
-        {
-          "name": "base_asset",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        },
-        {
-          "name": "quote_asset",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        },
-        {
-          "name": "decimals",
-          "type": "u8"
-        },
-        {
-          "name": "max_age_ms",
-          "type": "u64"
-        },
-        {
-          "name": "signers",
-          "type": {
-            "vec": {
-              "array": [
-                "u8",
-                20
-              ]
-            }
-          }
-        },
-        {
-          "name": "threshold",
-          "type": "u8"
-        }
-      ],
-      "name": "register_feed"
+      "name": "OraclePriceAccount",
+      "kind": "struct",
+      "fields": [
+        { "name": "base_asset", "type": "account_id" },
+        { "name": "quote_asset", "type": "account_id" },
+        { "name": "price", "type": "u128" },
+        { "name": "timestamp", "type": "u64" },
+        { "name": "source_id", "type": "account_id" },
+        { "name": "confidence_interval", "type": "u128" }
+      ]
     },
     {
-      "accounts": [
-        {
-          "init": false,
-          "name": "feed",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "arg",
-                "path": "feed_id"
-              },
-              {
-                "kind": "const",
-                "value": "KANON_FEED_ACCOUNT"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": true
-        },
-        {
-          "init": false,
-          "name": "admin",
-          "signer": true,
-          "writable": false
-        },
-        {
-          "init": false,
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": "KANON_ADMIN_CONFIG"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": false
-        }
-      ],
-      "args": [
-        {
-          "name": "feed_id",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        },
-        {
-          "name": "signers",
-          "type": {
-            "vec": {
-              "array": [
-                "u8",
-                20
-              ]
-            }
-          }
-        },
-        {
-          "name": "threshold",
-          "type": "u8"
-        }
-      ],
-      "name": "update_signer_set"
+      "name": "PricePublished",
+      "kind": "struct",
+      "fields": [
+        { "name": "feed", "type": "account_id" },
+        { "name": "price", "type": { "defined": "OraclePriceAccount" } }
+      ]
     },
     {
-      "accounts": [
-        {
-          "init": false,
-          "name": "feed",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "arg",
-                "path": "feed_id"
-              },
-              {
-                "kind": "const",
-                "value": "KANON_FEED_ACCOUNT"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": true
-        },
-        {
-          "init": false,
-          "name": "admin",
-          "signer": true,
-          "writable": false
-        },
-        {
-          "init": false,
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": "KANON_ADMIN_CONFIG"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": false
-        }
-      ],
-      "args": [
-        {
-          "name": "feed_id",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        }
-      ],
-      "name": "deregister_feed"
+      "name": "FeedRegistered",
+      "kind": "struct",
+      "fields": [{ "name": "registration", "type": { "defined": "FeedAccount" } }]
     },
     {
-      "accounts": [
-        {
-          "init": false,
-          "name": "feed",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "arg",
-                "path": "feed_id"
-              },
-              {
-                "kind": "const",
-                "value": "KANON_FEED_ACCOUNT"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": true
-        },
-        {
-          "init": false,
-          "name": "admin",
-          "signer": true,
-          "writable": false
-        },
-        {
-          "init": false,
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": "KANON_ADMIN_CONFIG"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": false
-        }
-      ],
-      "args": [
-        {
-          "name": "feed_id",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        }
-      ],
-      "name": "pause_feed"
+      "name": "SignerSetUpdated",
+      "kind": "struct",
+      "fields": [
+        { "name": "feed_id", "type": { "array": ["u8", 32] } },
+        { "name": "signers", "type": { "vec": { "array": ["u8", 20] } } },
+        { "name": "threshold", "type": "u8" }
+      ]
     },
+    { "name": "FeedDeregistered", "kind": "struct", "fields": [{ "name": "feed_id", "type": { "array": ["u8", 32] } }] },
+    { "name": "FeedPaused", "kind": "struct", "fields": [{ "name": "feed_id", "type": { "array": ["u8", 32] } }] },
+    { "name": "FeedUnpaused", "kind": "struct", "fields": [{ "name": "feed_id", "type": { "array": ["u8", 32] } }] },
+    { "name": "AdminInitialised", "kind": "struct", "fields": [{ "name": "admin", "type": { "array": ["u8", 32] } }] },
     {
-      "accounts": [
-        {
-          "init": false,
-          "name": "feed",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "arg",
-                "path": "feed_id"
-              },
-              {
-                "kind": "const",
-                "value": "KANON_FEED_ACCOUNT"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": true
-        },
-        {
-          "init": false,
-          "name": "admin",
-          "signer": true,
-          "writable": false
-        },
-        {
-          "init": false,
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": "KANON_ADMIN_CONFIG"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": false
-        }
-      ],
-      "args": [
-        {
-          "name": "feed_id",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        }
-      ],
-      "name": "unpause_feed"
+      "name": "AdminNominated",
+      "kind": "struct",
+      "fields": [
+        { "name": "admin", "type": { "array": ["u8", 32] } },
+        { "name": "nominee", "type": { "array": ["u8", 32] } }
+      ]
     },
-    {
-      "accounts": [
-        {
-          "init": true,
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": "KANON_ADMIN_CONFIG"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": true
-        },
-        {
-          "init": false,
-          "name": "admin",
-          "signer": true,
-          "writable": false
-        }
-      ],
-      "args": [],
-      "name": "initialise_admin"
-    },
-    {
-      "accounts": [
-        {
-          "init": false,
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": "KANON_ADMIN_CONFIG"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": true
-        },
-        {
-          "init": false,
-          "name": "admin",
-          "signer": true,
-          "writable": false
-        }
-      ],
-      "args": [
-        {
-          "name": "new_admin",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        }
-      ],
-      "name": "nominate_admin"
-    },
-    {
-      "accounts": [
-        {
-          "init": false,
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": "KANON_ADMIN_CONFIG"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": true
-        },
-        {
-          "init": false,
-          "name": "admin",
-          "signer": true,
-          "writable": false
-        }
-      ],
-      "args": [],
-      "name": "accept_admin"
-    },
-    {
-      "accounts": [
-        {
-          "init": false,
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": "KANON_ADMIN_CONFIG"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": true
-        },
-        {
-          "init": false,
-          "name": "admin",
-          "signer": true,
-          "writable": false
-        }
-      ],
-      "args": [],
-      "name": "revoke_admin"
-    }
-  ],
-  "name": "kanon_aggregator",
-  "types": [],
-  "version": "0.1.0"
+    { "name": "AdminAccepted", "kind": "struct", "fields": [{ "name": "admin", "type": { "array": ["u8", 32] } }] },
+    { "name": "AdminRevoked", "kind": "struct", "fields": [{ "name": "admin", "type": { "array": ["u8", 32] } }] }
+  ]
 }

@@ -1,4 +1,4 @@
-# Manipulation analysis, and the minimum `maxAge` to run in production
+# Manipulation analysis, and the minimum `maxAge` a deployment should enforce
 
 SEC3 asks for two things. The first is a minimum recommended `maxAge`, documented
 for both modes. The second is a manipulation analysis that covers signer
@@ -17,7 +17,7 @@ the whole analysis. Most of what follows is a consequence of these seven.
 
 | | property | where |
 | --- | --- | --- |
-| 1 | "Now" comes from the pinned every-block clock account `/LEZ/ClockProgramAccount/0000001`. Kanon refuses every other account before it reads the contents. A zero or undecodable reading refuses and does not guess. | [ADR 13][adr13], [ADR 18][adr18], `kanon-clock/src/lib.rs` |
+| 1 | "Now" comes from the pinned clock account `/LEZ/ClockProgramAccount/0000000`, the only one LEZ keeps since `v0.4.0-rc3`. Kanon refuses every other account before it reads the contents. A zero or undecodable reading refuses and does not guess. | [ADR 13][adr13], [ADR 18][adr18], `kanon-clock/src/lib.rs` |
 | 2 | A package timestamp must fall in `[now − max_age_ms, now + 180_000]`. Both ends are inclusive, and both ends saturate. | [ADR 18][adr18], `verifier-core/src/feed.rs` |
 | 3 | `max_age_ms` is per feed and set at registration. Registration refuses zero, and refuses more than `MAX_MAX_AGE_MS`, which is fifteen minutes. | [ADR 18][adr18], [ADR 29][adr29] |
 | 4 | Kanon accepts every package that carries the requested feed, or refuses the payload. It ignores a package that cannot change the answer. The one exception is a signer whose slot is already full. | [ADR 15][adr15] |
@@ -63,30 +63,42 @@ lower edge of the window, and a package then looks younger. Block lag pushes
 toward `FuturePackage` and away from `StalePackage`, so it belongs to the forward
 tolerance and not to this floor.
 
-**One term of the three has a measurement, and it is the smallest.** M2-00 sampled
+**The round gap was the first term measured, and it is small.** M2-00 sampled
 `redstone-primary-prod` and `FEEDS.md` records what it found: rounds land every
 10,000 ms nominally, and the worst gap it observed was 20,000 ms, one round skipped.
 The cadence is not the number this floor needs. The worst gap is, and a five-minute
 sample bounds that only from below -- a longer sample finds a longer gap, so the
 figure has to be read as a lower bound rather than a ceiling.
 
-The other two have no measurement. Submission latency needs a relayer, and the
-relayer arrives in M4. M2-19 exercises the push path end to end, and it is the first
-point where a submission figure becomes visible. M4-04 and M4-05 set the cadence and
-the retry policy of the relayer.
+**The age of a round when it is first served is measured too** (2026-10-06,
+`FEEDS.md`, *How old a round is when it is served*). It is where the third term
+shows: every package in a round carries the round's ten-second slot rather than its
+signer's own clock, so per-signer skew cannot be read, and the age when served
+contains whatever the signers' clocks contribute. Through the faster of the two
+gateways a round appears about 6 s after its slot, 10 s at the oldest in thirty
+minutes; through `oracle-gateway-1` alone, 12 s and 17 s. The same sample qualifies
+the round gap above: it was measured through `oracle-gateway-1`, which skipped
+sixteen rounds in thirty minutes that `oracle-gateway-2` served, so part of that
+gap is the gateway's rather than RedStone's.
 
-Clock skew has no measurement and no bound either. The three-minute forward
-tolerance is RedStone's own default for the other side of the window. It records
-what they judged adequate for skew. It is not a limit anyone enforces on a signer.
-It is a starting point for the same reason fifteen minutes is: someone who works
-with these signers picked it. Treating it as a bound repeats the mistake this
-document corrects about the fifteen minutes.
+**Submission latency is still unmeasured on a public chain**: fetch, assemble,
+submit, and wait for execution, on a chain with real traffic. On the local M5-01
+deployment it was 14.5 to 15.5 s from submission to a readable price, which is
+the local chain's block cadence (`TESTNET.md`): a floor, not the figure. The
+figure comes with the public deployment, after the port to LEZ v0.4.
+
+The three-minute forward tolerance remains RedStone's own default for the other
+side of the window. It records what they judged adequate for skew. It is not a
+limit anyone enforces on a signer. It is a starting point for the same reason
+fifteen minutes is: someone who works with these signers picked it. Treating it as
+a bound repeats the mistake this document corrects about the fifteen minutes.
 
 > **Provisional recommendation: a minimum of 120,000 ms (two minutes) for push.**
-> This figure is a starting point and not a derivation. One of its three terms is
-> measured now and two are not, so the measurements can still move it in either
-> direction. What is measured is also the small one: 20,000 ms of the 120,000 leaves
-> about 100 seconds for submission latency and clock skew together. A smaller value
+> This figure is a starting point and not a derivation. The round gap and the age
+> of a round when served are measured now, and submission latency is not, so it can
+> still move in either direction. What is measured is the small part: a 20,000 ms gap
+> and a round about 10,000 ms old when first served leave about 90 seconds of the
+> 120,000 for submission latency. A smaller value
 > risks refusing honest updates. A larger value widens the window that section
 > "Replay of stale packages" describes.
 
@@ -270,13 +282,15 @@ does not touch ETH/USD.
 ## Signer-set update delays
 
 RedStone rotates its signer roster. The configured set in Kanon is a copy of that
-roster. As a result, a window always exists between the change upstream and the
-change here. The window has two failure directions, and they are not symmetric.
+roster, or a chosen subset of it: a roster holds at most twelve, so a larger
+service is served by twelve of its signers (`AUDIT.md`). Either way, a window
+always exists between a change upstream and the change here. The window has two
+failure directions, and they are not symmetric.
 
 | direction | during the lag | character |
 | --- | --- | --- |
 | A signer is **removed** upstream | its key still counts here | **security**: a revoked key keeps its vote |
-| A signer is **added** upstream | its packages are `UnauthorisedSigner` here | **liveness**: refusals, and the threshold can become unreachable |
+| A signer is **added** upstream | the relayer and `kanon submit` leave its packages out and name the signer (the relayer as `package_from_unregistered_signer`, `kanon` on stderr); a payload that still carries one is `UnauthorisedSigner` | **visibility**: nothing is refused or charged on the push path, and that line is the signal |
 
 The removal direction is the one that matters. RedStone can revoke a signer because
 its key leaked. Kanon continues to count that signer until an admin updates the set.
@@ -285,14 +299,28 @@ finding in the section that precedes this one, a default 3-of-N feed needs only 
 keys in this state at one time.
 
 The mitigation is operational and not architectural: a process tracks the published
-roster of RedStone and alerts on divergence from the configured set. The
-signer-roster tracking process in M5 owns that work. This analysis is the reason
-that the work is not optional.
+roster of RedStone and alerts on divergence from the configured set. That process
+is `kanon roster`, run on a schedule against every gateway (`RUNBOOK.md`, *Watch
+the roster*): it reports a roster signer absent from every round it watched as
+*silent*, which is how a removal shows, since nothing announces one on chain. This
+analysis is the reason that the watch is not optional.
 
-The addition direction fails closed, which is the correct direction. A set that
-shrinks to less than the threshold produces `ThresholdNotMet`. This is a refusal,
-and not a stale or wrong price. Registration also rejects a threshold larger than
-the signer count, so nobody can create the unreachable configuration on purpose.
+The addition direction costs nothing on the push path. The relayer and `kanon
+submit` send only the roster's packages and name each signer they leave out, so
+an added signer appears as a line saying so -- `package_from_unregistered_signer`
+in the relayer's log, `left out a package from 0x…` on `kanon`'s stderr -- not as
+a refused submission that LEZ charges for. The program is unchanged: it still
+refuses any payload carrying a package from outside the set, whoever submits it
+(*What the membership check does do*), so a submitter that forwards everything is
+refused as before.
+
+What fails closed is a roster served too thinly. If fewer of its signers are
+served than the threshold, the relayer sends nothing and logs
+`roster_short_of_threshold`, where it used to send a payload the program refused
+and charged for: `UnauthorisedSigner` if a stranger was among the packages, which
+is checked first, and `ThresholdNotMet` if not. Either way it is a missing update, not a
+stale or wrong price. Registration also rejects a threshold larger than the
+signer count, so nobody can create the unreachable configuration on purpose.
 
 ### Push and pull are not equal here, and pull is weaker
 
@@ -307,6 +335,8 @@ pull mode. It is also the weakness of pull mode, and it is easy to miss.
 A pull consumer that runs a stale signer set carries the full exposure of the
 removal direction. **Nobody can fix this centrally.** No admin transaction reaches
 the configuration of a consumer. Every pull consumer must track the roster itself.
+A consumer that fetches its own payloads has the addition direction too, and
+`kanon_sdk::payload::on_roster` is the same filter the relayer uses.
 
 This obligation belongs in the documentation of the pull library and in the SDK doc
 packet, and not only here.
@@ -335,9 +365,6 @@ packet, and not only here.
   provisional until three things happen: M2-00 captures the publish intervals, a
   relayer exists to time, and someone measures the skew between a RedStone signer's
   clock and the sequencer's.
-- One question that [ADR 13][adr13] deferred to M2: does an oracle read the
-  every-block clock account, or the 10-block or 50-block variant? No M2 task owns
-  this question.
 - Manipulation of the price formation of RedStone, upstream of the signers. Kanon
   verifies that a quorum of authorised signers said something. It cannot verify that
   what they said was correct.

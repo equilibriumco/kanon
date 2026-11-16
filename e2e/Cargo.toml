@@ -15,7 +15,7 @@ publish = false
 # `jf-poseidon2` -> `jf-crhf` -- which took the product lockfile from 384
 # packages to 798 and introduced seven git sources `deny.toml` does not allow.
 # None of that is in anything Kanon ships: it is the harness that talks to a node
-# somebody else wrote. Resolving it here keeps the delivered lockfile at 384, the
+# somebody else wrote. Resolving it here keeps the delivered lockfile at 383, the
 # product's source allowlist strict, and the `build and test` job off an
 # eleven-minute compile of a node it never runs.
 #
@@ -55,22 +55,39 @@ kanon-clock = { path = "../kanon-clock", version = "0.1.0" }
 # `[M2-16:01]` records the feature and what exposing it costs.
 verifier-core = { path = "../verifier-core", version = "0.1.0", features = ["test-fixtures"] }
 
-# The address derivations the generated validators check against, so the tests
-# derive the accounts a caller would rather than being told them.
-spel-framework = { git = "https://github.com/logos-co/spel.git", tag = "v0.6.0" }
+# The SDK, so this suite submits the call a caller would build rather than one it
+# hand-rolls. It brings no RPC client of its own -- being deliberately not a
+# transport (`[M2-19:01]`) -- so this adds our own crates and nothing else to a
+# lockfile that exists to keep the sequencer's graph out of the product's.
+kanon-sdk = { path = "../kanon-sdk", version = "0.1.0", features = ["payload"] }
+
+# The relayer, for one assertion that cannot be made anywhere else: that the
+# transaction envelope it hand-rolls is byte-for-byte what `common` builds.
+# `common` is the crate the relayer cannot have -- it pulls the Bedrock node and
+# the `# harness-only` sources that `source_boundary.rs` keeps out of everything
+# delivered -- and this is the one workspace where both exist at once.
+kanon-relayer = { path = "../kanon-relayer" }
 
 # LEZ's account types, under the name the product spells them. Same tag,
 # character for character, for the reason the root manifest gives: cargo does not
 # unify a `tag` source with a `rev` source even when both name one commit.
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.0" }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
 
-# The client half of LEZ. `lee` carries the transaction and message types,
-# `common` the envelope `sendTransaction` takes, and `sequencer_service_rpc` the
-# typed client. Hand-rolling the JSON-RPC would mean hand-rolling a transaction
-# envelope, which is exactly the thing these tests exist to stop guessing about.
-lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.0" }
-common = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.0" }
-sequencer_service_rpc = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.0", features = ["client"] }
+# The client half of LEZ: `lee` carries the transaction and message types, and
+# `program_loader_core` the loader's instructions, which is how a program is
+# deployed on v0.3. The transport is `kanon-chain`'s, reached through the
+# relayer -- the one the product ships. LEZ's own typed client and envelope
+# (`sequencer_service_rpc`, `common`) are deliberately absent: at v0.3 they pull
+# the Bedrock node, whose libp2p needs `k256` 0.13.4, and `verifier-core` pins
+# 0.13.3 exactly, because that is the release the guests' accelerated fork
+# patches and the cost figures were measured on. The two cannot share a graph,
+# and a harness is the one to give way. A transaction the sequencer executes is
+# a stronger check of the envelope than comparing it with `common`'s was.
+lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
+program_loader_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
+# The guest binary's format, to take the user ELF out of it: the loader stores
+# that and the protocol supplies the kernel.
+risc0-binfmt = "3.0.4"
 
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 
@@ -83,7 +100,25 @@ borsh = "1.8.0"
 # reason both programs declare theirs in a library.
 serde = { version = "1", features = ["derive"] }
 
+# For one assertion: `common`'s transaction envelope is a `Serialize` impl, so
+# reading what it puts on the wire means serialising it.
+serde_json = "1"
+
+# The HTTP client the relayer's own transport takes, so the last step of the push
+# test goes out the way the daemon sends it -- its hand-rolled `getAccountsNonces`
+# and `sendTransaction`, not the typed client this suite otherwise uses. Already
+# in the graph through `kanon-relayer`; this only makes it nameable here.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+
 # For one assertion per suite: that the compiled-in genesis constant really is
 # the account id of that suite's key, rather than a hex string that merely
 # matches the CI job's.
 hex = "0.4"
+
+# Encoding a signature the way a gateway publishes it, for the fixture that
+# serves packages this test signed. Already in the graph; this names it.
+base64 = "0.22"
+
+# Signing those packages, through `verifier-core`'s own builder -- the key type
+# is `k256`'s and a test that holds one has to name the crate.
+k256 = { version = "=0.13.3", default-features = false, features = ["ecdsa", "arithmetic"] }

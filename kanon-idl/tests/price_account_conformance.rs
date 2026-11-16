@@ -15,8 +15,8 @@
 //! offsets. Agreeing on field names would not save it if the widths or the
 //! order moved.
 
+use borsh::BorshDeserialize as _;
 use kanon_idl::{AccountId, OraclePriceAccount, PRICE_ACCOUNT_FIELDS, REFERENCE_TWAP_ORACLE_IDL};
-use lee_core::account::Data;
 use serde_json::Value;
 
 /// The account entry for the price account in the vendored IDL.
@@ -132,7 +132,7 @@ fn the_account_encodes_to_the_bytes_a_foreign_decoder_expects() {
     expected.extend_from_slice(&CONFIDENCE_INTERVAL.to_le_bytes());
 
     assert_eq!(
-        Data::from(&fixture()).as_ref(),
+        borsh::to_vec(&fixture()).expect("encodes").as_slice(),
         expected.as_slice(),
         "the encoding moved. This one assertion carries four separate promises: \
          the fields are in the declared order, the integers are little-endian, \
@@ -154,7 +154,7 @@ fn the_encoded_length_is_what_the_idl_field_types_add_up_to() {
          removed, or widened upstream"
     );
     assert_eq!(
-        Data::from(&fixture()).len(),
+        borsh::to_vec(&fixture()).expect("encodes").len(),
         declared,
         "the type we encode and the type the IDL declares are no longer the \
          same size, so one of them changed without the other"
@@ -162,11 +162,12 @@ fn the_encoded_length_is_what_the_idl_field_types_add_up_to() {
 }
 
 #[test]
-fn a_round_trip_through_the_on_chain_container_recovers_every_field() {
+fn a_round_trip_through_borsh_recovers_every_field() {
     let account = fixture();
 
-    let decoded = OraclePriceAccount::try_from(&Data::from(&account))
-        .expect("what `Data::from` wrote is what `try_from` reads");
+    let bytes = borsh::to_vec(&account).expect("encodes");
+    let decoded =
+        OraclePriceAccount::try_from_slice(&bytes).expect("what borsh wrote is what it reads");
 
     assert_eq!(decoded, account);
 }
@@ -177,28 +178,27 @@ fn a_seventh_field_would_be_a_break_rather_than_something_consumers_ignore() {
     // field has to go but does not make the change compatible: a consumer on
     // this decode path gets an error, not a price it can use. Worth knowing
     // before anyone reads "append-friendly" above as "safe to extend".
-    let mut bytes = Data::from(&fixture()).to_vec();
-    bytes.extend_from_slice(&0_u64.to_le_bytes());
-    let longer = Data::try_from(bytes).expect("far under the account data limit");
+    let mut longer = borsh::to_vec(&fixture()).expect("encodes");
+    longer.extend_from_slice(&0_u64.to_le_bytes());
 
     assert!(
-        OraclePriceAccount::try_from(&longer).is_err(),
+        OraclePriceAccount::try_from_slice(&longer).is_err(),
         "trailing bytes decoded cleanly, so this decode path tolerates a longer \
          account and the note about appending being a break is now wrong"
     );
 }
 
 #[test]
-fn the_reexported_type_is_constructible_with_the_documented_shape() {
-    // Cheap, but it is the assertion that the re-export is the real type rather
-    // than a coincidentally matching name in scope: this fails to compile if a
-    // field is renamed, removed, or changes type upstream.
+fn the_type_is_constructible_with_the_documented_shape() {
+    // Cheap, but it fails to compile if a field is renamed, removed, or changes
+    // type. On LEZ v0.3 the type is defined in this crate (M5-00), so this and
+    // the IDL comparison above are what hold it to upstream's shape.
     let account = OraclePriceAccount {
-        base_asset: Default::default(),
-        quote_asset: Default::default(),
+        base_asset: AccountId::default(),
+        quote_asset: AccountId::default(),
         price: 1,
         timestamp: 2,
-        source_id: Default::default(),
+        source_id: AccountId::default(),
         confidence_interval: 0,
     };
 

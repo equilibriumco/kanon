@@ -1,7 +1,7 @@
 # Reference consumer A: the aggregator-read half.
 #
-# The logic is here so the host workspace can test it; the SPEL program is the
-# guest binary under `guest/`, because that is what LEZ executes. The same split
+# The logic is here so the host workspace can test it; the guest binary under
+# `guest/` hands its `plan` and `apply` to LEZ, because that is what LEZ executes. The same split
 # `aggregator-program` and reference consumer B both use.
 #
 # `kanon-idl` is the point of this crate rather than an incidental dependency.
@@ -21,31 +21,14 @@ license.workspace = true
 # The canonical price account, and the `Q64.64` scale its price is on.
 kanon-idl.workspace = true
 
-# LEZ's account and post-state types. A consumer that means to bind the clock's
-# bytes to the account they came from, and a price account's data to the address
-# it was found at, has to name the types its dispatcher hands it.
+# LEZ's program model: `PlanInput`, `Plan`, the account and PDA types.
 lee_core.workspace = true
+# The seed hash behind every derived address, this program's and the
+# aggregator's. See `src/address.rs`.
+sha2.workspace = true
 
-# The clock, read from the account LEZ supplied rather than from a parameter.
-kanon-clock.workspace = true
-
-# `#[account_type]` for the accounts the IDL publishes, and `generate_idl!` for
-# the binary that emits it.
-spel-framework-macros.workspace = true
-# For `SpelError`, which the guest handler returns. The conversion lives here
-# rather than in the guest because the orphan rule puts it here: the errors are
-# this crate's and `SpelError` is not.
-spel-framework.workspace = true
 borsh = { workspace = true, features = ["derive"] }
 serde = { workspace = true }
-
-# A binary rather than an example, so `tests/idl.rs` can reach it through
-# `CARGO_BIN_EXE_generate-aggregator-read-idl` and assert the committed artefact
-# is current. The name is this package's own: binary names share one directory
-# under `target/`, so two packages emitting `generate-idl` overwrite each other.
-[[bin]]
-name = "generate-aggregator-read-idl"
-path = "src/bin/generate-aggregator-read-idl.rs"
 
 [dev-dependencies]
 # The push side, so the tests can write a price account the way the aggregator

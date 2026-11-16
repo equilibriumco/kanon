@@ -14,21 +14,20 @@ license = "MIT OR Apache-2.0"
 risc0-zkvm = { version = "=3.0.5", default-features = false, features = ["std"] }
 verifier-core = { path = "../../verifier-core", version = "0.1.0" }
 # Not for its own sake: linking it here is what proves the canonical price
-# account, and the LEZ and SPEL crates beneath it, cross-compile to riscv32.
+# account, and the LEZ crate beneath it, cross-compile to riscv32.
 # The aggregator guest needs that to be true, and this is where it fails early
 # if it stops being.
 kanon-idl = { path = "../../kanon-idl", version = "0.1.0" }
 
 # The aggregator program. The instruction set and the feed state live there so
-# the host can test them; this binary is the SPEL entry point that dispatches on
-# them, because the guest is what LEZ executes.
+# the host can test them; this binary hands its `plan` and `apply` to LEZ's
+# `run_program`, because the guest is what LEZ executes.
 aggregator-program = { path = "../../aggregator-program", version = "0.1.0" }
 
-# SPEL, and LEZ's account types under the name SPEL refers to them by. Both
-# spelled with the tag the root workspace uses: `nssa_core` *is* `lee_core`, and
-# cargo only unifies them when the source and tag match character for character.
-spel-framework = { git = "https://github.com/logos-co/spel.git", tag = "v0.6.0" }
-nssa_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.0", package = "lee_core" }
+# LEZ, spelled with the `rev` the root workspace uses: cargo only unifies the two
+# when the source and revision match character for character.
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
+borsh = { version = "1", features = ["derive"] }
 
 # The mixed configuration: accelerate recovery, leave keccak256 in software.
 # This is the cost baseline's recommendation rather than a default, and the reasoning is

@@ -1,0 +1,75 @@
+# Talking to a LEZ sequencer, for the host-side tools that have to.
+#
+# # Why this is a crate rather than a module in the relayer
+#
+# The relayer and the CLI need the same three things: JSON-RPC to a sequencer, a
+# signed transaction, and the envelope `sendTransaction` takes. Duplicating them
+# would mean two hand-rolled envelopes that can drift, and the entire argument for
+# hand-rolling one is that a single end-to-end test pins it against `common`'s.
+#
+# It cannot live in `kanon-sdk`, which is deliberately not a transport
+# (`[M2-19:01]`) -- that is what keeps an async runtime and a TLS stack out of the
+# product lockfile. And a CLI depending on a daemon is backwards.
+#
+# # Its own workspace, and why
+#
+# The same argument `kanon-relayer` and `e2e` make. This needs `reqwest` and
+# `lee`, neither of which is reachable from anything Kanon ships on chain, and
+# resolving here keeps the delivered lockfile clear of both.
+#
+# `lee` and **not** `common`: `common` owns the `LeeTransaction` envelope and
+# pulls the whole Bedrock node with it -- 473 packages to 756 -- along with every
+# git source `deny.toml` marks `# harness-only`, which
+# `traceability/tests/source_boundary.rs` keeps out of every lockfile for
+# something delivered. `src/submit.rs` has the whole argument.
+[workspace]
+members = ["."]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[package]
+name = "kanon-chain"
+description = "JSON-RPC to a LEZ sequencer, and the signed transaction it takes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# The instruction set and account order a call is built from.
+kanon-sdk = { path = "../kanon-sdk", version = "0.1.0" }
+
+# LEZ's transaction types and its signing: the message, its hash, the witness
+# set, the signature. Everything easy to get wrong is theirs rather than ours.
+lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
+
+# `Nonce`, which `lee` does not re-export. Same tag, character for character, for
+# the reason the root manifest gives: cargo does not unify a `tag` source with a
+# `rev` source even when both name one commit.
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
+
+# What the envelope is encoded with, at the version LEZ's own graph resolves.
+borsh = "1.8.0"
+
+# And what it is encoded *as*, on the wire.
+base64 = "0.22"
+
+# Account ids go on the wire as base58, which is how LEZ's `AccountId` serialises
+# itself and what `TESTNET.md` tells an operator to paste into `curl`.
+bs58 = "0.5"
+
+# HTTPS to the sequencer. rustls rather than native-tls, for the reason the
+# relayer gives: no OpenSSL to find at build or run time.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+
+# `arbitrary_precision` because a balance is a `u128` and the callers share a
+# `serde_json` with the gateway decoder, which needs it.
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+serde = { version = "1", features = ["derive"] }
+
+thiserror = "2"
+
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

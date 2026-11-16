@@ -41,7 +41,10 @@ pub mod test_support;
 pub use backend::{BackendError, Signature, SignerAddress, VerifierBackend};
 pub use decode::{DataPackage, DataPoint, DecodeError, Payload};
 pub use error::{ConfigError, VerifyError};
-pub use feed::{verify_feed, AssetPair, FeedConfig, VerifiedFeed, MAX_SIGNERS};
+pub use feed::{
+    fresh_while, signed_at, verify_feed, verify_feed_as_signed, AsSigned, AssetPair, FeedConfig,
+    VerifiedFeed, MAX_SIGNERS,
+};
 pub use value::{median, Value};
 
 /// This crate's version, for callers that record which verifier produced a

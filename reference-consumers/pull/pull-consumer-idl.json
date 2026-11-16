@@ -1,633 +1,234 @@
 {
-  "accounts": [
+  "idl": "kanon-lez-0.4",
+  "name": "kanon_pull_consumer",
+  "version": "0.1.0",
+  "encoding": "borsh",
+  "docs": "Kanon's pull-mode reference consumer on LEZ 0.4: a limit order that fills when a signed RedStone payload, verified inside the program against the roster it trusts for the feed, shows the market at or above the limit. A transaction delivers one borsh-encoded `Message` to one actor and declares every public actor its execution touches. IDL.md describes the format.",
+  "message": "Message",
+  "pda": {
+    "seed": "sha256(u32_le(len(name)) || name || value)",
+    "address": "sha256(\"/LEE/v0.2/AccountId/PDA/\" || 8 zero bytes || program || seed)"
+  },
+  "actors": [
     {
-      "name": "ConfigAccount",
-      "type": {
-        "fields": [
-          {
-            "name": "authority",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "pending",
-            "type": {
-              "option": {
-                "array": [
-                  "u8",
-                  32
-                ]
-              }
-            }
-          }
-        ],
-        "kind": "struct"
+      "name": "signer",
+      "docs": "The consumer's actor on the signing key's own account. An authority call is addressed here: the signature authorises the delivery, and the program reads the caller's identity from it.",
+      "account": { "input": "signer" },
+      "signs": true
+    },
+    {
+      "name": "owner",
+      "docs": "The consumer's actor on an order owner's own account, which opens the order by signing.",
+      "account": { "input": "owner" },
+      "signs": true
+    },
+    {
+      "name": "config",
+      "docs": "The authority, one per deployment.",
+      "account": { "pda": { "name": "KANON_PULL_CONFIG", "value": [] } },
+      "state": { "type": "ConfigAccount" }
+    },
+    {
+      "name": "trust",
+      "docs": "What the consumer believes for a feed: the roster, threshold, pair, scale and window a payload is verified against.",
+      "account": { "pda": { "name": "KANON_PULL_TRUST", "value": [{ "input": "feed_id" }] } },
+      "state": {
+        "type": "FeedTrust",
+        "empty": "never registered",
+        "raw": { "KANON_PULL_TRUST_RETIRED": "registered once, now retired" }
       }
     },
     {
-      "name": "OrderAccount",
-      "type": {
-        "fields": [
-          {
-            "name": "owner",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "feed_id",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "base_asset",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "quote_asset",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "decimals",
-            "type": "u8"
-          },
-          {
-            "name": "max_age_ms",
-            "type": "u64"
-          },
-          {
-            "name": "limit_price_q64",
-            "type": "u128"
-          },
-          {
-            "name": "filled",
-            "type": "bool"
-          }
-        ],
-        "kind": "struct"
-      }
+      "name": "order",
+      "docs": "An open order, at the address its id derives.",
+      "account": { "pda": { "name": "KANON_PULL_ORDER", "value": [{ "input": "order_id" }] } },
+      "state": { "type": "OrderAccount", "empty": "never opened" }
+    }
+  ],
+  "calls": [
+    {
+      "name": "establish_authority",
+      "docs": "Claim the authority, as the build's genesis key, while nobody holds it.",
+      "message": ["Authority", "EstablishAuthority"],
+      "to": "signer",
+      "actors": ["signer", "config"]
+    },
+    {
+      "name": "nominate_authority",
+      "docs": "Name a key that may take the authority over.",
+      "message": ["Authority", "NominateAuthority"],
+      "to": "signer",
+      "actors": ["signer", "config"]
+    },
+    {
+      "name": "accept_authority",
+      "docs": "Take the authority, signed by the nominee.",
+      "message": ["Authority", "AcceptAuthority"],
+      "to": "signer",
+      "actors": ["signer", "config"]
+    },
+    {
+      "name": "register_feed_trust",
+      "docs": "Record what the consumer will believe for a feed, or record it again once retired.",
+      "message": ["Authority", "RegisterFeedTrust"],
+      "inputs": [{ "name": "feed_id", "type": { "array": ["u8", 32] }, "from": "trust.feed_id" }],
+      "to": "signer",
+      "actors": ["signer", "config", "trust"]
+    },
+    {
+      "name": "rotate_signers",
+      "docs": "Move a feed's roster and threshold together.",
+      "message": ["Authority", "RotateSigners"],
+      "to": "signer",
+      "actors": ["signer", "config", "trust"]
+    },
+    {
+      "name": "deregister_feed_trust",
+      "docs": "Retire a feed.",
+      "message": ["Authority", "DeregisterFeedTrust"],
+      "to": "signer",
+      "actors": ["signer", "config", "trust"]
+    },
+    {
+      "name": "open_order",
+      "docs": "Record a price the owner is prepared to trade at. The terms must be the feed's registration's.",
+      "message": ["OpenOrder"],
+      "to": "owner",
+      "actors": ["owner", "trust", "order"]
+    },
+    {
+      "name": "settle",
+      "docs": "Fill an order if a payload verified here says the market reached its limit. Permissionless. `feed_id` is the feed the order is priced against, as the order holds it.",
+      "message": ["Settle"],
+      "inputs": [{ "name": "feed_id", "type": { "array": ["u8", 32] } }],
+      "to": "order",
+      "actors": ["order", "trust"]
+    }
+  ],
+  "internal": [
+    { "message": ["Governed"], "docs": "The signer's actor asks the config to check the authority and carry the call out." },
+    { "message": ["Trust"], "docs": "The config changes a feed's trust." },
+    { "message": ["Offer"], "docs": "The owner's actor offers an order to its feed's trust, which checks the terms against the registration." },
+    { "message": ["Open"], "docs": "The trust, having accepted the terms, opens the order." },
+    { "message": ["Verify"], "docs": "An order asks its feed's trust to verify a payload against the stored roster and the order's terms." },
+    { "message": ["Fill"], "docs": "The trust, having verified a price at or above the limit, fills the order." }
+  ],
+  "types": [
+    {
+      "name": "Message",
+      "kind": "enum",
+      "variants": [
+        { "name": "Authority", "tuple": [{ "defined": "AuthorityCall" }] },
+        {
+          "name": "OpenOrder",
+          "fields": [
+            { "name": "order_id", "type": { "array": ["u8", 32] } },
+            { "name": "feed_id", "type": { "array": ["u8", 32] } },
+            { "name": "base_asset", "type": { "array": ["u8", 32] } },
+            { "name": "quote_asset", "type": { "array": ["u8", 32] } },
+            { "name": "decimals", "type": "u8" },
+            { "name": "max_age_ms", "type": "u64" },
+            { "name": "limit_price_q64", "type": "u128" }
+          ]
+        },
+        {
+          "name": "Settle",
+          "fields": [
+            { "name": "order_id", "type": { "array": ["u8", 32] } },
+            { "name": "payload", "type": { "vec": "u8" } }
+          ]
+        },
+        { "name": "Governed", "tuple": [{ "defined": "AuthorityCall" }] },
+        { "name": "Trust", "tuple": [{ "defined": "TrustCall" }] },
+        {
+          "name": "Offer",
+          "fields": [
+            { "name": "order_id", "type": { "array": ["u8", 32] } },
+            { "name": "order", "type": { "defined": "OrderAccount" } }
+          ]
+        },
+        { "name": "Open", "tuple": [{ "defined": "OrderAccount" }] },
+        {
+          "name": "Verify",
+          "fields": [
+            { "name": "order_id", "type": { "array": ["u8", 32] } },
+            { "name": "order", "type": { "defined": "OrderAccount" } },
+            { "name": "payload", "type": { "vec": "u8" } }
+          ]
+        },
+        { "name": "Fill" }
+      ]
+    },
+    {
+      "name": "AuthorityCall",
+      "kind": "enum",
+      "variants": [
+        { "name": "EstablishAuthority" },
+        { "name": "NominateAuthority", "fields": [{ "name": "nominee", "type": { "array": ["u8", 32] } }] },
+        { "name": "AcceptAuthority" },
+        { "name": "RegisterFeedTrust", "fields": [{ "name": "trust", "type": { "defined": "FeedTrust" } }] },
+        {
+          "name": "RotateSigners",
+          "fields": [
+            { "name": "feed_id", "type": { "array": ["u8", 32] } },
+            { "name": "signers", "type": { "vec": { "array": ["u8", 20] } } },
+            { "name": "threshold", "type": "u8" }
+          ]
+        },
+        { "name": "DeregisterFeedTrust", "fields": [{ "name": "feed_id", "type": { "array": ["u8", 32] } }] }
+      ]
+    },
+    {
+      "name": "TrustCall",
+      "kind": "enum",
+      "variants": [
+        { "name": "Register", "tuple": [{ "defined": "FeedTrust" }] },
+        {
+          "name": "Rotate",
+          "fields": [
+            { "name": "feed_id", "type": { "array": ["u8", 32] } },
+            { "name": "signers", "type": { "vec": { "array": ["u8", 20] } } },
+            { "name": "threshold", "type": "u8" }
+          ]
+        },
+        { "name": "Retire", "fields": [{ "name": "feed_id", "type": { "array": ["u8", 32] } }] }
+      ]
+    },
+    {
+      "name": "ConfigAccount",
+      "kind": "struct",
+      "fields": [
+        { "name": "authority", "type": { "array": ["u8", 32] } },
+        { "name": "pending", "type": { "option": { "array": ["u8", 32] } } }
+      ]
     },
     {
       "name": "FeedTrust",
-      "type": {
-        "fields": [
-          {
-            "name": "data_service_id",
-            "type": "string"
-          },
-          {
-            "name": "feed_id",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "base_asset",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "quote_asset",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "decimals",
-            "type": "u8"
-          },
-          {
-            "name": "max_age_ms",
-            "type": "u64"
-          },
-          {
-            "name": "signers",
-            "type": {
-              "vec": {
-                "array": [
-                  "u8",
-                  20
-                ]
-              }
-            }
-          },
-          {
-            "name": "threshold",
-            "type": "u8"
-          }
-        ],
-        "kind": "struct"
-      }
+      "kind": "struct",
+      "fields": [
+        { "name": "data_service_id", "type": "string" },
+        { "name": "feed_id", "type": { "array": ["u8", 32] } },
+        { "name": "base_asset", "type": { "array": ["u8", 32] } },
+        { "name": "quote_asset", "type": { "array": ["u8", 32] } },
+        { "name": "decimals", "type": "u8" },
+        { "name": "max_age_ms", "type": "u64" },
+        { "name": "signers", "type": { "vec": { "array": ["u8", 20] } } },
+        { "name": "threshold", "type": "u8" }
+      ]
+    },
+    {
+      "name": "OrderAccount",
+      "kind": "struct",
+      "fields": [
+        { "name": "owner", "type": { "array": ["u8", 32] } },
+        { "name": "feed_id", "type": { "array": ["u8", 32] } },
+        { "name": "base_asset", "type": { "array": ["u8", 32] } },
+        { "name": "quote_asset", "type": { "array": ["u8", 32] } },
+        { "name": "decimals", "type": "u8" },
+        { "name": "max_age_ms", "type": "u64" },
+        { "name": "limit_price_q64", "type": "u128" },
+        { "name": "filled", "type": "bool" }
+      ]
     }
-  ],
-  "errors": [],
-  "instruction_type": "reference_consumer_pull::Instruction",
-  "instructions": [
-    {
-      "accounts": [
-        {
-          "init": false,
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": "KANON_PULL_CONFIG"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": true
-        },
-        {
-          "init": false,
-          "name": "authority",
-          "signer": true,
-          "writable": false
-        }
-      ],
-      "args": [],
-      "name": "establish_authority"
-    },
-    {
-      "accounts": [
-        {
-          "init": false,
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": "KANON_PULL_CONFIG"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": true
-        },
-        {
-          "init": false,
-          "name": "authority",
-          "signer": true,
-          "writable": false
-        }
-      ],
-      "args": [
-        {
-          "name": "nominee",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        }
-      ],
-      "name": "nominate_authority"
-    },
-    {
-      "accounts": [
-        {
-          "init": false,
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": "KANON_PULL_CONFIG"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": true
-        },
-        {
-          "init": false,
-          "name": "nominee",
-          "signer": true,
-          "writable": false
-        }
-      ],
-      "args": [],
-      "name": "accept_authority"
-    },
-    {
-      "accounts": [
-        {
-          "init": false,
-          "name": "trust",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "arg",
-                "path": "feed_id"
-              },
-              {
-                "kind": "const",
-                "value": "KANON_PULL_TRUST"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": true
-        },
-        {
-          "init": false,
-          "name": "authority",
-          "signer": true,
-          "writable": false
-        },
-        {
-          "init": false,
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": "KANON_PULL_CONFIG"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": false
-        }
-      ],
-      "args": [
-        {
-          "name": "data_service_id",
-          "type": "string"
-        },
-        {
-          "name": "feed_id",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        },
-        {
-          "name": "base_asset",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        },
-        {
-          "name": "quote_asset",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        },
-        {
-          "name": "decimals",
-          "type": "u8"
-        },
-        {
-          "name": "max_age_ms",
-          "type": "u64"
-        },
-        {
-          "name": "signers",
-          "type": {
-            "vec": {
-              "array": [
-                "u8",
-                20
-              ]
-            }
-          }
-        },
-        {
-          "name": "threshold",
-          "type": "u8"
-        }
-      ],
-      "name": "register_feed_trust"
-    },
-    {
-      "accounts": [
-        {
-          "init": false,
-          "name": "trust",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "arg",
-                "path": "feed_id"
-              },
-              {
-                "kind": "const",
-                "value": "KANON_PULL_TRUST"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": true
-        },
-        {
-          "init": false,
-          "name": "authority",
-          "signer": true,
-          "writable": false
-        },
-        {
-          "init": false,
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": "KANON_PULL_CONFIG"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": false
-        }
-      ],
-      "args": [
-        {
-          "name": "feed_id",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        },
-        {
-          "name": "signers",
-          "type": {
-            "vec": {
-              "array": [
-                "u8",
-                20
-              ]
-            }
-          }
-        },
-        {
-          "name": "threshold",
-          "type": "u8"
-        }
-      ],
-      "name": "rotate_signers"
-    },
-    {
-      "accounts": [
-        {
-          "init": false,
-          "name": "trust",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "arg",
-                "path": "feed_id"
-              },
-              {
-                "kind": "const",
-                "value": "KANON_PULL_TRUST"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": true
-        },
-        {
-          "init": false,
-          "name": "authority",
-          "signer": true,
-          "writable": false
-        },
-        {
-          "init": false,
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": "KANON_PULL_CONFIG"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": false
-        }
-      ],
-      "args": [
-        {
-          "name": "feed_id",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        }
-      ],
-      "name": "deregister_feed_trust"
-    },
-    {
-      "accounts": [
-        {
-          "init": false,
-          "name": "order",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "arg",
-                "path": "order_id"
-              },
-              {
-                "kind": "const",
-                "value": "KANON_PULL_ORDER"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": true
-        },
-        {
-          "init": false,
-          "name": "owner",
-          "signer": true,
-          "writable": false
-        },
-        {
-          "init": false,
-          "name": "trust",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "arg",
-                "path": "feed_id"
-              },
-              {
-                "kind": "const",
-                "value": "KANON_PULL_TRUST"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": false
-        }
-      ],
-      "args": [
-        {
-          "name": "order_id",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        },
-        {
-          "name": "feed_id",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        },
-        {
-          "name": "base_asset",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        },
-        {
-          "name": "quote_asset",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        },
-        {
-          "name": "limit_price_q64",
-          "type": "u128"
-        }
-      ],
-      "name": "open_order"
-    },
-    {
-      "accounts": [
-        {
-          "init": false,
-          "name": "order",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "arg",
-                "path": "order_id"
-              },
-              {
-                "kind": "const",
-                "value": "KANON_PULL_ORDER"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": true
-        },
-        {
-          "init": false,
-          "name": "trust",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "arg",
-                "path": "feed_id"
-              },
-              {
-                "kind": "const",
-                "value": "KANON_PULL_TRUST"
-              }
-            ]
-          },
-          "signer": false,
-          "writable": false
-        },
-        {
-          "init": false,
-          "name": "clock",
-          "signer": false,
-          "writable": false
-        }
-      ],
-      "args": [
-        {
-          "name": "order_id",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        },
-        {
-          "name": "feed_id",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        },
-        {
-          "name": "payload",
-          "type": {
-            "vec": "u8"
-          }
-        }
-      ],
-      "name": "settle"
-    }
-  ],
-  "name": "kanon_pull_consumer",
-  "types": [],
-  "version": "0.1.0"
+  ]
 }

@@ -1,4 +1,4 @@
-# The SDK over both modes. Not implemented yet.
+# The SDK over both modes.
 #
 # One requirement shapes the API: a developer must be able to switch between
 # push and pull "without changing the payload-handling code", so the SDK sits
@@ -13,3 +13,71 @@ license.workspace = true
 
 [dependencies]
 pull-lib.workspace = true
+
+# The push half: the instruction set, the account layouts, and the address
+# derivations `address.rs` publishes. A host crate taking the program's own crate
+# is deliberate -- the alternative is restating its contract here, which is the
+# duplication that module exists to end. It is also why `tests/mode_switch.rs`
+# can build what the aggregator would have written by calling the aggregator's
+# own writer, rather than shaping a fixture to pass.
+aggregator-program.workspace = true
+kanon-clock.workspace = true
+lee_core.workspace = true
+verifier-core.workspace = true
+borsh = { workspace = true, features = ["derive"] }
+
+# `payload`, and only `payload`, and only under its feature. See `[features]`
+# below: `arbitrary_precision` is unified across a workspace, and this crate is a
+# member of the delivered one.
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", features = ["arbitrary_precision"], optional = true }
+base64 = { version = "0.22", optional = true }
+thiserror = { version = "2", optional = true }
+
+[features]
+# Off by default, and the reason is a feature rather than a package.
+#
+# `payload` needs `serde_json`'s `arbitrary_precision`: the gateway renders each
+# value as a JSON number, the signature covers an integer, and reading the digits
+# as text is the whole of how the integer is recovered. Without it a `Number`
+# holds an `f64` and the rendering is corrupted before the scaling runs.
+#
+# Cargo unifies features across a build, and this crate is a member of the
+# delivered workspace -- so enabling it unconditionally turns it on for
+# `kanon-idl`, `aggregator-program`, `pull-lib`, `verifier-core`, the guests and
+# the reference consumers, none of which asked for it. That is the same argument
+# `aggregator-program/Cargo.toml` makes for refusing `preserve_order`, and this
+# one is stronger: `preserve_order` was refused as a *dev* dependency, so it
+# could be escaped by not building tests. This would be a normal one.
+#
+# `arbitrary_precision` is also the more invasive of the two. It changes `Value`'s
+# `Serialize`, so a number reaches any non-`serde_json` serializer as a struct
+# keyed `$serde_json::private::Number` -- anything routing a `Value` into borsh or
+# `risc0_zkvm::serde` changes shape silently. Nothing does today; a feature that
+# only bites later is exactly the kind this repository refuses up front.
+#
+# @diogofriggo on #86 measured the unification with
+# `cargo tree -e features -i serde_json` rather than inferring it. Behind this
+# feature the root workspace resolves `serde_json` with default features only,
+# which the same command now shows.
+#
+# The three workspaces that want a payload -- `kanon-relayer`, `kanon-cli` and
+# `e2e` -- enable it from their own, where the graph already carries an HTTP
+# stack and nothing goes on chain.
+payload = ["dep:base64", "dep:serde", "dep:serde_json", "dep:thiserror"]
+
+[dev-dependencies]
+# Default features, deliberately. The conformance vectors, read through
+# `verifier-core`'s own `tests/support/vectors.rs`, want plain JSON;
+# `arbitrary_precision` is the *normal* dependency's business, under the
+# `payload` feature. A dev dependency is also outside `--edges normal`, so this
+# one cannot reach anything that ships.
+serde_json = "1"
+# The committed RedStone capture, read through the same module `verifier-core`'s
+# own conformance suite reads it with, so the two cannot disagree about the
+# file's shape. Included by path, so each consumer declares its dependencies.
+hex = "0.4"
+# Consumer A, so `agrees_with_the_reference_consumer.rs` can drive both reads
+# over one account. A dev-dependency: the library is not built on a reference
+# consumer, it is checked against one.
+reference-consumer-aggregator-read = { path = "../reference-consumers/aggregator-read", version = "0.1.0" }

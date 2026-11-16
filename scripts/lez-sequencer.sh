@@ -13,8 +13,8 @@
 #     `lez-sequencer-image.yml`, and is what CI uses. Both leave the same layout
 #     behind, so `start`, `smoke` and `stop` do not care which ran.
 #
-#   * `start` runs the sequencer **in a container** by default, beside the
-#     Bedrock node that was already one. `KANON_SEQUENCER_RUNTIME=host` runs the
+#   * `start` runs the sequencer **in a container** by default.
+#     `KANON_SEQUENCER_RUNTIME=host` runs the
 #     binary as a host process instead, which is the only thing that works where
 #     the published image's glibc does not -- NixOS, or any host that is not
 #     x86_64 linux, where `build` is the way in. ADR 34 records the switch and
@@ -25,13 +25,26 @@
 #     sequencer built from any other revision than the one `lee_core` resolves
 #     to is the failure mode this exists to make impossible.
 #
-# Why it runs Bedrock plus `sequencer_service` directly rather than going
-# through `lgs test-node`, why CI pulls an image rather than building, and what
-# `start` feature-detects from the binary's `--help` and why: ADR 12,
+#   * From LEZ 0.4 the sequencer is built with its `standalone` feature, which
+#     mocks the Bedrock connection: there is no Bedrock node to run beside it.
+#     It is set up into a home once (`setup`) and started from it (`start`).
+#
+#   * `KANON_SEQUENCER_MODE=indexed` runs the whole stack instead: LEZ's
+#     single-node Bedrock, a sequencer built without `standalone` that settles
+#     to it, and LEZ's indexer following the channel. That is the only way to
+#     read a program's events back -- the sequencer serves none, the indexer
+#     does (`getEvents`) -- and it costs a Bedrock node, so it is opt-in.
+#
+# Why it runs `sequencer_service` directly rather than going through `lgs
+# test-node`, and why CI pulls an image rather than building: ADR 12,
 # `adr/0012-a-standalone-lez-sequencer-without-lgs-run-from-a-prebuilt-image.md`.
 #
 # Requirements: docker (with the compose plugin), a host Rust toolchain, git,
-# curl. On NixOS, `nix-shell` provides everything but the docker daemon.
+# curl. On NixOS, `nix-shell` provides everything but the docker daemon. An
+# indexed stack in the host runtime also needs RISC Zero's `r0vm` 3.0.5 where
+# risc0 finds it (`~/.risc0`, or `RISC0_SERVER_PATH`): without one the indexer
+# stops a few blocks in and logs nothing (see `indexer_up`). The image carries
+# its own.
 set -euo pipefail
 
 readonly REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -67,7 +80,14 @@ readonly RUNTIME="${KANON_SEQUENCER_RUNTIME:-container}"
 # The script owns the number and `format` prints it, the way `pin` prints the
 # revision, so `lez-sequencer-image.yml` stamps what this file asks for rather
 # than carrying a second copy to keep in step.
-readonly IMAGE_FORMAT=1
+# 3: libpcsclite1 joined the apt list, after a format-2 image that could not
+# start was left in the runners' local docker. 4: the binary is built with
+# `prove`, so a format-3 image's payload is not one to reuse. 5: a format-4
+# image went out with the old binary before the forced rebuild replaced it,
+# and a runner that pulled it would keep it at 4. 6: the payload carries the
+# Bedrock-backed sequencer and the indexer too, for an indexed stack. 7: and
+# `r0vm`, which the indexer cannot apply blocks without.
+readonly IMAGE_FORMAT=7
 # The label it is stamped as, on both sides.
 readonly FORMAT_LABEL=co.equilibrium.kanon.image-format
 # Marks a container this script started, so a name collision with something
@@ -78,11 +98,16 @@ readonly OWNER_LABEL=co.equilibrium.kanon.sequencer
 # sharing a port.
 readonly CONTAINER="${KANON_SEQUENCER_CONTAINER:-kanon-lez-sequencer}"
 readonly PORT="${KANON_SEQUENCER_PORT:-3055}"
+# The Bedrock wallet key `setup` records as paying the node's inscriptions:
+# LEZ's own debug value (its `Justfile`'s `BEDROCK_FUNDING_PUBLIC_KEY`). A
+# standalone sequencer never spends it, but `setup` requires one.
+readonly FUNDING_PUBLIC_KEY="2e03b2eff5a45478e7e79668d2a146cf2c5c7925bce927f2b1c67f2ab4fc0d26"
 # Where the image keeps the config the sequencer is pointed at. The image's own
 # copy of the file `fetch` extracts, so the two runtimes read the same bytes --
-# LEZ's committed debug config, unmodified, which is the property ADR 12 chose
-# host networking to keep.
-readonly CONTAINER_CONFIG=/lez/lez/sequencer/service/configs/debug/sequencer_config.json
+# LEZ's committed local-network config, unmodified, which is the property ADR 12
+# chose host networking to keep. It was `configs/debug/sequencer_config.json`
+# until LEZ #980 moved it, byte for byte, to `networks/local.json`.
+readonly CONTAINER_CONFIG=/lez/lez/sequencer/service/networks/local.json
 # The image's WORKDIR, and where the run state is bind-mounted. Named because
 # `--home` has to be given the path as the *sequencer* sees it, not as the host
 # does.
@@ -94,11 +119,25 @@ readonly CONTAINER_HOME=/var/lib/lez
 # would go on to run `--help` with an empty command and report that instead.
 HOST_CONFIG=""
 HOST_BIN=""
-# Fixed by the debug config's `bedrock_config.node_url`, which is
-# `http://localhost:18080`. Changing it means rewriting the config, so it is
-# not offered as a knob.
-readonly BEDROCK_PORT=18080
 readonly READY_TIMEOUT="${KANON_SEQUENCER_TIMEOUT:-180}"
+# `standalone` (the default): the sequencer alone, Bedrock mocked. `indexed`:
+# Bedrock, the sequencer settling to it, and the indexer.
+readonly MODE="${KANON_SEQUENCER_MODE:-standalone}"
+# Fixed by LEZ's debug configs: the sequencer's and the indexer's
+# `bedrock_config` both name `localhost:18080`, and Bedrock's own listens there.
+readonly BEDROCK_PORT=18080
+# The channel the debug configs post the sequencer's blocks to, and the indexer
+# reads them from: both LEZ configs name it.
+readonly CHANNEL_ID=0101010101010101010101010101010101010101010101010101010101010101
+# The devnet makes a block every two seconds or so (1 s slots, activation 1/2),
+# so a minute without one is a stall, not bad luck.
+readonly BEDROCK_BLOCK_TIMEOUT=60
+readonly INDEXER_PORT="${KANON_INDEXER_PORT:-8779}"
+readonly INDEXER_CONTAINER="${CONTAINER}-indexer"
+# The indexer's config, as the image carries it; LEZ's debug one, which keeps
+# every event (`"event_filter": "archival"`) and follows the channel the
+# sequencer's debug config creates.
+readonly CONTAINER_INDEXER_CONFIG=/lez/lez/indexer/service/configs/debug/indexer_config.json
 
 log() { printf '[lez-sequencer] %s\n' "$*" >&2; }
 die() { log "$*"; exit 1; }
@@ -161,7 +200,7 @@ remove_state_subpath() {
 #
 # Every product lockfile, and deliberately not `m0/`'s. This sequencer exists to
 # integration-test the product, so it has to match the product, and the two are no
-# longer the same answer: the product tracks LEZ v0.2.0, because that is what
+# longer the same answer: the product tracks LEZ v0.2.4, because that is what
 # `twap_oracle_core` pins and therefore what the canonical price account is built
 # against, while `m0/` stays at v0.2.1 because that is what its published figures
 # were measured against. Neither is wrong, and the workspace split is what lets
@@ -196,6 +235,10 @@ cmd_pin() { lez_rev; printf '\n'; }
 
 cmd_format() { printf '%s\n' "$IMAGE_FORMAT"; }
 
+cmd_tag() { printf '%s-f%s\n' "$(lez_rev)" "$IMAGE_FORMAT"; }
+
+cmd_checkout() { checkout_dir; printf '\n'; }
+
 cmd_build() {
   local rev dir
   rev="$(lez_rev)"
@@ -216,9 +259,41 @@ cmd_build() {
   actual="$(git -C "$dir" rev-parse HEAD)"
   [ "$actual" = "$rev" ] || die "checkout at $dir is $actual, expected $rev"
 
-  log "building sequencer_service (first build takes minutes)"
-  ( cd "$dir" && cargo build --release --bin sequencer_service )
-  log "built $dir/target/release/sequencer_service"
+  log "building sequencer_service, both ways, and indexer_service (first build takes minutes)"
+  # `standalone` replaces the Bedrock connection with LEZ's own mock, which is
+  # what "a sequencer in standalone mode" means from LEZ 0.4 on: no Bedrock
+  # node to start, resolve or wait for. `prove` links risc0's executor in
+  # process, as LEZ's own Dockerfile builds it; without it every execution,
+  # genesis included, spawns an `r0vm`, and without one the sequencer dies at
+  # genesis with "No such file or directory".
+  #
+  # The indexer re-executes every block, so it is built with `prove` too, and
+  # still needs an `r0vm` (see `indexer_up`); without one CI's failed block 1
+  # with "No such file or directory" and parked behind it.
+  #
+  # The two builds share one target directory and one binary name, so the
+  # Bedrock-backed one is built first and copied aside, and the standalone one
+  # last, leaving `sequencer_service` what every other caller expects. Only the
+  # crates the feature reaches are rebuilt each way.
+  (
+    cd "$dir"
+    cargo build --release --features prove -p sequencer_service --bin sequencer_service
+    cp target/release/sequencer_service target/release/sequencer_service_bedrock
+    cargo build --release --features standalone,prove -p sequencer_service --bin sequencer_service
+    cargo build --release --features prove -p indexer_service --bin indexer_service
+  )
+  log "built $dir/target/release/{sequencer_service,sequencer_service_bedrock,indexer_service}"
+
+  # Bedrock's node, as a host binary, for an indexed stack in the host runtime.
+  # The container runtime resolves its own through LEZ's compose file instead.
+  # Once per checkout, which is one LEZ revision: the resolver asks GitHub's API
+  # about releases on every run, and is rate-limited for it.
+  if [ "$MODE" = indexed ] && [ "$RUNTIME" = host ] \
+    && [ ! -x "$dir/bedrock/.resolved-host/logos-blockchain-node" ]; then
+    log "resolving the host bedrock node (first run builds it)"
+    ( cd "$dir" && python3 bedrock/tools/resolve_bedrock_node.py --target-platform host \
+      --output-directory bedrock/.resolved-host --target-directory target/bedrock-node-host )
+  fi
 }
 
 # The prebuilt alternative to `build`, for CI.
@@ -233,17 +308,25 @@ cmd_build() {
 # it, and the binary it carries is dynamically linked against ubuntu-24.04, so
 # this is for CI. On a developer machine, and on NixOS in particular, use
 # `build`.
-image_ref() { printf '%s:%s' "$IMAGE" "$(lez_rev)"; }
+#
+# The tag is the revision and the image format, so a branch whose script needs
+# another format pulls its own image instead of refusing the one a branch
+# ahead of it published at the same revision -- one tag per revision let
+# whichever published last break every other branch's sequencer job.
+image_ref() { printf '%s:%s' "$IMAGE" "$(cmd_tag)"; }
 
 # The image for the pinned revision, on this machine.
 #
 # An image already present is used as-is, which makes both callers idempotent and
 # lets the container path be exercised locally against a hand-built image rather
-# than only against the registry.
+# than only against the registry -- unless it is of another format, which a
+# republish at the same revision replaces: a runner that kept the old one would
+# otherwise refuse it for ever rather than fetch the new.
 ensure_image() {
   local ref
   ref="$(image_ref)"
-  if docker image inspect "$ref" >/dev/null 2>&1; then
+  if docker image inspect "$ref" >/dev/null 2>&1 \
+    && [ "$(image_format "$ref")" = "$IMAGE_FORMAT" ]; then
     log "using local image $ref"
   else
     log "pulling $ref"
@@ -310,10 +393,19 @@ cmd_fetch() {
   rev="$(lez_rev)"
   dir="$(checkout_dir)"
 
-  if [ -x "$dir/target/release/sequencer_service" ]; then
-    log "sequencer for $rev already present at $dir"
+  if [ -x "$dir/target/release/sequencer_service" ] \
+    && [ -x "$dir/target/release/sequencer_service_bedrock" ] \
+    && [ -x "$dir/target/release/indexer_service" ]; then
+    log "sequencer and indexer for $rev already present at $dir"
     return 0
   fi
+
+  # A checkout `build` made is a clone with a multi-gigabyte incremental build
+  # in it, and on runners that share a home it is the image workflow's own:
+  # replacing it with an image's payload would cost the next build an hour from
+  # cold. Only a directory `fetch` made is `fetch`'s to replace.
+  [ ! -d "$dir/.git" ] || die \
+    "$dir is a build checkout without every binary this script runs -- usually a build that stopped part way, or one from before the indexer joined; finish it with: $0 build (minutes, since the build is incremental)"
 
   ensure_image
 
@@ -326,48 +418,33 @@ cmd_fetch() {
   # `FROM scratch` and `docker create` refused without one; the image has an
   # entrypoint of its own now, so it is redundant rather than load-bearing, and
   # harmless either way because nothing here runs.
-  cid="$(docker create "$IMAGE:$rev" /lez/target/release/sequencer_service)" \
-    || die "could not create a container from $IMAGE:$rev"
+  cid="$(docker create "$(image_ref)" /lez/target/release/sequencer_service)" \
+    || die "could not create a container from $(image_ref)"
   if ! docker cp "$cid:/lez/." "$dir/"; then
     docker rm -f "$cid" >/dev/null 2>&1 || true
-    die "could not extract the payload from $IMAGE:$rev"
+    die "could not extract the payload from $(image_ref)"
   fi
   docker rm -f "$cid" >/dev/null 2>&1 || true
 
-  chmod +x "$dir/target/release/sequencer_service"
+  chmod +x "$dir/target/release/"{sequencer_service,sequencer_service_bedrock,indexer_service}
   log "extracted $rev to $dir"
+}
+
+# The sequencer binary this mode runs: the standalone build, or the one that
+# settles to Bedrock (`cmd_build`).
+sequencer_name() {
+  if [ "$MODE" = indexed ]; then
+    printf 'sequencer_service_bedrock'
+  else
+    printf 'sequencer_service'
+  fi
 }
 
 sequencer_bin() {
   local bin
-  bin="$(checkout_dir)/target/release/sequencer_service"
+  bin="$(checkout_dir)/target/release/$(sequencer_name)"
   [ -x "$bin" ] || die "no sequencer binary at $bin; run: $0 build"
   printf '%s' "$bin"
-}
-
-bedrock_up() {
-  local dir
-  dir="$(checkout_dir)/bedrock"
-  # Wanted in both runtimes: the compose file is LEZ's own and has to be on the
-  # host for `docker compose` to read it, so even the container path needs a
-  # checkout. `fetch` is the cheap way to get one.
-  [ -d "$dir" ] || die \
-    "no bedrock directory in the LEZ checkout at $dir; run: $0 fetch (or $0 build)"
-
-  log "starting bedrock node (docker compose)"
-  ( cd "$dir" && docker compose up -d )
-
-  # The sequencer's own startup blocks on Bedrock's time service, so waiting
-  # here turns "sequencer never came up" into "bedrock never came up", which is
-  # the more useful failure.
-  local waited=0
-  until curl -fsS -m 5 "http://localhost:$BEDROCK_PORT/time/info" >/dev/null 2>&1; do
-    waited=$((waited + 2))
-    [ "$waited" -lt "$READY_TIMEOUT" ] \
-      || die "bedrock did not answer /time/info within ${READY_TIMEOUT}s"
-    sleep 2
-  done
-  log "bedrock up on :$BEDROCK_PORT"
 }
 
 # What is the sequencer this state directory started doing?
@@ -387,15 +464,21 @@ bedrock_up() {
 # rounds of review found seven ways to fail *open* on this; the round that fixed
 # them introduced one that failed closed. The states are named now so that neither
 # can recur by a caller inventing its own answer.
-sequencer_state() {
-  local id state running
-  id="$(started_container)" || true
+sequencer_state() { component_state pid container; }
+
+# The same question of one component, by the pid file a host run of it wrote
+# and the container-id file a container run of it wrote (either may be empty).
+# The sequencer is one; in an indexed stack the indexer and a host Bedrock are
+# the others, and their data lives under the same state directory.
+component_state() {
+  local pidfile="$1" idfile="$2" id="" state running
+  [ -n "$idfile" ] && [ -f "$STATE_DIR/$idfile" ] && id="$(cat "$STATE_DIR/$idfile")"
   state=absent
   [ -n "$id" ] && state="$(container_state "$id")"
 
   # A live host process outranks whatever the container is doing: `stop` has to
   # keep the database for it either way.
-  if [ -f "$STATE_DIR/pid" ] && kill -0 "$(cat "$STATE_DIR/pid")" 2>/dev/null; then
+  if [ -f "$STATE_DIR/$pidfile" ] && kill -0 "$(cat "$STATE_DIR/$pidfile")" 2>/dev/null; then
     printf 'running'
     return
   fi
@@ -415,8 +498,27 @@ sequencer_state() {
   esac
 }
 
-# May something still be alive? Uncertainty answers yes; a stopped container is
-# not alive, and is `start`'s to reclaim.
+# Everything this state directory may have started, as one answer: the most
+# alive of its components. `running` over `unknown` over `stopped` over `gone`,
+# so a dead sequencer beside a live indexer is not a stack that is safe to
+# delete, and an unanswerable docker is never read as an absence.
+stack_state() {
+  local each worst=gone
+  for each in "$(sequencer_state)" "$(component_state indexer.pid indexer.container)" \
+    "$(component_state bedrock.pid '')"; do
+    case "$each:$worst" in
+      running:*) worst=running ;;
+      unknown:gone|unknown:stopped) worst=unknown ;;
+      stopped:gone) worst=stopped ;;
+    esac
+  done
+  printf '%s' "$worst"
+}
+
+# May the sequencer still be alive? Uncertainty answers yes; a stopped
+# container is not alive, and is `start`'s to reclaim. The sequencer alone, for
+# the readiness loop: a live Bedrock beside a dead sequencer is still a failed
+# start.
 sequencer_alive() {
   case "$(sequencer_state)" in
     running|unknown) return 0 ;;
@@ -424,8 +526,9 @@ sequencer_alive() {
   esac
 }
 
-# Is it safe to delete the run state? Only a confirmed absence is.
-sequencer_gone() { [ "$(sequencer_state)" = gone ]; }
+# Is it safe to delete the run state? Only a confirmed absence of everything
+# that writes under it is.
+sequencer_gone() { [ "$(stack_state)" = gone ]; }
 
 # Brings `$STATE_DIR/sequencer.log` up to date.
 #
@@ -454,20 +557,18 @@ refresh_log() {
 # both callers below turn a failure here into an error.
 sequencer_help() {
   if [ "$RUNTIME" = container ]; then
-    docker run --rm "$(image_ref)" --help 2>&1
+    docker run --rm --entrypoint "/lez/target/release/$(sequencer_name)" "$(image_ref)" --help 2>&1
   else
     "$HOST_BIN" --help 2>&1
   fi
 }
 
-# The sequencer in a container, beside the Bedrock node that was already one.
+# The sequencer in a container.
 #
-# `--network host` is what lets the committed config be used exactly as it
-# ships. `bedrock_config.node_url` is `http://localhost:18080`, and in a bridge
-# network `localhost` is the container itself, so any other arrangement means
-# rewriting a field of LEZ's own config -- which is the thing ADR 12 set out not
-# to do. It also puts the RPC straight onto the host's `$PORT`, so nothing
-# downstream has to know a container is involved. It needs no setting up on
+# `--network host` puts the RPC straight onto the host's `$PORT`, bound to
+# loopback by `--rpc-listen-address`, so nothing downstream has to know a
+# container is involved. (Before LEZ 0.4 it was also what let the debug config
+# reach a Bedrock node on `localhost`; standalone, there is none.) It needs no setting up on
 # linux; on Docker Desktop it needs 4.34 or later with host networking enabled
 # in Settings -> Resources -> Network, which is off by default.
 # `KANON_SEQUENCER_RUNTIME=host` is the way out either way, and ADR 34 records
@@ -487,6 +588,16 @@ start_container() {
   # nothing, conclude nothing was running and delete the state directory while
   # `foo` still had it mounted. The id is what this run actually created.
   local id
+  # LEZ 0.4's sequencer is set up once into its home, then started from it.
+  docker run --rm \
+    --user "$(id -u):$(id -g)" \
+    --volume "$home:$CONTAINER_HOME" \
+    --entrypoint "/lez/target/release/$(sequencer_name)" \
+    "$(image_ref)" \
+    setup "$CONTAINER_HOME/node" --config "$CONTAINER_CONFIG" \
+      --funding-public-key "$FUNDING_PUBLIC_KEY" --create-channel \
+    >"$STATE_DIR/setup.log" 2>&1 \
+    || { cat "$STATE_DIR/setup.log" >&2; die "the sequencer's setup failed"; }
   id="$(docker run --detach --name "$CONTAINER" \
     --label "$OWNER_LABEL=1" \
     --network host \
@@ -494,8 +605,9 @@ start_container() {
     --volume "$home:$CONTAINER_HOME" \
     --env RISC0_DEV_MODE="${RISC0_DEV_MODE:-1}" \
     --env RUST_LOG="${RUST_LOG:-info}" \
+    --entrypoint "/lez/target/release/$(sequencer_name)" \
     "$(image_ref)" \
-    "$CONTAINER_CONFIG" --port "$PORT" "$@")" \
+    start "$CONTAINER_HOME/node" --rpc-listen-address "127.0.0.1:$PORT")" \
     || die "could not start $CONTAINER from $(image_ref)"
   printf '%s' "$id" >"$STATE_DIR/container"
 }
@@ -533,21 +645,202 @@ start_host() {
   home="$STATE_DIR/home"
 
   log "starting sequencer on :$PORT (home $home)"
+  # LEZ 0.4's sequencer is set up once into its home, then started from it.
+  "$HOST_BIN" setup "$home/node" --config "$HOST_CONFIG" \
+    --funding-public-key "$FUNDING_PUBLIC_KEY" --create-channel \
+    >"$STATE_DIR/setup.log" 2>&1 \
+    || { cat "$STATE_DIR/setup.log" >&2; die "the sequencer's setup failed"; }
   (
     cd "$home"
     RISC0_DEV_MODE="${RISC0_DEV_MODE:-1}" RUST_LOG="${RUST_LOG:-info}" \
-      "$HOST_BIN" "$HOST_CONFIG" --port "$PORT" "$@" \
+      "$HOST_BIN" start "$home/node" --rpc-listen-address "127.0.0.1:$PORT" \
       >"$STATE_DIR/sequencer.log" 2>&1 &
     printf '%s' "$!" >"$STATE_DIR/pid"
   )
 }
 
+# LEZ's single-node Bedrock, for an indexed stack: its compose file in the
+# container runtime, as before LEZ 0.4, and the node binary `build` resolved in
+# the host runtime, run from a copy of the same two configs under the state
+# directory (its state is written beside them).
+bedrock_up() {
+  local dir
+  dir="$(checkout_dir)/bedrock"
+  [ -d "$dir" ] || die \
+    "no bedrock directory in the LEZ checkout at $dir; run: $0 fetch (or $0 build)"
+
+  if [ "$RUNTIME" = container ]; then
+    # The compose file builds its image from a node binary resolved into
+    # `bedrock/.resolved/` -- a matching release if there is one, otherwise a
+    # build of the Cargo-resolved Logos revision. LEZ's own resolver does that;
+    # it is run once per checkout and its output reused.
+    if [ ! -x "$dir/.resolved/logos-blockchain-node" ]; then
+      log "resolving the bedrock node binary (first run builds or downloads it)"
+      bash "$dir/tools/resolve_bedrock_node_in_docker.sh"
+    fi
+    log "starting bedrock node (docker compose)"
+    ( cd "$dir" && docker compose up -d --build )
+  else
+    local node="$dir/.resolved-host/logos-blockchain-node" run="$STATE_DIR/home/bedrock"
+    [ -x "$node" ] || die \
+      "no host bedrock node at $node; run: KANON_SEQUENCER_MODE=indexed KANON_SEQUENCER_RUNTIME=host $0 build"
+    mkdir -p "$run"
+    cp "$dir/node-config.yaml" "$dir/deployment-settings.yaml" "$run/"
+    log "starting bedrock node (host process)"
+    (
+      cd "$run"
+      # What LEZ's container entrypoint sets: proofs of leadership are mocked.
+      POL_PROOF_DEV_MODE=true "$node" node-config.yaml --deployment deployment-settings.yaml \
+        >"$STATE_DIR/bedrock.log" 2>&1 &
+      printf '%s' "$!" >"$STATE_DIR/bedrock.pid"
+    )
+  fi
+
+  # The sequencer's own startup blocks on Bedrock, so waiting here turns
+  # "sequencer never came up" into "bedrock never came up", which is the more
+  # useful failure.
+  local waited=0
+  until curl -fsS -m 5 "http://localhost:$BEDROCK_PORT/cryptarchia/info" >/dev/null 2>&1; do
+    waited=$((waited + 2))
+    [ "$waited" -lt "$READY_TIMEOUT" ] || {
+      bedrock_log_tail
+      die "bedrock did not answer within ${READY_TIMEOUT}s"
+    }
+    sleep 2
+  done
+  # Answering is not producing, and a sequencer settling to a Bedrock that makes
+  # no blocks sits silent until its own timeout.
+  bedrock_producing || {
+    bedrock_log_tail
+    die "bedrock answers but made no block in ${BEDROCK_BLOCK_TIMEOUT}s"
+  }
+  log "bedrock up on :$BEDROCK_PORT, producing blocks"
+}
+
+# Bedrock's chain height, or nothing if it cannot be read.
+bedrock_height() {
+  curl -fsS -m 5 "http://localhost:$BEDROCK_PORT/cryptarchia/info" 2>/dev/null \
+    | grep -o '"height": *[0-9]*' | grep -o '[0-9]*$' || true
+}
+
+# Whether the height moves within BEDROCK_BLOCK_TIMEOUT. The first reading may
+# be empty while the node starts; any reading after a different one counts.
+bedrock_producing() {
+  local first="" now waited=0
+  while [ "$waited" -lt "$BEDROCK_BLOCK_TIMEOUT" ]; do
+    now="$(bedrock_height)"
+    if [ -n "$now" ]; then
+      if [ -z "$first" ]; then
+        first="$now"
+      elif [ "$now" != "$first" ]; then
+        return 0
+      fi
+    fi
+    sleep 2
+    waited=$((waited + 2))
+  done
+  return 1
+}
+
+# The end of Bedrock's log, for a failure to be read beside.
+bedrock_log_tail() {
+  log "bedrock's last log lines:"
+  if [ "$RUNTIME" = container ]; then
+    ( cd "$(checkout_dir)/bedrock" && docker compose logs --no-color --tail 40 ) >&2 2>&1 || true
+  else
+    tail -40 "$STATE_DIR/bedrock.log" >&2 2>/dev/null || true
+  fi
+}
+
+# LEZ's indexer, following the channel the sequencer settles to Bedrock, with
+# its data under the state directory. Started before the sequencer, so it is
+# there from the channel's first block; `indexer_ready` waits for it once the
+# sequencer is up.
+#
+# At f6afdd28 the indexer applies blocks only when it can run an external
+# `r0vm` and is not in RISC0 dev mode -- built with `prove` or without.
+# Otherwise it indexes a few blocks past a program's deployment and stops,
+# logging nothing. Measured: dev mode with `r0vm` stalls, `prove` without
+# `r0vm` stalls, either without both stalls; only dev mode off with `r0vm`
+# reads every event back. So it never inherits the caller's
+# `RISC0_DEV_MODE` (LEZ's `Justfile` suggests dev mode for it), and the image
+# carries `r0vm` for it. The sequencer, built with `prove`, needs neither.
+#
+# Its RPC listens on every interface: `indexer_service` takes only `--port` and
+# binds 0.0.0.0 (`lez/indexer/service/src/lib.rs`), with no flag for an
+# address, and under `--network host` that is the machine's. The sequencer is
+# bound to loopback. It cannot be put on docker's bridge instead, because its
+# config names Bedrock as `localhost:18080`.
+# The indexer's log filter: `KANON_INDEXER_LOG` when set, so its HTTP client can
+# be logged on its own (`info,reqwest=trace`, for a stall: see `diagnose`)
+# without the sequencer's log growing too; otherwise `RUST_LOG`, then `info`.
+indexer_log() { printf '%s' "${KANON_INDEXER_LOG:-${RUST_LOG:-info}}"; }
+
+indexer_up() {
+  local data="$STATE_DIR/home/indexer"
+  mkdir -p "$data"
+  if [ "$RUNTIME" = container ]; then
+    local id
+    id="$(docker run --detach --name "$INDEXER_CONTAINER" \
+      --label "$OWNER_LABEL=1" \
+      --network host \
+      --user "$(id -u):$(id -g)" \
+      --volume "$data:$CONTAINER_HOME/indexer" \
+      --env RISC0_DEV_MODE=0 \
+      --env RISC0_SERVER_PATH=/lez/target/release/r0vm \
+      --env RUST_LOG="$(indexer_log)" \
+      --entrypoint /lez/target/release/indexer_service \
+      "$(image_ref)" \
+      "$CONTAINER_INDEXER_CONFIG" --port "$INDEXER_PORT" --data-dir "$CONTAINER_HOME/indexer")" \
+      || die "could not start $INDEXER_CONTAINER from $(image_ref)"
+    printf '%s' "$id" >"$STATE_DIR/indexer.container"
+  else
+    local dir bin
+    dir="$(checkout_dir)"
+    bin="$dir/target/release/indexer_service"
+    [ -x "$bin" ] || die "no indexer binary at $bin; run: $0 build"
+    (
+      RISC0_DEV_MODE=0 RUST_LOG="$(indexer_log)" \
+        "$bin" "$dir/lez/indexer/service/configs/debug/indexer_config.json" \
+        --port "$INDEXER_PORT" --data-dir "$data" >"$STATE_DIR/indexer.log" 2>&1 &
+      printf '%s' "$!" >"$STATE_DIR/indexer.pid"
+    )
+  fi
+}
+
+# Ready once the indexer answers with an indexed block, so a caller's first
+# `getEvents` has something to range over.
+indexer_ready() {
+  local waited=0 tip
+  until tip="$(curl -fsS -m 5 -X POST "http://127.0.0.1:$INDEXER_PORT" \
+      -H 'content-type: application/json' \
+      -d '{"jsonrpc":"2.0","id":1,"method":"getLastFinalizedBlockId","params":[]}' 2>/dev/null)" \
+    && printf '%s' "$tip" | grep -Eq '"result": *[1-9]'; do
+    case "$(component_state indexer.pid indexer.container)" in
+      running|unknown) ;;
+      *)
+        tail -30 "$STATE_DIR/indexer.log" >&2 2>/dev/null || true
+        die "the indexer exited during startup"
+        ;;
+    esac
+    waited=$((waited + 1))
+    [ "$waited" -lt "$READY_TIMEOUT" ] || die "the indexer indexed no block within ${READY_TIMEOUT}s"
+    sleep 1
+  done
+  printf 'http://127.0.0.1:%s' "$INDEXER_PORT" >"$STATE_DIR/indexer"
+  log "indexer up at http://127.0.0.1:$INDEXER_PORT"
+}
+
 cmd_start() {
-  local dir home guest_home previous
+  local dir home previous
 
   case "$RUNTIME" in
     container|host) ;;
     *) die "KANON_SEQUENCER_RUNTIME is '$RUNTIME'; expected 'container' or 'host'" ;;
+  esac
+  case "$MODE" in
+    standalone|indexed) ;;
+    *) die "KANON_SEQUENCER_MODE is '$MODE'; expected 'standalone' or 'indexed'" ;;
   esac
 
   dir="$(checkout_dir)"
@@ -555,11 +848,13 @@ cmd_start() {
   # scaffold's hardcoded paths; here it is simply where the config is. The
   # container reads the same file from inside the image, which is why the two
   # paths differ by a prefix and not by content.
-  HOST_CONFIG="$dir/lez/sequencer/service/configs/debug/sequencer_config.json"
+  HOST_CONFIG="$dir/lez/sequencer/service/networks/local.json"
 
-  case "$(sequencer_state)" in
-    running) die "a sequencer is already running; run: $0 stop" ;;
-    unknown) die "a sequencer may still be running and docker would not say; run: $0 stop" ;;
+  # The whole stack: an indexer or a host Bedrock left running writes under the
+  # state directory `reset_state_dir` is about to empty.
+  case "$(stack_state)" in
+    running) die "a sequencer, indexer or bedrock is already running; run: $0 stop" ;;
+    unknown) die "a sequencer or indexer may still be running and docker would not say; run: $0 stop" ;;
     # `stopped` deliberately falls through: a container this checkout left behind
     # is exactly what the reclaim below exists to clear, and refusing here is what
     # made that path unreachable.
@@ -593,6 +888,21 @@ cmd_start() {
     esac
     rm -f "$STATE_DIR/container"
   fi
+  # The same for a previous indexer container, which holds `home/indexer`.
+  if [ -f "$STATE_DIR/indexer.container" ]; then
+    previous="$(cat "$STATE_DIR/indexer.container")"
+    case "$(container_state "$previous")" in
+      absent) ;;
+      unknown) die "this checkout's previous indexer $previous may still exist and docker would not say; run: $0 stop" ;;
+      present)
+        log "removing this checkout's previous indexer container $previous"
+        docker rm -f "$previous" >/dev/null 2>&1 || true
+        [ "$(container_state "$previous")" = absent ] \
+          || die "could not remove this checkout's previous indexer $previous; run: $0 stop"
+        ;;
+    esac
+    rm -f "$STATE_DIR/indexer.container"
+  fi
 
   # And this one is the *name* the run about to happen needs. `docker run --name`
   # refuses an occupied one, and anything still holding it after the reclaim above
@@ -603,62 +913,58 @@ cmd_start() {
       unknown) die "a container named $CONTAINER may exist and docker would not say; not removing anything" ;;
       present) die "a container named $CONTAINER is in the way and is not this checkout's; rename with KANON_SEQUENCER_CONTAINER, or remove it where it was started" ;;
     esac
+    if [ "$MODE" = indexed ]; then
+      case "$(container_state "$INDEXER_CONTAINER")" in
+        absent) ;;
+        unknown) die "a container named $INDEXER_CONTAINER may exist and docker would not say; not removing anything" ;;
+        present) die "a container named $INDEXER_CONTAINER is in the way and is not this checkout's; rename with KANON_SEQUENCER_CONTAINER, or remove it where it was started" ;;
+      esac
+    fi
     ensure_image
     assert_image_runnable
   else
     [ -f "$HOST_CONFIG" ] || die \
-      "no debug sequencer config at $HOST_CONFIG; run: $0 fetch (or $0 build)"
+      "no local sequencer config at $HOST_CONFIG; run: $0 fetch (or $0 build)"
     HOST_BIN="$(sequencer_bin)"
   fi
 
-  bedrock_up
+  # Built `standalone` (see `cmd_build`), the sequencer mocks its Bedrock
+  # connection, so there is no node to bring up first -- unless the stack is
+  # indexed, when Bedrock comes up below, once the state directory is fresh.
 
   reset_state_dir
   home="$STATE_DIR/home"
   mkdir -p "$home"
 
-  # Where the state directory appears to the sequencer, which is the only thing
-  # `--home` can be given.
-  if [ "$RUNTIME" = container ]; then
-    guest_home="$CONTAINER_HOME"
-  else
-    guest_home="$home"
-  fi
-
   local help
-  local -a extra
   if ! help="$(sequencer_help)"; then
     log "$help"
     die "the sequencer could not run; if this came from \`fetch\`, the image is for x86_64 linux"
   fi
-  extra=()
   case "$help" in
-    *--listen-address*) extra+=(--listen-address 127.0.0.1) ;;
-    *) log "no --listen-address in this build; the RPC binds to its own default" ;;
-  esac
-  case "$help" in
-    # `--home` overrides the config's own `home` so the config can be used
-    # exactly as committed. Without it the config's value applies, which in the
-    # debug config is `.` -- and since both runtimes start the sequencer *in*
-    # the state directory (a `cd` on the host, a `WORKDIR` in the image), the
-    # RocksDB state still lands where this script can delete it. That is why
-    # both are load-bearing rather than tidiness.
-    *--home*) extra+=(--home "$guest_home") ;;
-    *) log "no --home in this build; the config's own home applies, relative to $guest_home" ;;
+    *setup*) ;;
+    *) die "this sequencer has no \`setup\` command, so it predates LEZ 0.4; rebuild it at $(lez_rev)" ;;
   esac
 
   # RISC0_DEV_MODE makes block production fast enough for tests to run at all;
   # the proofs it produces are not real ones, which is why testnet verification
   # is a separate deliverable and not something CI claims.
+  if [ "$MODE" = indexed ]; then
+    bedrock_up
+    indexer_up
+  fi
   if [ "$RUNTIME" = container ]; then
-    start_container "${extra[@]}"
+    start_container
   else
-    start_host "${extra[@]}"
+    start_host
   fi
 
   local waited=0
   refresh_log
-  until grep -q "RPC server started" "$STATE_DIR/sequencer.log" 2>/dev/null; do
+  # v0.2 logs "RPC server started"; v0.3 logs "Starting RPC Server on <addr>",
+  # after which the listener is up. Waiting for only the first made a healthy
+  # v0.3 sequencer look stuck until the timeout stopped it.
+  until grep -Eq "RPC server started|Starting RPC Server on" "$STATE_DIR/sequencer.log" 2>/dev/null; do
     if ! sequencer_alive; then
       log "sequencer exited during startup; last lines:"
       refresh_log
@@ -677,6 +983,7 @@ cmd_start() {
 
   printf 'http://127.0.0.1:%s' "$PORT" >"$STATE_DIR/rpc"
   log "sequencer up at http://127.0.0.1:$PORT"
+  if [ "$MODE" = indexed ]; then indexer_ready; fi
   # On stdout, so a caller can do: RPC=$(scripts/lez-sequencer.sh start)
   printf 'http://127.0.0.1:%s\n' "$PORT"
 }
@@ -689,8 +996,8 @@ rpc_call() {
 
 # The readiness assertion. Two calls, because "the port accepts a connection" is not
 # the same claim as "the chain is running": `checkHealth` answers, and
-# `getLastBlockId` shows the sequencer is producing blocks against Bedrock
-# rather than sitting in a retry loop.
+# `getLastBlockId` shows the sequencer is producing blocks rather than sitting in
+# a retry loop.
 cmd_smoke() {
   local health blocks
   health="$(rpc_call checkHealth)" || die "checkHealth did not answer"
@@ -725,60 +1032,15 @@ cmd_smoke() {
 # So a stop that could not stop something leaves the state alone and says so.
 # The previous version could not hit this: the sequencer was a host process
 # killed by pid, so it was always genuinely dead before its home was removed.
-cmd_stop() {
-  local stopped_everything=1
-
-  # Both halves need docker -- bedrock always, the sequencer in the container
-  # runtime -- so a daemon that cannot be reached means nothing here ran.
-  if ! docker info >/dev/null 2>&1; then
-    log "docker is not reachable, so nothing it is running was stopped"
-    stopped_everything=0
-  fi
-
-  # Attempted regardless of the selected runtime: a `stop` run with a different
-  # `KANON_SEQUENCER_RUNTIME` than the `start` before it should still clean up,
-  # and removing a container that does not exist costs nothing.
-  #
-  # The last log is copied out first, because `docker rm` takes docker's copy
-  # with it and a sequencer that misbehaved is exactly when the log is wanted.
-  local id
-  id="$(started_container)" || true
-  if [ "$stopped_everything" = 1 ] && [ -n "$id" ] \
-    && [ "$(container_state "$id")" = present ]; then
-    log "stopping sequencer container $id"
-    # Only in the container runtime, and the distinction is not pedantic. The
-    # removal above is deliberately attempted whatever the runtime, so a stray
-    # container gets cleaned up either way -- but a *stray* one is by definition
-    # not what produced the log this file holds. A developer whose container
-    # died at startup and who switched to `KANON_SEQUENCER_RUNTIME=host` to get
-    # a working sequencer would otherwise have `stop` overwrite the host run's
-    # log with the dead container's, losing the diagnostics for the run they
-    # just stopped.
-    if [ "$RUNTIME" = container ]; then
-      docker logs "$id" >"$STATE_DIR/sequencer.log" 2>&1 || true
-    fi
-    # SIGINT, not docker's default SIGTERM. The pinned sequencer installs one
-    # handler, `tokio::signal::ctrl_c()`, which is SIGINT and nothing else -- so
-    # a SIGTERM is ignored until docker gives up and sends SIGKILL ten seconds
-    # later, and the clean shutdown the comment below claims never happens. The
-    # image also carries `STOPSIGNAL SIGINT` so that a `docker stop` from
-    # anywhere else gets it right; this flag is belt and braces for an image
-    # predating that.
-    docker stop --signal SIGINT "$id" >/dev/null 2>&1 || true
-    docker rm -f "$id" >/dev/null 2>&1 || log "could not remove $id"
-
-    # The id file is the only record that this container exists, so it goes only
-    # on a confirmed absence. Dropping it after a failed removal left the *next*
-    # `stop` with nothing to look up, and that one deleted the database of a
-    # container still holding it.
-    [ "$(container_state "$id")" = absent ] && rm -f "$STATE_DIR/container"
-  fi
-
-  if [ -f "$STATE_DIR/pid" ]; then
+# Stops one host process this state directory started, by its pid file, and
+# removes the file only once the process is gone. Fails if it survived.
+stop_host_process() {
+  local pidfile="$1" what="$2"
+  if [ -f "$STATE_DIR/$pidfile" ]; then
     local pid
-    pid="$(cat "$STATE_DIR/pid")"
+    pid="$(cat "$STATE_DIR/$pidfile")"
     if kill -0 "$pid" 2>/dev/null; then
-      log "stopping sequencer (pid $pid)"
+      log "stopping $what (pid $pid)"
       # SIGINT, because that is the only signal the sequencer listens for:
       # `listen_for_shutdown_signal` awaits `tokio::signal::ctrl_c()` and
       # installs no SIGTERM handler. This line sent SIGTERM for as long as the
@@ -809,18 +1071,88 @@ cmd_stop() {
       done
     fi
     if kill -0 "$pid" 2>/dev/null; then
-      log "sequencer $pid survived SIGKILL"
-      stopped_everything=0
+      log "$what $pid survived SIGKILL"
+      return 1
     else
-      rm -f "$STATE_DIR/pid"
+      rm -f "$STATE_DIR/$pidfile"
     fi
   fi
+}
 
-  local dir
-  dir="$(checkout_dir)/bedrock"
-  if [ "$stopped_everything" = 1 ] && [ -d "$dir" ]; then
-    log "stopping bedrock"
-    ( cd "$dir" && docker compose down -v ) \
+cmd_stop() {
+  local stopped_everything=1
+
+  # The container runtime needs docker, so a daemon that cannot be reached
+  # means nothing it ran was stopped. A host run needs none: its sequencer is a
+  # pid, and since LEZ 0.4 there is no Bedrock node beside it.
+  if [ "$RUNTIME" = container ] && ! docker info >/dev/null 2>&1; then
+    log "docker is not reachable, so nothing it is running was stopped"
+    stopped_everything=0
+  fi
+
+  # Attempted regardless of the selected runtime: a `stop` run with a different
+  # `KANON_SEQUENCER_RUNTIME` than the `start` before it should still clean up,
+  # and removing a container that does not exist costs nothing.
+  #
+  # The last log is copied out first, because `docker rm` takes docker's copy
+  # with it and a sequencer that misbehaved is exactly when the log is wanted.
+  local id
+  id="$(started_container)" || true
+  if [ "$stopped_everything" = 1 ] && [ -n "$id" ] && docker info >/dev/null 2>&1 \
+    && [ "$(container_state "$id")" = present ]; then
+    log "stopping sequencer container $id"
+    # Only in the container runtime, and the distinction is not pedantic. The
+    # removal above is deliberately attempted whatever the runtime, so a stray
+    # container gets cleaned up either way -- but a *stray* one is by definition
+    # not what produced the log this file holds. A developer whose container
+    # died at startup and who switched to `KANON_SEQUENCER_RUNTIME=host` to get
+    # a working sequencer would otherwise have `stop` overwrite the host run's
+    # log with the dead container's, losing the diagnostics for the run they
+    # just stopped.
+    if [ "$RUNTIME" = container ]; then
+      docker logs "$id" >"$STATE_DIR/sequencer.log" 2>&1 || true
+    fi
+    # SIGINT, not docker's default SIGTERM. The pinned sequencer installs one
+    # handler, `tokio::signal::ctrl_c()`, which is SIGINT and nothing else -- so
+    # a SIGTERM is ignored until docker gives up and sends SIGKILL ten seconds
+    # later, and the clean shutdown the comment below claims never happens. The
+    # image also carries `STOPSIGNAL SIGINT` so that a `docker stop` from
+    # anywhere else gets it right; this flag is belt and braces for an image
+    # predating that.
+    docker stop --signal SIGINT "$id" >/dev/null 2>&1 || true
+    docker rm -f "$id" >/dev/null 2>&1 || log "could not remove $id"
+
+    # The id file is the only record that this container exists, so it goes only
+    # on a confirmed absence. Dropping it after a failed removal left the *next*
+    # `stop` with nothing to look up, and that one deleted the database of a
+    # container still holding it.
+    [ "$(container_state "$id")" = absent ] && rm -f "$STATE_DIR/container"
+  fi
+
+  # Indexer first, so nothing is left reading the chain; Bedrock last, so the
+  # sequencer is not left settling to nothing while it shuts down.
+  local id_indexer
+  id_indexer="$( [ -f "$STATE_DIR/indexer.container" ] && cat "$STATE_DIR/indexer.container" )" || true
+  if [ -n "$id_indexer" ] && docker info >/dev/null 2>&1 \
+    && [ "$(container_state "$id_indexer")" = present ]; then
+    log "stopping indexer container $id_indexer"
+    docker logs "$id_indexer" >"$STATE_DIR/indexer.log" 2>&1 || true
+    docker stop --signal SIGINT "$id_indexer" >/dev/null 2>&1 || true
+    docker rm -f "$id_indexer" >/dev/null 2>&1 || log "could not remove $id_indexer"
+    [ "$(container_state "$id_indexer")" = absent ] && rm -f "$STATE_DIR/indexer.container"
+  fi
+  stop_host_process indexer.pid indexer || stopped_everything=0
+  stop_host_process pid sequencer || stopped_everything=0
+  stop_host_process bedrock.pid bedrock || stopped_everything=0
+  # A compose Bedrock keeps its state in docker's volumes, not under the state
+  # directory, so it does not gate the deletion below; it is brought down
+  # whenever this checkout has one up, whatever the mode now says.
+  local compose_dir
+  compose_dir="$(checkout_dir 2>/dev/null)/bedrock"
+  if [ -f "$compose_dir/docker-compose.yml" ] && docker info >/dev/null 2>&1 \
+    && [ -n "$(cd "$compose_dir" && docker compose ps -q 2>/dev/null)" ]; then
+    log "stopping bedrock (docker compose)"
+    ( cd "$compose_dir" && docker compose down -v ) >/dev/null 2>&1 \
       || { log "could not bring bedrock down"; stopped_everything=0; }
   fi
 
@@ -865,21 +1197,109 @@ cmd_logs() {
   fi
 }
 
+# What to read when the indexer stops indexing, which it can do silently (CI's
+# `events` job). It indexes the sequencer's blocks from its
+# channel on Bedrock, below Bedrock's immutable tip, so two samples tell the
+# candidates apart. If `lib_slot` does not move, Bedrock stopped finalising.
+# If the channel's `tip_message` does not move while the sequencer keeps
+# publishing -- each block goes out "on pin" the tip it expects -- the
+# sequencer's blocks are not landing on Bedrock, and the indexer has nothing
+# new to find. If both move and the indexer's tip does not, the indexer is
+# stuck; its sockets, and its last requests below, show whether waiting on
+# Bedrock. (The first CI diagnosis ruled out finality; the second, with the
+# requests logged, showed the indexer polling and answered, block 1 indexed
+# and nothing after.) On this single-node stack a slot is about a
+# second and the immutable tip follows it slot by slot (measured: 10 slots in
+# 10 s), so the default 30 s gap is some thirty intervals: a tip that has not
+# moved has stopped, not slowed. The sequencer's height says the chain itself
+# is still producing. Read-only, and safe on a healthy stack.
+cmd_diagnose() {
+  local gap="${2:-30}" round socks
+  case "$gap" in
+    ''|*[!0-9]*) die "diagnose takes a gap in whole seconds, not '$gap'" ;;
+  esac
+  for round in 1 2; do
+    printf '== sample %s at %s\n' "$round" "$(date -u +%FT%TZ)"
+    printf 'bedrock:   %s\n' \
+      "$(curl -fsS -m 5 "http://localhost:$BEDROCK_PORT/cryptarchia/info" 2>/dev/null || echo unreachable)"
+    printf 'channel:   %s\n' \
+      "$(curl -fsS -m 5 "http://localhost:$BEDROCK_PORT/channel/$CHANNEL_ID" 2>/dev/null \
+        | grep -o '"tip_message":"[0-9a-f]*"\|"tip_slot":[0-9]*' | tr '\n' ' ' || echo unreachable)"
+    printf 'sequencer: %s\n' "$(rpc_call getLastBlockId 2>/dev/null || echo unreachable)"
+    printf 'indexer:   %s\n' \
+      "$(curl -fsS -m 5 -X POST "http://127.0.0.1:$INDEXER_PORT" \
+        -H 'content-type: application/json' \
+        -d '{"jsonrpc":"2.0","id":1,"method":"getLastFinalizedBlockId","params":[]}' 2>/dev/null \
+        || echo unreachable)"
+    socks="$(ss -tnpoH "( dport = :$BEDROCK_PORT )" 2>/dev/null | grep indexer || true)"
+    printf 'indexer sockets to bedrock (state, recv-q, send-q, local, peer, process, timer):\n%s\n' \
+      "${socks:-  none}"
+    [ "$round" = 2 ] || sleep "$gap"
+  done
+  # With `KANON_INDEXER_LOG` naming `hyper_util::client::legacy::pool=debug`,
+  # every request to Bedrock logs "reuse idle connection" when it takes the
+  # connection and "pooling idle connection" when its response returns it. A
+  # last line of the first kind, with none of the second after it, is a
+  # request Bedrock never answered.
+  local requests
+  requests="$(indexer_log_text | grep 'client::legacy::pool' \
+    | grep -E 'reuse idle|pooling idle' | tail -6 | sed 's/^/  /' || true)"
+  printf "indexer's last requests to bedrock:\n%s\n" \
+    "${requests:-  none logged; set KANON_INDEXER_LOG}"
+  # The pin each block was published on is the channel tip the sequencer
+  # expected; one that stops changing while blocks keep going out is a channel
+  # Bedrock is no longer extending.
+  local published
+  published="$(sequencer_log_text | grep -o 'Publishing block [0-9]* on pin [0-9a-f]*' \
+    | tail -8 | sed 's/^/  /' || true)"
+  printf "sequencer's last blocks published to bedrock:\n%s\n" "${published:-  none logged}"
+}
+
+# The sequencer's whole log, wherever it is, for `diagnose` to search.
+sequencer_log_text() {
+  local id
+  id="$(started_container)" || true
+  if [ "$RUNTIME" = container ] && [ -n "$id" ] && docker inspect "$id" >/dev/null 2>&1; then
+    docker logs "$id" 2>&1
+  else
+    cat "$STATE_DIR/sequencer.log" 2>/dev/null
+  fi
+}
+
+# The indexer's log, wherever it is: docker's for a container, else the file.
+indexer_log_text() {
+  local id
+  id="$(cat "$STATE_DIR/indexer.container" 2>/dev/null)" || true
+  if [ "$RUNTIME" = container ] && [ -n "$id" ]; then
+    docker logs "$id" 2>&1
+  else
+    cat "$STATE_DIR/indexer.log" 2>/dev/null
+  fi
+}
+
+
 usage() {
   cat >&2 <<'USAGE'
 usage: scripts/lez-sequencer.sh <command>
 
   pin     print the LEZ revision Cargo.lock resolves, which is what gets built
   format  print the image format `start` requires, which the publish workflow stamps
+  tag     print the image tag `fetch` and `start` use: <revision>-f<format>
+  checkout print the LEZ checkout `build` and `fetch` leave behind
   build   clone that revision and build sequencer_service (minutes, cached)
   fetch   pull a prebuilt sequencer for that revision instead of building it
-  start   start bedrock and the sequencer; prints the RPC URL on stdout
+  start   set up and start the sequencer (and, indexed, Bedrock and the
+          indexer); prints the sequencer's RPC URL on stdout
   smoke   assert the running sequencer serves RPC and is producing blocks
-  stop    stop both and delete the run state
+  stop    stop it and delete the run state
   logs    tail the sequencer log
+  diagnose [SECONDS]
+          when the indexer has stopped: Bedrock's finality, the sequencer's
+          and the indexer's tips, and the indexer's sockets to Bedrock, sampled
+          twice SECONDS apart (default 30)
 
 Both `build` and `fetch` leave a LEZ checkout behind, and `start` needs one
-either way: bedrock's compose file is read from it on the host.
+either way: the debug config is read from it.
 
 environment:
   KANON_LEZ_CACHE         checkout and build cache (default ~/.cache/kanon-lez)
@@ -894,7 +1314,17 @@ environment:
                           the image's glibc will not run (NixOS, non-x86_64,
                           anything but linux). See adr/0034.
   KANON_SEQUENCER_CONTAINER
-                          container name (default kanon-lez-sequencer)
+                          container name (default kanon-lez-sequencer); the
+                          indexer's is the same with -indexer
+  KANON_SEQUENCER_MODE    standalone (default): the sequencer alone, Bedrock
+                          mocked. indexed: LEZ's single-node Bedrock on :18080,
+                          the sequencer settling to it, and LEZ's indexer, whose
+                          getEvents is the only way to read events back. In the
+                          host runtime, `build` in this mode also resolves the
+                          Bedrock node.
+  KANON_INDEXER_PORT      the indexer's RPC port (default 8779); its URL is
+                          written to $KANON_SEQUENCER_STATE/indexer
+  KANON_INDEXER_LOG       the indexer's RUST_LOG (default: RUST_LOG, then info)
 USAGE
   exit 64
 }
@@ -902,11 +1332,14 @@ USAGE
 case "${1:-}" in
   pin) cmd_pin ;;
   format) cmd_format ;;
+  tag) cmd_tag ;;
+  checkout) cmd_checkout ;;
   build) cmd_build ;;
   fetch) cmd_fetch ;;
   start) cmd_start ;;
   smoke) cmd_smoke ;;
   stop) cmd_stop ;;
   logs) cmd_logs "$@" ;;
+  diagnose) cmd_diagnose "$@" ;;
   *) usage ;;
 esac

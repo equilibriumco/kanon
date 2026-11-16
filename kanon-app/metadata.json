@@ -1,0 +1,19 @@
+{
+  "name": "kanon_ui",
+  "display_name": "Kanon Feeds",
+  "version": "0.1.0",
+  "type": "ui_qml",
+  "category": "oracle",
+  "description": "What Kanon's RedStone feeds hold on LEZ now, and a pull-mode dry run. Read-only: no key, no transaction.",
+  "author": "Equilibrium",
+  "view": "qml/Dashboard.qml",
+  "icon": "src/icons/icon.png",
+  "dependencies": ["kanon_relayer"],
+  "provides": [],
+  "uses": [],
+  "nix": {
+    "packages": { "build": [], "runtime": [] },
+    "external_libraries": [],
+    "cmake": { "find_packages": [], "extra_sources": [], "extra_include_dirs": [], "extra_link_libraries": [] }
+  }
+}

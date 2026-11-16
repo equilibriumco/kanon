@@ -32,8 +32,15 @@ members = [
   "aggregator-program",
   "kanon-clock",
   "kanon-idl",
+  # The IDL-driven CLI over `kanon-idl`'s artefacts (M4-12), and the parity
+  # tests that hold each IDL to its program.
+  "kanon-idl-cli",
   "kanon-sdk",
-  "kanon-relayer",
+  # Kanon's two modes as libraries any LEZ 0.4 program hooks in (U5), and a
+  # program built on both.
+  "kanon-feeds/pull",
+  "kanon-feeds/push",
+  "kanon-feeds/sample",
   "reference-consumers/aggregator-read",
   "reference-consumers/pull",
   "traceability",
@@ -53,6 +60,27 @@ exclude = [
   # which doubles the lockfile of everything that ships and needs git sources
   # `deny.toml` does not allow the product. `e2e/Cargo.toml` has the numbers.
   "e2e",
+
+  # The sequencer transport and the signed transaction, shared by the relayer and
+  # the CLI. Excluded for the reason they are: it carries `reqwest` and `lee`,
+  # neither reachable from anything Kanon ships on chain.
+  "kanon-chain",
+
+  # The relayer daemon. Excluded for the same reason and a different dependency:
+  # it fetches over HTTPS and runs an async loop, so it wants tokio and an HTTP
+  # stack. Neither is reachable from anything Kanon ships on chain, and adding
+  # them here would put an async runtime and a TLS stack in the lockfile of the
+  # workspace whose whole job is to stay auditable -- the cost `[M2-19:01]`
+  # measures. `kanon-relayer/Cargo.toml` has the numbers.
+  "kanon-relayer",
+
+  # The operator and user CLI. Excluded for the reason `kanon-chain` is, which
+  # it depends on: the sequencer transport it reaches through carries `reqwest`
+  # and `lee`. It was missing from this list while having its own `[workspace]`
+  # and its own lockfile, which was harmless -- `members` is explicit -- but this
+  # list reads as the register of separate workspaces and why, so a hole in it is
+  # a hole in the register. @diogofriggo on #85.
+  "kanon-cli",
 ]
 
 [workspace.package]
@@ -86,37 +114,31 @@ kanon-sdk = { path = "kanon-sdk", version = "0.1.0" }
 # table.
 reference-consumer-pull = { path = "reference-consumers/pull", version = "0.1.0" }
 reference-consumer-aggregator-read = { path = "reference-consumers/aggregator-read", version = "0.1.0" }
+kanon-feeds-pull = { path = "kanon-feeds/pull", version = "0.1.0" }
+kanon-feeds-push = { path = "kanon-feeds/push", version = "0.1.0" }
 
-# LEZ, and the canonical price account the aggregator is required to populate. Both come from Logos, and the two pins are one decision
-# rather than two: `twap_oracle_core` pins `lee_core` by tag v0.2.0, and cargo does
-# not unify a `tag` source with a `rev` source even when both name the same commit,
-# so the pin here has to be spelled identically or the guest links two incompatible
-# `AccountId` types.
+# LEZ, at the revision the product is built, tested and deployed against. 0.4 is
+# the actor model on LEZ's `dev` branch, with no tag yet, so this is a `dev`
+# commit pinned by `rev` and moved deliberately: `dev` still renames things.
+# Every other manifest that names LEZ spells this same `rev`, character for
+# character, because one LEZ must appear once: two sources would link two
+# incompatible `AccountId` types, and cargo does not unify a `tag` with a `rev`
+# even when both name the same commit. Up to v0.2.4 the canonical price account
+# came from `twap_oracle_core`, which pinned `lee_core` itself; since v0.3 it is
+# defined in `kanon-idl`, and nothing else in the graph pins LEZ.
 #
-# That is why the product is on LEZ v0.2.0 while `m0/` stays at v0.2.1: the product
-# tracks the LEZ that the programs it interoperates with are built against, and m0
-# tracks the LEZ its published figures were measured against. The workspace split is
-# what lets those be different answers.
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.0" }
-clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.0" }
+# `m0/` keeps its own pin: it tracks the LEZ its published figures were measured
+# against. The workspace split is what lets those be different answers.
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
+clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
 
 # Only for `kanon-clock`'s conformance test, which encodes a clock account the
 # way upstream does and checks that the declared layout reads it. Pinned to what
 # the LEZ graph already resolves, so it adds no new version to the tree.
 borsh = "1.8.0"
 
-# SPEL, for the aggregator. Only the macro crate here: `#[account_type]` is a
-# no-op the IDL generator reads, and the instruction enum needs nothing else, so
-# the core crate carries no framework runtime. The guest takes the full
-# framework, where the program actually runs.
-#
-# Spelled by the same tag the graph already resolves through `twap_oracle_core`,
-# which is what keeps one SPEL in the tree: a second revision would give the
-# guest two `AccountId` types, the hazard the `lee_core` note above describes.
-spel-framework-macros = { git = "https://github.com/logos-co/spel.git", tag = "v0.6.0" }
-spel-framework = { git = "https://github.com/logos-co/spel.git", tag = "v0.6.0" }
 serde = { version = "1", features = ["derive"] }
-twap_oracle_core = { git = "https://github.com/logos-blockchain/lez-programs", rev = "4363f13912e0ba8627e70575161862ab337c1169" }
+sha2 = { version = "0.10", default-features = false }
 
 # Exact, not a caret range, and deliberately 3.0.5 where `m0/Cargo.toml` says 3.0.6.
 # Two pins because they answer two questions. The measurement pin is frozen to

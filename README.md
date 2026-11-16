@@ -1,56 +1,233 @@
 # Kanon: RedStone oracle adaptor for LEZ
 
-RFP-020. Built by Equilibrium for Logos. Dual licensed MIT and Apache-2.0.
+Dual licensed MIT and Apache-2.0. **Unaudited; not for production use** -- see
+*Status and disclaimer* below.
 
-**Start with the M3 report**, `docs/M3-report.pdf`. It is the M3 deliverable: pull mode as
-one function over the same verification the push mode runs, the two reference consumers
-that show what each mode obliges a consumer to do, what a read costs in each, what a
-precompile would be worth to each, and the change that makes a program id a property of
-the source rather than of the directory it was built in.
+Two ways for a LEZ program to use a RedStone price:
 
-The headline is what a consumer pays for a usable price, and it is the figure that tells
-an integrator which mode to choose: **a pull read costs 3,041,385 cycles against a push
-read's 6,803** — a factor of **447**, of which 96% is signature recovery, because a pull
-consumer has nothing published to fetch and so pays a verification on every read. Read as
-whole transactions rather than function bodies the two settlements are **ten times apart**
-instead, and every transaction measured fits LEZ's 33,554,432-cycle budget, the largest at
-**10.51%**. Both ratios are published because they answer different questions.
+- **Push.** A relayer fetches signed packages from RedStone's gateways and
+  submits them to the aggregator, `aggregator-program`, which verifies the
+  signatures against the feed's registered roster and publishes the price into
+  an RFP-019 price account. A consumer reads that account.
+- **Pull.** A consumer carries the signed payload in its own transaction and
+  verifies it inline with `pull-lib`, against a roster it keeps itself. No
+  aggregator is involved.
 
-The M2 report, `docs/M2-report.pdf`, is the push aggregator: `submit_price`, the
-administration around it, the five feeds on the public testnet, the security analysis SEC3
-asks for, and what the write costs. Its headline is a negative result and a useful one —
-**the write is not where the money goes**: 8,582 cycles for an update against 3,039,832 to
-verify the payload being published.
+Both modes verify with one implementation, `verifier-core`. Kanon runs on **LEZ
+0.4** (`v0.4.0-rc3`, `bafd07be`, a release candidate); how the port changed the
+programs is ADR M5-00:02 (and M5-00:01 for v0.3 before it), and what each
+operation costs is `COSTS.md`. `TRACEABILITY.md` maps every RFP-020 requirement
+to the code and the tests behind it.
 
-The M1 report, `docs/M1-report.pdf`, remains the reference for the verification core: what
-it establishes, what verifying costs component by component, and the evidence behind both.
-The M0 report, `m0/M0-report.pdf`, is the original cost baseline — what a RedStone price
-update costs inside a LEZ program, how that was measured, and the recommendations that
-follow.
+The M0 measurement report is `m0/M0-report.pdf`, with its harnesses under `m0/`.
 
-**The reports quote different headline numbers, and they are measuring different things.**
-M0's 1,906,737 is a whole LEZ transaction — it includes 158,290 cycles of LEZ framework
-floor and instruction handling that no verifier controls. M1's 1,831,638 is `verify_feed`
-alone: the verification work, with the framework excluded and with decode, the median,
-staleness and the threshold included, none of which the M0 harness had. M2's figures are
-the account write only, measured beside the 3,039,832-cycle verification of the same
-payload, which is a five-signer payload rather than M1's three. M3 adds two more kinds of
-figure, and the distinction between them is the one most easily misread: a *read* is what
-a consumer spends to obtain a usable price (3,041,385 pull, 6,803 push), while a
-*transaction* is what a chain executes end to end, body plus the input read plus dispatch
-and validation (3,525,809 for a pull settlement, 324,667 for a push one). The first is a
-ratio of 447 and the second a ratio of ten, and each answers a different question —
-`COSTS.md` (*This changes the per-mode headline rather than qualifying it*) says which.
-Where the figures overlap they agree to within cycles, and `COSTS.md` (*Agreement with
-the M0 baseline*) reconciles them primitive by primitive.
+## Status and disclaimer
 
-M1, M2 and M3 are implemented. M1 put the crate layout, verification core, CI gates,
-conformance suite, traceability matrix and standalone LEZ sequencer in place; M2 wired
-that core into the push mode — `submit_price`, the admin instructions, the five feeds on
-the public testnet, and the security set — and priced the write; M3 added the pull mode —
-`pull-lib`, the two reference consumers, typed-error parity and the per-mode cost report.
-What remains is the relayer, SDK, CLI and mini-app (M4), and testnet, docs and operations
-(M5). `TRACEABILITY.md` records what is complete and what remains.
+**Unaudited software -- not for production use.** Developed by Equilibrium
+under the Logos RFP Program (RFP-020). This adaptor is provided as open-source
+software under the MIT and Apache-2.0 licences, WITHOUT WARRANTY OF ANY KIND.
+It has not undergone an independent security audit. Do not deploy it on any
+mainnet or production network, or use it with assets of value, without your own
+independent security audit and testing.
+
+Anyone who deploys, hosts, operates or uses this software, or any service based
+on it, does so entirely at their own risk and on their own legal and regulatory
+responsibility. This project is developed and published independently by
+Equilibrium Engineering Oy. It is not developed, operated, endorsed, audited or
+certified by Logos Collective Association, which assumes no responsibility for
+it. Operating the RedStone relayer requires acceptance of the RedStone Terms of
+Use by the party running the relayer.
+
+The work delivered here is development and testnet work, and operating a
+deployment is outside its scope. Every chain this repository runs against is a
+local or public test network, `TESTNET.md` records which, and `kanon-relayer` is
+a program it builds and tests rather than a service it provides. Whoever runs
+one is its operator; where RFP-020's *Servicing and SLA* section is referred to,
+it describes what such an operator would undertake, not something undertaken
+here.
+
+`SECURITY.md` is how to report a vulnerability, and `AUDIT.md` is where an
+auditor starts: the on-chain scope, the invariants and the tests behind them,
+and the weaknesses listed as accepted.
+
+## Using Kanon
+
+What follows is the operator's and the integrator's path, in order. The build
+and every `kanon` command here are ones this repository's tests run. The deploy
+step uses LEZ's own wallet, which nothing here runs: `e2e/` deploys with a
+helper that sends the same `program_loader` instructions. Where a step has no
+tool yet, it says so.
+
+### 1. Build the aggregator
+
+The guest compiles its genesis authority in -- the one key that may establish
+the admin -- so it is a build input:
+
+```sh
+KANON_GENESIS_ADMIN=<the genesis key's account id, 64 hex> \
+  cargo build --release --locked -p kanon-methods
+# -> target/riscv-guest/kanon-methods/kanon-guest/riscv32im-risc0-zkvm-elf/docker/aggregator.bin
+```
+
+The guests build in RISC Zero's builder container, so the same source gives the
+same ELF in any directory (see *A program is checked by its source* below).
+That needs docker with buildx.
+
+### 2. Deploy it
+
+Since LEZ v0.3 a program is a header account pointing at a chain of write-once
+segments, deployed through `program_loader`. **The header account is the
+program's id** -- the `--program` every `kanon` command takes. LEZ's wallet
+does the upload:
+
+```sh
+wallet program-loader deploy \
+  --elf aggregator.bin \
+  --header <a fresh account: the program id> \
+  --segments <fresh accounts, as many as the wallet asks for> \
+  --payer <a funded account>
+```
+
+`scripts/deploy-aggregator.sh deploy` does this step and the next two in one
+run -- the deploy, `kanon init`, and the five registrations, each waited on
+before the next -- and writes a record of the addresses. Its header lists what
+it reads; it refuses to start when the guest was built for another admin than
+the key it is given, since that `init` would be refused and charged.
+
+Leave `--immutable` off. The header stays mutable until it is frozen with
+`UpdateHeader { immutable: true }`, so a fix can ship without moving any
+derived address, and the header's key can replace the program until then
+(ADR M5-00:01, decision 9; `CENTRALISATION.md`, claim 8). Keep the header key
+apart from the admin key. Every transaction pays a fee, so the payer needs
+funds.
+
+### 3. Establish the admin authority
+
+Once, with the genesis key the guest was built with:
+
+```sh
+KANON_KEY_FILE=<the genesis key> kanon init
+```
+
+From then on that account is the admin, and it gates every administrative
+command. It hands over in two steps, `kanon nominate <account>` then `kanon
+accept` with the successor's key, and `kanon revoke --permanently` gives it up
+for good (`[M2-06:01]`). Each reads the stored config first and refuses
+locally when the chain would refuse, since a refusal is still charged.
+`CLI.md` has all four.
+
+### 4. Register the day-one feeds
+
+F7's five feeds -- BTC, ETH, SOL, XMR and ZEC against USD -- are signed by one
+roster of five on `redstone-primary-prod` (`FEEDS.md`). Register each with the
+admin's key, three of five, at eight decimals:
+
+```sh
+export KANON_SEQUENCER_URL=https://testnet.lez.logos.co
+export KANON_PROGRAM_ID=<the header account from step 2>
+export KANON_KEY_FILE=<the admin's key, chmod 600>
+
+kanon register BTC \
+  --base 4254430000000000000000000000000000000000000000000000000000000000 \
+  --quote 5553440000000000000000000000000000000000000000000000000000000000 \
+  --decimals 8 --max-age-ms 900000 --threshold 3 \
+  --signer 0x51ce04be4b3e32572c4ec9135221d0691ba7d202 \
+  --signer 0x8bb8f32df04c8b654987daaed53d6b6091e3b774 \
+  --signer 0x9c5ae89c4af6aa32ce58588dbaf90d18a855b6de \
+  --signer 0xdd682daec5a90dd295d14da4b0bec9281017b5be \
+  --signer 0xdeb22f54738d54976c4c0fe5ce6d408e40d88499
+```
+
+and the same for ETH, SOL, XMR and ZEC. The asset ids are 32-byte LEZ account
+ids naming the assets; no LEZ token stands for these, so Kanon's convention is
+the symbol in ASCII, zero-padded, and `FEEDS.md` lists all six. A feed may
+register at most twelve signers (ADR M5-00:01, decision 10).
+
+The window, `--max-age-ms`, is fifteen minutes by default: the longest a feed
+may, and RedStone's own fallback. The relayer's heartbeat has to sit inside it
+with time for a submission to land -- the example configuration's is fourteen
+minutes -- or the price goes stale between publications. A shorter window gives
+consumers fresher prices and costs more submissions: three minutes, the
+shortest anyone has used here, is about 5.6 times as many (`COSTS.md`).
+`MANIPULATION-ANALYSIS.md` sets the floor at 120,000 ms. Both can be changed
+later: `kanon register` again with a new window, and the heartbeat with it.
+
+### 5. Push prices
+
+The relayer is the daemon that keeps them fresh: a heartbeat and a deviation
+trigger per feed, parallel gateways, back-off, and structured logs.
+`RELAYER.md` is its whole operator manual; `kanon-relayer/relayer.example.toml`
+is a working configuration.
+
+```sh
+cargo run --release --manifest-path kanon-relayer/Cargo.toml -- relayer.toml
+```
+
+It also runs as a Logos Core module, `kanon-module/`. For one submission by
+hand, `kanon submit BTC --gateway <url>` does a single round. `kanon pause BTC`
+stops a feed without changing what it means, and `kanon unpause BTC` resumes
+it; the relayer skips a paused feed.
+
+### 6. Read a price
+
+```sh
+kanon query BTC          # the published price, its age and its pair
+kanon query BTC --json   # the same, for a script
+```
+
+On LEZ 0.4 a program cannot read another program's state, so a consumer
+program asks the aggregator instead: it sends the feed's price account an
+`AssertPrice` -- the pair it believes the feed prices, the least price it will
+act on, and how old a price it accepts -- and the aggregator refuses, failing
+the consumer's transaction, unless the published price meets all three, and
+states the consumer's window as the transaction's timestamp window.
+`reference-consumers/aggregator-read/` is the reference: its source names the
+aggregator and the pair, and a settlement asserts the price before it fills
+(ADR M5-00:02, decision 9).
+
+### 7. Or verify inline: pull mode
+
+A pull consumer depends on `pull-lib` alone -- CI's `pull-independence` job
+holds it off every aggregator crate -- and verifies in the actor that holds
+the roster it stores and governs itself. From `reference-consumers/pull/`, the
+consumer of reference:
+
+```rust
+let AsSigned { verified, fresh } = verify_price_as_signed(
+    payload,
+    &config,
+    &pull_lib::AssetPair::new(order.base_asset, order.quote_asset),
+    &InProgramBackend::new(),
+)
+.map_err(SettleError::Verify)?;
+// ... act on `verified.price` ...
+Ok(Response::keep_state()
+    .send_sync(Actor::new(order_address(&program, &order_id), program), &Message::Fill)
+    .timestamp_window(
+        TimestampValidityWindow::try_from(fresh)
+            .expect("max_age_ms > 0, which the configuration check above holds"),
+    ))
+```
+
+The chain enforces freshness: `fresh` is the window in which the payload is
+still young enough, and a transaction outside it does not execute. `kanon
+dry-run <feed>` runs the same verification off chain, against the roster the
+aggregator has registered for the feed, and reports the code a refusal would
+carry.
+
+### Where it is deployed
+
+On a local LEZ 0.4 sequencer, for M5: `TESTNET.md` records the deployment,
+its addresses, and the relayer run against it for the test, and keeps the
+v0.3.0 one before it. The public testnet still runs v0.3.1, so the public
+deployment waits for a 0.4 testnet (`TESTNET.md` has the target date).
+`TESTNET.md` also keeps the 2026-09-11 deployment on the v0.2 testnet, which no
+longer exists there.
+
+Every one of them is a test deployment on a test network, made to demonstrate
+the adaptor and then left where it stands. None is operated as a service, and
+running a relayer or any other infrastructure is outside the scope of the work
+delivered here.
 
 ## Layout
 
@@ -59,23 +236,35 @@ What remains is the relayer, SDK, CLI and mini-app (M4), and testnet, docs and o
 | `verifier-core/` | the one verification implementation. Both modes call it and it depends on neither |
 | `methods/` | the RISC Zero guest build for product code; `methods/guest/` is the guest workspace |
 | `pull-lib/` | public-mode pull: inline verification inside a consumer program |
-| `aggregator-program/` | push mode: the SPEL program that verifies and publishes |
-| `kanon-idl/` | IDL for the program, and the RFP-019 price account re-exported from the crate that defines it |
+| `aggregator-program/` | push mode: the program that verifies and publishes |
+| `kanon-idl/` | the RFP-019 price account, re-exported from the crate that defines it, and the aggregator's IDL |
+| `kanon-idl-cli/` | `kanon-idl`: reads a program's IDL and builds its calls, decodes its state and events; and the tests that hold each IDL to its program |
+| `kanon-clock/` | reading LEZ's clock account off chain |
 | `kanon-sdk/` | the SDK over both modes |
 | `kanon-relayer/` | the headless relayer daemon |
+| `kanon-module/` | the relayer as a Logos Core module, with the reads the dashboard uses |
+| `kanon-chain/` | the sequencer transport and the signed transaction, shared by the relayer and the CLI |
+| `kanon-cli/` | `kanon`: the operator and user command line |
 | `kanon-app/` | the Basecamp mini-app dashboard. Not a cargo crate |
 | `reference-consumers/` | the two reference consumers, one per mode |
+| `kanon-feeds/` | both modes as libraries any LEZ 0.4 program hooks in (U5), and a sample program built on them; `kanon-feeds/README.md` says how |
 | `examples/` | runnable examples for the documented developer journeys |
 | `traceability/` | the RFP-020 requirement matrix and the check that keeps it true |
 | `e2e/` | the end-to-end tests against a standalone sequencer. A workspace of its own, see below |
+| `ops/` | the monthly operating report's template, which `scripts/monthly-report.py` fills |
 | `adr/` | the architecture decision records: why the repository is shaped the way it is |
-| `scripts/` | `lez-sequencer.sh` for integration tests, and the two by-hand captures that regenerate the committed vectors and `FEEDS.md` |
+| `scripts/` | `lez-sequencer.sh` for integration tests, `deploy-aggregator.sh` for a deployment, `audit-bundle.sh` for the audit bundle, `fund-from-bedrock.py` to fund a LEZ account from Bedrock, `fee-ledger.py` and `monthly-report.py` for the fee ledger and the monthly operating report, `lez.py` for the URL and account-id rules those scripts share, and three by-hand captures: the committed vectors, `FEEDS.md`'s roster and round gap, and how old a round is when a gateway first serves it (`capture-round-lag.py`, into `captures/`) |
 | `m0/` | M0's measurement harnesses, report and pinned versions. Delivered; a workspace of its own, see below |
-| `docs/` | the milestone reports from M1 on. M0's sits under `m0/`, next to the harnesses it describes |
 | `COSTS.md` | what an update costs, component by component, generated by the tests that assert it |
 | `FEEDS.md` | the five feeds F7 names, who signs them, and how often a round lands |
-| `TESTNET.md` | what is deployed on the public LEZ testnet, and how to confirm it is ours |
+| `TESTNET.md` | the deployments, newest first, and how to check each: today M5 on a local 0.4 sequencer, then v0.3.0, then the v0.2 public-testnet rehearsal |
+| `RELAYER.md` | running the daemon: configuration, every code it logs, and what to do about each |
+| `IDL.md` | the IDLs of the aggregator and both consumers, in Kanon's LEZ 0.4 format since SPEL has no 0.4 support: what they say, what keeps them true, and the `kanon-idl` CLI |
+| `CLI.md` | every `kanon` command, the exit codes they use, and what `--json` promises |
+| `CENTRALISATION.md` | what one operator, one key or one data provider controls, and where to check each claim |
 | `MANIPULATION-ANALYSIS.md` | the `maxAge` recommendation for both modes, and what signer compromise, replay and roster lag can and cannot do |
+| `AUDIT.md` | where an audit starts: the on-chain scope, what must hold and the tests that hold it, the weaknesses already accepted, and the bundle |
+| `SECURITY.md` | the security policy: how to report a vulnerability privately, and what this repository does and does not undertake about one |
 | `deny.toml` | the licence gate: an allowlist, enforced in CI over every workspace |
 | `scaffold.toml` | what the `lgs` toolchain needs to see a project here; the pins are checked against `Cargo.lock` in CI |
 | `shell.nix` | dev shell: host Rust toolchain and the build prerequisites |
@@ -85,24 +274,31 @@ comment.
 
 ### Workspaces
 
-Three, plus the guests. Each split is there for a reason rather than for tidiness,
+Five, plus the guests. Each split is there for a reason rather than for tidiness,
 and the reason differs in each case.
 
 | workspace | lockfile | what it is for |
 |---|---|---|
 | the repository root | `Cargo.lock` | the product crates. Pins move here, as ordinary upgrades |
 | `m0/` | `m0/Cargo.lock` | the measurement harnesses. Pins are frozen to the toolchain the published figures were measured on |
-| `e2e/` | `e2e/Cargo.lock` | the end-to-end tests. Resolves the sequencer's own RPC client, and with it the Bedrock node behind it: 793 packages that have no business in a delivered lockfile |
+| `e2e/` | `e2e/Cargo.lock` | the end-to-end tests, which also link the relayer and the LEZ crates a deployment needs |
+| `kanon-chain/` | its own | the sequencer transport: `reqwest` and `lee`, neither reachable from anything Kanon ships on chain |
+| `kanon-relayer/` | its own | the daemon. An async runtime and a TLS stack, for the same reason |
+| `kanon-cli/` | its own | the command line. Reaches a sequencer through `kanon-chain`, so it inherits that boundary |
 | each `*/guest/` | its own | cross-compiles to `riscv32im-risc0-zkvm-elf`, with its own `[patch.crates-io]` |
 
 M0's figures are a property of an exact toolchain, so one shared lockfile would mean
 an ordinary product upgrade could move a number in a delivered report, silently, in a
 green build. `e2e/` is separate for a different reason: what it needs to talk to a
-sequencer is a whole third-party node, which would double the lockfile of everything
-that ships and bring git sources the licence gate does not allow a deliverable
-(`[M2-19:01]`). Separate lockfiles let each side move on its own terms. The cost is
-that `cargo test --workspace` no longer runs everything: `ci.yml` covers the product
-and `e2e/`, `guardrails.yml` covers `m0/`.
+sequencer was a whole third-party node, which would have doubled the lockfile of
+everything that ships and brought git sources the licence gate does not allow a
+deliverable (`[M2-19:01]`). Since v0.3 it reaches the chain through `kanon-chain`
+instead, but it still links the relayer and the program loader, which nothing
+on chain needs. The last three are separate for a third: reaching a sequencer at all
+needs an HTTP stack and `lee`, and nothing Kanon puts on chain can see either.
+Separate lockfiles let each side move on its own terms. The cost is that `cargo test
+--workspace` no longer runs everything: `ci.yml` covers the product, `e2e/` and the
+three beside it, `guardrails.yml` covers `m0/`.
 
 The LEZ revision cannot drift between the product and `e2e/`:
 `scripts/lez-sequencer.sh` reads it out of every non-`m0` `Cargo.lock` and refuses to
@@ -152,31 +348,31 @@ binaries. `m0/cost-baseline/README.md` has the full setup for both NixOS and
 non-NixOS. The rzup toolchain is required even though the guests build in a
 container, because `risc0-build` reads its version to compute the guest's rustflags.
 
-### A program id is a property of the source
+### A program is checked by its source
 
 **Building the guests needs a docker daemon with the buildx plugin.** `risc0-build` runs
 `docker build --output`, which only BuildKit provides; the legacy builder rejects it with
 a message about the flag rather than about the cause, so `build.rs` checks for buildx up
 front and says which. They compile inside RISC Zero's builder image, pinned by digest,
-and not for isolation: a program's id *is* its guest image id, and
-outside a container that id depends on the absolute path the repository happens to sit
-at. Cargo derives `-C metadata` from a package id whose source id, for a path dependency,
-is that path, and the hash reaches the ELF through every mangled symbol name. Two
-checkouts of one commit at two directories produced three different program ids — and a
-program's accounts are PDAs derived from its id, so that is three different sets of
-accounts. Building at a fixed path inside the container removes it. `[M3-08:02]` has the
-measurements.
+and not for isolation: outside a container the guest's image id depends on the
+absolute path the repository happens to sit at. Cargo derives `-C metadata` from a
+package id whose source id, for a path dependency, is that path, and the hash reaches
+the ELF through every mangled symbol name; two checkouts of one commit at two
+directories produced three different ids (`[M3-08:02]`).
 
-So anybody can check what is deployed:
+Since LEZ v0.3 the program's id is its header account, not its image id, so the
+addresses no longer depend on the build. The image id still matters: it is what
+the header's segment chain hashes to, and so what anyone compares to check that
+what is deployed is this source.
 
 ```sh
-cargo build --release --locked -p kanon-methods   # any directory, same ids
+cargo build --release --locked -p kanon-methods   # any directory, same image ids
 ```
 
 `KANON_GUEST_BUILD=host` builds on the host instead, for architectures the builder image
 cannot serve, the way `KANON_SEQUENCER_RUNTIME=host` does for the sequencer. It warns,
-and its ids are path-dependent and must not be published. Cycle figures are the same
-either way, so the guardrail suites pass under both.
+and its image ids are path-dependent and must not be published. Cycle figures are the
+same either way, so the guardrail suites pass under both.
 
 ## CI
 
@@ -205,7 +401,10 @@ wallet and SPEL from source, none of which it then uses. `adr/0028` has the reas
 | `guest` | product code cross-compiles to a real guest ELF with the pinned rzup toolchain |
 | `licenses` | `cargo deny`, on the product workspace, `m0/`, `e2e/`, and each of the six guest workspaces |
 | `traceability` | every requirement has a row, and every row's evidence exists |
-| `sequencer` | a standalone LEZ sequencer comes up from a prebuilt image, and the push path verifies and publishes across it (`e2e/`) |
+| `pull-independence` | nothing a pull consumer builds can reach an aggregator crate |
+| `sequencer` | a standalone LEZ sequencer comes up from a prebuilt image, and both modes, the relayer and the CLI run across it (`e2e/`) |
+| `module` | the relayer loads, runs and unloads as a Logos Core module in a headless host |
+| `mini-app` | the dashboard's tests, and the app in the builder's host and in Basecamp |
 
 `build-test` is the one job whose inputs are not fixed. `verifier-core/src/properties.rs`
 generates them: the threshold, the payload framing and the scale conversion are claims
@@ -221,7 +420,9 @@ PROPTEST_CASES=20000 cargo test --release -p verifier-core properties  # a soak,
 ## Licensing
 
 Dual MIT and Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`), with third-party
-components and the RedStone boundary recorded in `NOTICE`.
+components and the RedStone boundary recorded in `NOTICE`. Both licences
+disclaim warranty, and *Status and disclaimer* above says what that means for a
+deployment: the code is unaudited and is not for production use.
 
 RFP-020's open-source requirement makes this a constraint rather than a preference,
 so it is enforced rather than asserted: `deny.toml` is an allowlist and
@@ -234,7 +435,7 @@ Rust SDK sits in a monorepo alongside BUSL packages.
 Every exception is per-crate and commented in `deny.toml`. All of them are RISC Zero
 host or build-time crates reached through LEZ's own SDK; none is reachable from a
 guest. The LGPL ones are confined to the measurement workspace's proving path and are
-absent from the product lockfile, and they remain an open question with Logos rather
+absent from the product lockfile, and they remain an open question with the client rather
 than a chosen position. See *Open: the LGPL-3.0 dependency* in `m0/versions.md`.
 
 ```sh
@@ -294,16 +495,19 @@ The tests that use it live in `e2e/`, which is a workspace of its own (see
 *Workspaces*). With a sequencer running:
 
 ```sh
+cargo build --manifest-path kanon-cli/Cargo.toml     # the CLI half drives the binary
 KANON_GENESIS_ADMIN=5b0e4f6dddea8b9ef3118d6002a25c09ab379653ffb60586f4604f1fa6a0b392 \
+KANON_PULL_GENESIS_AUTHORITY=8536b4cd1b24c4af1df73f6b509eadc2d26bebc1f94d10253658419fe643e197 \
+KANON_BIN=$PWD/kanon-cli/target/debug/kanon \
   cargo test --manifest-path e2e/Cargo.toml
 ```
 
 `KANON_GENESIS_ADMIN` is required rather than convenient. The guest compiles its
 genesis authority in, a build carrying none cannot be initialised by anyone
 (`[M2-06:01]`), and the value above is the account id of the fixed test key the
-test signs with -- it derives that id and refuses to run if the two disagree. A
-guest built with it has a different image id from the one CI ships, so every
-address derived from it differs too; that is expected.
+test signs with -- it derives that id and refuses to run if the two disagree.
+`KANON_PULL_GENESIS_AUTHORITY` is the same for the pull reference consumer, and
+`KANON_BIN` the CLI the test drives; the test refuses to skip without it.
 
 `KANON_SEQUENCER_PORT` overrides the port if `start` chose another one.
 
@@ -317,11 +521,13 @@ CI does not build LEZ. A cold build ran past 90 minutes on a standard runner, an
 because a timeout cancels the job before `actions/cache` saves, the cache could never
 warm up: every run was cold and every run was killed. So the sequencer is treated the
 way Bedrock already is, as an image to pull. `lez-sequencer-image.yml` builds it once
-per LEZ revision and publishes
-`ghcr.io/equilibriumco/kanon-lez-sequencer:<rev>`; `start` runs that image, and `fetch`
-unpacks it into the layout `build` would have produced for the host runtime. **Run that
-workflow after a pin bump** — CI fails naming it rather than starting an hour-long
-build.
+per LEZ revision and image format and publishes
+`ghcr.io/equilibriumco/kanon-lez-sequencer:<rev>-f<format>` (`scripts/lez-sequencer.sh
+tag`); `start` runs that image, and `fetch` unpacks it into the layout `build` would have
+produced for the host runtime. The image carries both sequencers and LEZ's indexer, so
+`KANON_SEQUENCER_MODE=indexed` runs Bedrock, a sequencer settling to it and the indexer
+the aggregator's events are read back from. **Run that workflow after a pin bump** — CI
+fails naming it rather than starting an hour-long build.
 
 The revision is read from the product lockfiles, so the sequencer is always built from
 the same LEZ commit the product's `lee_core` resolves to. `m0/` is skipped on purpose:

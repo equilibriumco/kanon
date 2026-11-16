@@ -1,0 +1,97 @@
+{
+  "dry_run_refused": {
+    "code": 605,
+    "error": "a package is older than the feed's registered maxAge",
+    "feed": "BTC",
+    "verified": false
+  },
+  "dry_run_unchecked": {
+    "error": "http://127.0.0.1:PORT: error sending request for url (http://127.0.0.1:PORT/data-packages/latest/redstone-primary-prod)",
+    "feed": "BTC",
+    "verified": false
+  },
+  "dry_run_verified": {
+    "feed": "BTC",
+    "price": "62818.95637347",
+    "price_q64": "1158805211198926588953539",
+    "signers": 3,
+    "timestamp_ms": 1786710593000,
+    "verified": true
+  },
+  "fresh": {
+    "age_ms": 5000,
+    "base_asset": "0101010101010101010101010101010101010101010101010101010101010101",
+    "decimals": 8,
+    "feed": "BTC",
+    "feed_account": "8kn7FH2kuNJqUuetvJRhR7b96MwpkXve8iQHBpWTEFKA",
+    "max_age_ms": 60000,
+    "now_ms": 1786710595000,
+    "paused": false,
+    "price": "62818.95637347",
+    "price_q64": "1158805211198926588953539",
+    "quote_asset": "0202020202020202020202020202020202020202020202020202020202020202",
+    "registered": true,
+    "signers": [
+      "1a642f0e3c3af545e7acbd38b07251b3990914f1",
+      "5050a4f4b3f9338c3472dcc01a87c76a144b3c9c",
+      "3325a78425f17a7e487eb5666b2bfd93abb06c70"
+    ],
+    "threshold": 3,
+    "timestamp_ms": 1786710590000,
+    "verdict": "fresh"
+  },
+  "stale": {
+    "age_ms": 120000,
+    "base_asset": "0101010101010101010101010101010101010101010101010101010101010101",
+    "decimals": 8,
+    "feed": "ETH",
+    "feed_account": "J8xjScB6Pc4DaaxjndsPL3EVTkTuAjxRuLZ6tCNo9W6B",
+    "max_age_ms": 60000,
+    "now_ms": 1786710595000,
+    "paused": false,
+    "price": "1876.376858",
+    "price_q64": "34613043685357248865818",
+    "quote_asset": "0202020202020202020202020202020202020202020202020202020202020202",
+    "registered": true,
+    "signers": [
+      "1a642f0e3c3af545e7acbd38b07251b3990914f1",
+      "5050a4f4b3f9338c3472dcc01a87c76a144b3c9c",
+      "3325a78425f17a7e487eb5666b2bfd93abb06c70"
+    ],
+    "threshold": 3,
+    "timestamp_ms": 1786710475000,
+    "verdict": "stale"
+  },
+  "unavailable": {
+    "error": "http://sequencer.example:3040 is plaintext and not loopback; a price read over it could be anyone's",
+    "feed": "BTC",
+    "registered": false,
+    "signers": [],
+    "verdict": "unavailable"
+  },
+  "unpublished": {
+    "base_asset": "0101010101010101010101010101010101010101010101010101010101010101",
+    "decimals": 8,
+    "feed": "SOL",
+    "feed_account": "F984ifpNCdBzpi8UFy9WDV9vnMT8iCCLGHRvbpZSmcSh",
+    "max_age_ms": 60000,
+    "now_ms": 1786710595000,
+    "paused": false,
+    "quote_asset": "0202020202020202020202020202020202020202020202020202020202020202",
+    "registered": true,
+    "signers": [
+      "1a642f0e3c3af545e7acbd38b07251b3990914f1",
+      "5050a4f4b3f9338c3472dcc01a87c76a144b3c9c",
+      "3325a78425f17a7e487eb5666b2bfd93abb06c70"
+    ],
+    "threshold": 3,
+    "verdict": "unpublished"
+  },
+  "unregistered": {
+    "feed": "XMR",
+    "feed_account": "CgNn5tbwoM7ZqcCjko7iMJByS24dxzQKDdyWsNCv45Go",
+    "registered": false,
+    "signers": [],
+    "verdict": "unregistered"
+  }
+}

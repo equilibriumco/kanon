@@ -1,22 +1,25 @@
 //! How a consumer should read the canonical price account.
 //!
 //! The same limit order reference consumer B holds, priced from the other side.
-//! [`order::open_order`] records a price somebody is prepared to trade at;
-//! [`order::settle`] fills it if the price the push aggregator published says
-//! the market has reached it. The domain is deliberately the one B uses, so the
+//! Opening an order records a price somebody is prepared to trade at; settling
+//! fills it if the price the push aggregator published says the market has
+//! reached it. The domain is deliberately the one B uses, so the
 //! two crates differ in exactly one thing — where the price comes from — and a
 //! reader can put them side by side.
 //!
-//! What B does in `pull_lib::verify_price`, this crate does in
-//! [`read::read_price`]: no payload, no signatures, no transaction sent to the
-//! aggregator. A price account is an account.
+//! What B does in `pull_lib::verify_price_as_signed`, this crate asks of the
+//! aggregator: no payload and no signatures. On LEZ 0.4 a program cannot read
+//! another program's state, so the price account is the aggregator's to
+//! answer for, and a settlement has the aggregator assert that its published
+//! price meets the order ([`program`] has how). [`read::read_published`] is
+//! the same check for a reader off chain, which still decodes the bytes.
 //!
 //! # The four things RFP-020 asks a reading consumer to get right
 //!
 //! **The pair is checked against something the consumer wrote down.** The price
 //! account carries a pair, but it is the aggregator's claim, and comparing a
 //! value against itself is not a check. A [`source::PriceSource`] records what
-//! this consumer's authority believes the feed prices, [`read::read_price`]
+//! this consumer's authority believes the feed prices, [`read::read_published`]
 //! compares the account against that, and an order compares its owner's
 //! expectation against the source. Three parties, two comparisons. Reference
 //! consumer B made the mistake of doing this with one and `[M3-06:02]` records
@@ -24,7 +27,9 @@
 //!
 //! **Staleness is the consumer's own window.** [`source::PriceSource::max_age_ms`]
 //! is what the authority registered, and it bounds how old a *published price*
-//! may be — which keeps running after the aggregator's own window closed.
+//! may be — which keeps running after the aggregator's own window closed. On
+//! 0.4 the consumer hands it to the aggregator's assertion, which states it to
+//! the chain as the settlement's timestamp window.
 //!
 //! **Every cause has its own number.** [`read::ReadError`] and
 //! [`order::SettleError`] have no wildcard arm, so a variant added to a layer
@@ -34,77 +39,59 @@
 //!
 //! | block | causes |
 //! |---|---|
+//! | 1100 | which actor a message reached, and from whom |
 //! | 1200 | the authority gate |
 //! | 1300 | opening an order |
 //! | 1400 | settling one |
-//! | 1900 | the clock |
 //! | 2000 | a feed's price source |
-//! | 2100 | reading the price account |
+//! | 2100 | reading the price account off chain ([`read`]) |
+//!
+//! A settlement whose price does not meet the order fails with the
+//! aggregator's own code for the assertion (its 1100 block), not one of these.
 //!
 //! **Refusing is the only thing this program does when it cannot read a price.**
-//! Not a zero, not the last value, not `Ok` with an unchanged account — a caller
+//! Not a zero, not the last value, not a transaction that writes nothing — a caller
 //! has to be able to tell "the market has not reached your limit" from "nobody
 //! could tell me the price", because those need different next moves.
 //!
 //! # What this consumer depends on, and what it does not
 //!
-//! The aggregator's program id, two seed strings and one source constant. No
+//! The aggregator's program account, two seed strings and one source constant. No
 //! aggregator crate: [`read`] carries its own copies of the three, and
 //! `tests/derivation.rs` fails if a copy and its original disagree. That is not
 //! frugality — a Logos module in another repository could not link
 //! `aggregator-program` either, so a reference that did would be demonstrating
 //! something no reader could copy.
 //!
-//! The aggregator's id lives in state rather than in the build, because a
-//! program's id is its RISC0 image id: an aggregator build whose inputs changed
-//! moves every price account it writes. A rebuild from unchanged inputs
-//! reproduces the id and moves nothing, which `[M2-06:01]` measured.
-//! `[M3-05:01]` records that decision, and
-//! [`source::update_aggregator`] is what it buys.
+//! The aggregator's program account lives in state rather than in the build,
+//! because a new aggregator deployment is a new program account and moves
+//! every price account it writes. `[M3-05:01]` records that decision, and the
+//! `UpdateAggregator` instruction is what it buys.
 #![forbid(unsafe_code)]
 
+pub mod address;
 pub mod authority;
+pub mod govern;
+pub mod instruction;
 pub mod order;
+pub mod program;
 pub mod read;
 pub mod source;
 
-/// The clock this consumer reads its freshness from, and the account it will
-/// accept one from.
-///
-/// Re-exported because [`read::read_price`] takes a `&LezClock` in its public
-/// signature: without this a caller cannot name the type it has to pass, which
-/// makes the public API unusable from anywhere but this crate. `pull-lib`
-/// re-exports `verifier_core` for the same reason.
-pub use kanon_clock;
+pub use address::{
+    config_address, config_seed, order_address, order_seed, source_address, source_seed,
+};
+pub use authority::{AuthorityError, ConfigAccount};
+pub use instruction::{AssertPrice, AuthorityCall, Message, SourceCall, ASSERT_PRICE};
+pub use order::{OpenError, OrderAccount, SettleError};
+pub use program::{exit_code, handle, Refusal, RouteError};
+pub use read::{price_account_address, ReadError};
+pub use source::{PriceSource, SourceError, SourceState, RETIRED};
 
 /// The account the push aggregator publishes, and the six fields this consumer
 /// reads out of it.
 ///
-/// Re-exported for the same reason: what a push-mode read *is* is a decode of
-/// this type, so a consumer built from this crate as a template needs it, and
-/// reaching it through a second dependency invites pinning two versions of one
-/// account layout. `[M3-08:01]` records the other caller -- the cost
-/// measurement, which prices the decode directly and could not reach it from
-/// this consumer's guest workspace without adding an edge there that would move
-/// `AGGREGATOR_READ_CONSUMER_ID`, and with it every account a deployed consumer
-/// owns.
+/// Re-exported because what a push-mode read *is* is a decode of this type,
+/// and reaching it through a second dependency invites pinning two versions of
+/// one account layout.
 pub use kanon_idl;
-
-use kanon_clock::TimeError;
-
-/// One number per clock fault, in the 1900 block.
-///
-/// The same four causes reference consumer B numbers in its own space. An
-/// integer is a program's interface to its own callers, so two programs
-/// answering one cause with one number is a convenience rather than a contract;
-/// what U6 asks to be shared is the typed value, and both crates report
-/// `TimeError` itself.
-#[must_use]
-pub const fn clock_code(err: TimeError) -> u32 {
-    match err {
-        TimeError::Missing => 1901,
-        TimeError::WrongAccount => 1902,
-        TimeError::Undecodable => 1903,
-        TimeError::Unavailable => 1904,
-    }
-}

@@ -90,7 +90,7 @@ has to reinstate the guard.
 - Every consumer of the price account must know the Q64.64 convention out of band, since
   the account cannot carry it. A consumer assuming base-10 would be off by roughly
   `1.8 x 10^19` with no on-chain signal that anything is wrong. This is a question to put
-  to Logos, not a choice this repository can make differently: Q64.64 is the only written
+  to the client, not a choice this repository can make differently: Q64.64 is the only written
   specification that exists.
 
 ## Alternatives considered

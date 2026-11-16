@@ -1,12 +1,181 @@
-# The adaptor on the LEZ public testnet
+# Where the adaptor is deployed
 
 What is deployed, where, and how to check it without trusting this file.
+
+Every deployment recorded here is on a test network -- a local sequencer or a
+public testnet -- and is a demonstration, not a service. The code is unaudited
+(README, *Status and disclaimer*), none of these is a production deployment, and
+operating one is outside the scope of the work delivered here.
+
+## M5: LEZ 0.4, on a local sequencer
+
+M5 runs on LEZ 0.4. The deployment recorded below was made at `dev`
+`f6afdd28`, against a local standalone sequencer built from it
+(`scripts/lez-sequencer.sh`). The product lockfiles have since moved to the
+release candidate `v0.4.0-rc3` (`bafd07be`); that move changed the clock
+account and the guests' LEZ dependency, and this deployment has not been
+repeated at it. The public testnet still runs v0.3.1; 0.4
+is targeted there for the end of November 2026, and the public deployment waits
+for it (that date is the client's, and stated here only). What is recorded here is the M5-01 deployment and the M5-02 relayer, run
+against the local chain on 2026-10-20 from `03f9906`.
+
+### The deployment
+
+`scripts/deploy-aggregator.sh deploy`, in 5 minutes: the guest up through
+`program_loader` in five segments, the admin funded and established, and F7's
+five feeds registered against `FEEDS.md`'s roster -- five signers, threshold
+three, a 900,000 ms window. Every step paid fees. The admin and header keys are
+M5-01's, as on v0.3 and held apart (ADR M5-00:01, decision 9); the payer is the
+key LEZ's debug configuration funds at genesis (`scripts/lez-sequencer.sh`'s
+funding key), which only a local chain funds. The header key and the seeds are
+unchanged, so the program and every price account are at the same addresses as
+the v0.3.0 deployment below.
+
+| | |
+| --- | --- |
+| sequencer | local, LEZ 0.4 (`dev`, `f6afdd28`), standalone |
+| program (header account) | `8c755e2d1068c125dbdbca77b178185ea098076590a46217f5172fd786704f92` |
+| image id | `7e98000126191908ba89c3ee15e69997639b052c4ec180e51789bff237e3d224` |
+| guest sha256 | `97040475df9a317ada5a35c9fd2fd91489bbb8b498b9c4053648b0d8a4e2cb5a` |
+| admin | `28c88a8d070b4031fe142cc00b6d14b1b44dc6916cd80374275c0bfe9a89ca9f` |
+| payer and relayer signer (debug genesis) | `54d662b664519cb8aef608ae84a63e041cc16019e4a07c34828311996f0c817a` |
+
+| feed | price account |
+| --- | --- |
+| BTC | `f5213cd2c2b6e709d95a6a73e97ae8166112b4a06353d031b2cb09f6c3f59f1d` |
+| ETH | `e5ce058aced5b345cae9ac10c475a96309fc2cc7c9fbb90e73f7cb098604e250` |
+| SOL | `d1923300e159d6f4a28c30aca4168ddf02116e67a57a47a84610e94aec28d96c` |
+| XMR | `0df53217efdda9fb001c82594650feb2c18c4af351b3196b3a2787c9ef07f0bc` |
+| ZEC | `87066df686309e9c5873346b7ec4182a547b9490ad7f975b99949b550feb0ecf` |
+
+The image id is the guest built in the pinned container with
+`KANON_GENESIS_ADMIN` set to the admin above, so it is reproducible from this
+commit; `kanon program` read the same id back from the chain.
+
+### Operating it
+
+Before the relayer ran, one `kanon submit` per feed, each sent once the last had
+landed, was timed from submission to a price `kanon query` reads back, to the
+tenth of a second: BTC 6.0 s, landing just before a block, and ETH, SOL, XMR
+and ZEC 15.0 s each, one block. That is the local chain's 15-second block
+cadence, not a figure for the testnet (SEC3).
+
+`kanon-relayer` then ran against the deployment for eleven minutes, polling both
+RedStone gateways every 30 s with a two-minute heartbeat and a 50 bps
+deviation threshold. Each feed came due on its own two minutes, since the
+submissions above had published them at different moments: 27 submissions in
+all, every one a heartbeat, five or six per feed, with consecutive nonces, and
+83 holds in between. Nothing was dropped, warned about or refused, and the
+signing account's nonce moved from 12 to 39, so every submission executed. Its
+balance watch read the account on each of the 22 polls, and the run spent
+663,148,008 base units: 24,561,037 a submission on average, 63,315 under the
+24,624,352 `COSTS.md` published at `03f9906` for a five-signer update at the
+minimum base fee. That figure is one payload's, the captured BTC one, and not a
+floor: signature recovery, most of a submission, costs what the signatures make
+it, and the other captured feeds' five-signer recovery measures 26,637 fewer to
+2,333 more cycles than BTC's (`methods/tests/cost.rs`,
+`the_table_is_not_particular_to_one_feed`). The run's average is 7,914 cycles a
+submission under BTC's at a base fee of 8, inside that spread; the base fee
+itself was not recorded during the run. Afterwards
+`kanon freshness BTC ETH SOL XMR ZEC` reported all five fresh. `kanon dry-run`
+was not run against the live payload this time, as it was before the v0.3.0
+relayer run; each of the 27 executed submissions is the program verifying a live
+payload against the registered roster.
+
+### Repeating it
+
+The chain is local, so it cannot be checked from here; it can be rebuilt. With
+a sequencer up (`scripts/lez-sequencer.sh start`), a guest built for your admin
+key, and LEZ's `wallet` built at the pinned revision,
+`scripts/deploy-aggregator.sh deploy` does the deployment and writes the record
+this section was assembled from, and the relayer runs from
+`kanon-relayer/relayer.example.toml` with `[chain]` pointed at the result.
+
+## M5 on LEZ v0.3.0, before the 0.4 port
+
+> **Superseded by the 0.4 deployment above.** It records the same steps on
+> v0.3.0, the version the product pinned until 2026-10-19.
+
+M5 ran on LEZ v0.3.0, then the version every product lockfile pinned, against
+a local sequencer built from that revision (`scripts/lez-sequencer.sh`). The
+public testnet now runs v0.3.1, which is marked experimental, with v0.4 as the
+target for the end of November 2026; v0.4 replaces the programming model, so the
+public deployment moves to the milestone that ports Kanon to it. What is
+recorded here is the M5-01 deployment and the M5-02 relayer, run against the
+local chain on 2026-10-14 from `4ff97e6`.
+
+### The deployment
+
+`scripts/deploy-aggregator.sh deploy`, in 4 minutes 53 seconds: the guest up
+through `program_loader` in five segments, the admin funded and established,
+and F7's five feeds registered against `FEEDS.md`'s roster -- five signers,
+threshold three, a 900,000 ms window. Every step paid fees. The header key is
+held apart from the admin key (ADR M5-00:01, decision 9), and both are the keys
+made for M5-01, held privately and not in this repository, unlike the M2
+run's published key below; the payer is LEZ's debug-genesis account, whose key
+LEZ publishes and which only a local chain funds.
+
+| | |
+| --- | --- |
+| sequencer | local, LEZ v0.3.0 (`db66590`) |
+| program (header account) | `8c755e2d1068c125dbdbca77b178185ea098076590a46217f5172fd786704f92` |
+| image id | `20c17d50a86128de667f259857028c822bc485e5eb78007a585fca844befed19` |
+| guest sha256 | `8780eeb4c6fab8c4503cbc19fc9778d4f2f8992cda5c63cfeae422b3bb6ecd88` |
+| admin | `28c88a8d070b4031fe142cc00b6d14b1b44dc6916cd80374275c0bfe9a89ca9f` |
+| payer and relayer signer (debug genesis) | `54d662b664519cb8aef608ae84a63e041cc16019e4a07c34828311996f0c817a` |
+
+| feed | price account |
+| --- | --- |
+| BTC | `f5213cd2c2b6e709d95a6a73e97ae8166112b4a06353d031b2cb09f6c3f59f1d` |
+| ETH | `e5ce058aced5b345cae9ac10c475a96309fc2cc7c9fbb90e73f7cb098604e250` |
+| SOL | `d1923300e159d6f4a28c30aca4168ddf02116e67a57a47a84610e94aec28d96c` |
+| XMR | `0df53217efdda9fb001c82594650feb2c18c4af351b3196b3a2787c9ef07f0bc` |
+| ZEC | `87066df686309e9c5873346b7ec4182a547b9490ad7f975b99949b550feb0ecf` |
+
+The image id is a hash of the guest built with `KANON_GENESIS_ADMIN` set to
+the admin above, in the pinned container, so it is reproducible from this
+commit; `kanon program` reads it back from the chain.
+
+### Operating it
+
+`kanon-relayer` ran against the deployment for eleven minutes, polling both
+RedStone gateways every 30 s with a two-minute heartbeat and a 50 bps
+deviation threshold. It made six heartbeat rounds, each submitting all five
+feeds with consecutive nonces, 30 submissions in all, and held every feed on
+the 16 polls in between; nothing was dropped, warned about or refused, and the signing
+account's nonce moved from 7 to 37. Its balance watch read the account every
+poll, and each round cost between 129,275,948 and 129,616,739 base units: about
+25.9 million a submission, against the 24,736,840 `COSTS.md` published on v0.3 for BTC at the
+minimum base fee. Afterwards `kanon freshness BTC ETH SOL XMR ZEC` reported all
+five fresh; `kanon dry-run BTC` had verified the live payload against the
+registered roster with 5 of 5 signers before it started.
+
+Before the relayer ran, one `kanon submit` per feed, each sent once the last
+had landed, took 14.5 to 15.5 s from submission to a price `kanon query` reads
+back, and 2.4 s for one that landed just before a block: the local chain's block cadence,
+not a figure for the testnet (SEC3).
+
+### Repeating it
+
+The chain is local, so it cannot be checked from here; it can be rebuilt.
+`doc-packets/cli.md` walks the same steps by hand. With a sequencer up
+(`scripts/lez-sequencer.sh start`), a guest built for your admin key, and LEZ's
+`wallet` built at the pinned revision, `scripts/deploy-aggregator.sh deploy`
+does the deployment and writes the record this section was assembled from, and the relayer runs from
+`kanon-relayer/relayer.example.toml` with `[chain]` pointed at the result.
+
+## M2: LEZ v0.2, on the public testnet
+
+> **Nothing below exists on the testnet any more.** It records the 2026-09-11
+> deployment to the LEZ v0.2 testnet. On 2026-09-30 the testnet restarted as a
+> fresh LEZ v0.3 chain, so the program, the config and the five feed accounts
+> are gone.
 
 Recorded 2026-09-11 against `https://testnet.lez.logos.co`. This is what satisfies
 **F7** ("BTC/USD, ETH/USD, SOL/USD, XMR/USD and ZEC/USD registered on LEZ
 devnet/testnet") and the M2 half of **S1**.
 
-## Addresses
+### Addresses
 
 | | |
 | --- | --- |
@@ -29,7 +198,7 @@ five signers at a threshold of three, unpaused. All five are distinct accounts.
 The config account decodes as `AdminAccount { admin: Some(<the admin above>),
 pending: None }`.
 
-## Confirming it
+### Confirming it
 
 The program id is the guest's image id — a hash of the compiled ELF — and the
 guest builds in a pinned container, so it is reproducible from source. Every
@@ -54,7 +223,22 @@ curl -s -X POST https://testnet.lez.logos.co/ -H 'content-type: application/json
 
 `program_owner` on each feed account is the program id above.
 
-## Re-running it
+The balance the relayer watches (M4-07) comes from a method of its own, with the
+same envelope and the same base58 parameter:
+
+```sh
+curl -s -X POST https://testnet.lez.logos.co/ -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"getAccountBalance","params":["<base58 account id>"]}'
+```
+
+It answers `{"jsonrpc":"2.0","id":1,"result":0}` for every account here, and will
+keep answering zero until LEZ ships fees: `FeeDeclaration` exists at v0.2.5-rc1
+and in no released version, so nothing on this chain spends a balance yet.
+Documented because `kanon-relayer/src/chain.rs` hand-rolls exactly this call and
+points here for the shape -- @diogofriggo on #81 noted the module claimed that
+before it was true.
+
+### Re-running it
 
 `the_five_feeds_register_on_the_public_testnet` in `e2e/tests/sequencer_e2e.rs`:
 
@@ -69,7 +253,7 @@ It is `#[ignore]`d and asserts `KANON_SEQUENCER_URL` rather than defaulting,
 because it writes to a chain other people share and cannot be reset. **CI does not
 run it.** Every step is idempotent, so a re-run continues rather than repeats.
 
-## What this is not
+### What this is not
 
 **The authority is a published key.** The admin account is derived from
 `TEST_ADMIN_KEY`, `[0x11; 32]`, which is in this repository. `NominateAdmin` and
@@ -77,7 +261,8 @@ run it.** Every step is idempotent, so a re-run continues rather than repeats.
 and `PauseFeed` and `DeregisterFeed` are reachable the same way. This registration
 is therefore **reproducible rather than custodial**: it demonstrates that the
 adaptor deploys, proves and executes on a chain we do not control. It is not a
-production registration, and the operated deployment is M5's (S1, M5-01, M5-02).
+production registration, and the deployment exercised end to end is M5's
+(S1, M5-01, M5-02).
 
 Replacing the key is a **redeploy, not a migration**: the guest compiles the admin
 account id in as `KANON_GENESIS_ADMIN`, so a different key means a different image
@@ -92,5 +277,5 @@ the update path.
 mnemonic fill rather than LEZ account ids for real assets. The five are the USD
 pairs by name — `FEEDS.md` records M2-00 confirming all five on
 `redstone-primary-prod`. What 32 bytes should identify USD on LEZ is an open
-question for Logos; the `twap_oracle` deployed on this same testnet uses genuine
+question for the client; the `twap_oracle` deployed on this same testnet uses genuine
 token-definition accounts for its own pair.

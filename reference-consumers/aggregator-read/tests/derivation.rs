@@ -1,7 +1,7 @@
-//! The three constants this consumer copies, held against their originals.
+//! What this consumer copies from the aggregator, held against the originals.
 //!
 //! `src/read.rs` declares the aggregator's two address seeds and its source
-//! constant itself, so that a reader can see the whole integration surface in
+//! constant itself, and `src/instruction.rs` its `AssertPrice` message, so that a reader can see the whole integration surface in
 //! one file and so that a Logos module in another repository could reproduce it
 //! without linking `aggregator-program`. A copy is only safe if something fails
 //! when it drifts, and that is this file.
@@ -9,17 +9,17 @@
 //! `aggregator-program` is a dev-dependency, so none of this reaches the crate a
 //! consumer links.
 
+use aggregator_program::address::FEED_ACCOUNT_SEED as AGGREGATORS_FEED_SEED;
+use aggregator_program::address::PRICE_ACCOUNT_SEED as AGGREGATORS_PRICE_SEED;
 use aggregator_program::publish::REDSTONE_SOURCE_ID as AGGREGATORS_SOURCE_ID;
-use aggregator_program::register::FEED_ACCOUNT_SEED as AGGREGATORS_FEED_SEED;
-use aggregator_program::submit::PRICE_ACCOUNT_SEED as AGGREGATORS_PRICE_SEED;
-use lee_core::program::ProgramId;
+use lee_core::account::AccountId;
 use reference_consumer_aggregator_read::read::{
-    price_account_address, FEED_ACCOUNT_SEED, MAX_AHEAD_MS, PRICE_ACCOUNT_SEED, REDSTONE_SOURCE_ID,
+    fresh_while, price_account_address, FEED_ACCOUNT_SEED, MAX_AHEAD_MS, PRICE_ACCOUNT_SEED,
+    REDSTONE_SOURCE_ID,
 };
 use reference_consumer_aggregator_read::source::MAX_MAX_AGE_MS;
-use spel_framework::pda::{compute_pda, seed_from_str};
 
-const AGGREGATOR: ProgramId = [11u32; 8];
+const AGGREGATOR: AccountId = AccountId::new([11; 32]);
 const FEED_ID: [u8; 32] = {
     let mut id = [0u8; 32];
     id[0] = b'B';
@@ -40,28 +40,29 @@ fn the_source_constant_this_consumer_copies_is_the_one_the_aggregator_writes() {
 }
 
 /// The address is what ties a consumer to an aggregator, so it is asserted
-/// against a derivation built from the aggregator's own constants rather than
-/// against a recomputation of this crate's.
+/// against the aggregator's own published derivation rather than against a
+/// recomputation of this crate's.
+///
+/// It used to rebuild that derivation here from the aggregator's constants,
+/// which made this a comparison of two hand-written formulas that happened to
+/// agree. `aggregator-program` publishes the derivation itself now, so what is
+/// compared is this consumer's copy against the function the program uses --
+/// and a consumer still needs only the *rules*, since that crate remains a
+/// dev-dependency here.
 #[test]
 fn a_consumer_derives_the_address_the_aggregator_writes_to() {
-    let feed = compute_pda(
-        &AGGREGATOR,
-        &[&FEED_ID, &seed_from_str(AGGREGATORS_FEED_SEED)],
+    assert_eq!(
+        price_account_address(&AGGREGATOR, &FEED_ID),
+        aggregator_program::price_account_id_for_feed(&AGGREGATOR, &FEED_ID),
     );
-    let expected = compute_pda(
-        &AGGREGATOR,
-        &[feed.value(), &seed_from_str(AGGREGATORS_PRICE_SEED)],
-    );
-
-    assert_eq!(price_account_address(&AGGREGATOR, &FEED_ID), expected);
 }
 
-/// The property `update_aggregator` exists to serve, stated as an assertion: a
-/// different build is a different set of addresses, so a consumer that could not
-/// be told about the new one could not follow.
+/// The property `UpdateAggregator` exists to serve, stated as an assertion: a
+/// different deployment is a different set of addresses, so a consumer that
+/// could not be told about the new one could not follow.
 #[test]
 fn another_aggregator_build_puts_the_same_feed_at_another_address() {
-    let rebuilt: ProgramId = [12u32; 8];
+    let rebuilt = AccountId::new([12; 32]);
 
     assert_ne!(
         price_account_address(&AGGREGATOR, &FEED_ID),
@@ -87,6 +88,20 @@ fn two_feeds_under_one_aggregator_are_two_price_accounts() {
 #[test]
 fn the_skew_allowance_is_the_verifiers() {
     assert_eq!(MAX_AHEAD_MS, verifier_core::feed::MAX_AHEAD_MS);
+}
+
+/// The freshness window is the verifier's rule, at every edge, so a price the
+/// aggregator was entitled to publish is one this consumer will read for as
+/// long as its own window allows.
+#[test]
+fn the_freshness_window_is_the_verifiers() {
+    let at = 1_700_000_000_000u64;
+    for max_age_ms in [1, 60_000, MAX_MAX_AGE_MS] {
+        assert_eq!(
+            fresh_while(at, max_age_ms),
+            verifier_core::fresh_while(at, max_age_ms)
+        );
+    }
 }
 
 /// A ceiling, and only a ceiling.
@@ -148,5 +163,34 @@ fn the_authority_module_is_still_reference_consumer_bs() {
         "the two consumers' authority modules have diverged. If that is intended, \
          this test is where to record what differs and why; if it is not, one of \
          them has drifted from a review the other already had"
+    );
+}
+
+#[test]
+fn the_assertion_this_consumer_sends_is_the_one_the_aggregator_decodes() {
+    // The copy of the aggregator's message this consumer encodes, held to the
+    // aggregator's own encoding byte for byte, and decoded back by the
+    // aggregator as the variant it means.
+    use reference_consumer_aggregator_read::{AssertPrice, ASSERT_PRICE};
+
+    let ours = borsh::to_vec(&AssertPrice {
+        variant: ASSERT_PRICE,
+        base_asset: [1; 32],
+        quote_asset: [2; 32],
+        at_least_q64: 0x0102_0304_0506_0708_090A_0B0C_0D0E_0F10,
+        max_age_ms: 120_000,
+    })
+    .expect("encodes");
+    let theirs = aggregator_program::Message::AssertPrice {
+        base_asset: [1; 32],
+        quote_asset: [2; 32],
+        at_least_q64: 0x0102_0304_0506_0708_090A_0B0C_0D0E_0F10,
+        max_age_ms: 120_000,
+    };
+    assert_eq!(ours, borsh::to_vec(&theirs).expect("encodes"));
+    assert_eq!(
+        <aggregator_program::Message as borsh::BorshDeserialize>::try_from_slice(&ours)
+            .expect("the aggregator decodes it"),
+        theirs
     );
 }

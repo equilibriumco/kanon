@@ -16,10 +16,12 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::{Path, PathBuf},
+    path::Path,
 };
 
-use traceability::{Evidence, Kind, Matrix, Requirements, Row, Status};
+use traceability::{
+    all_rust_source_text, sources, Evidence, Kind, Matrix, Requirements, Row, Status,
+};
 
 /// RFP-020's own taxonomy, counted.
 ///
@@ -37,46 +39,6 @@ const EXPECTED_COUNTS: &[(&str, usize)] = &[
     ("Open source", 1),
     ("Soft", 2),
 ];
-
-/// Every file under `root` carrying one of `extensions`.
-///
-/// `target` is build output and `.git` is history: neither holds anything this
-/// repository would want to make a claim about.
-fn sources(root: &Path, extensions: &[&str]) -> Vec<PathBuf> {
-    fn walk(dir: &Path, extensions: &[&str], found: &mut Vec<PathBuf>) {
-        let Ok(entries) = fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name();
-            if name == "target" || name == ".git" {
-                continue;
-            }
-            if path.is_dir() {
-                walk(&path, extensions, found);
-            } else if path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| extensions.contains(&ext))
-            {
-                found.push(path);
-            }
-        }
-    }
-
-    let mut found = Vec::new();
-    walk(root, extensions, &mut found);
-    found
-}
-
-fn all_rust_source_text(root: &Path) -> String {
-    sources(root, &["rs"])
-        .iter()
-        .filter_map(|path| fs::read_to_string(path).ok())
-        .collect::<Vec<_>>()
-        .join("\n")
-}
 
 /// Every `M<milestone>-<nn>` task id written in `text`, with an optional
 /// trailing letter for a task inserted between two existing ones.

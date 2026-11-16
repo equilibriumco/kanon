@@ -1,6 +1,6 @@
 # 8. Exact version pins, and the product tracks the estate rather than the newest release
 
-- **Status**: accepted
+- **Status**: accepted; the product's pins have since moved to LEZ v0.2.4 under the same rule (`unnumbered-M4-17-spel-v0-7-0-and-lez-v0-2-4.md`)
 - **Milestone**: M0 (exact pins), M1 (product realignment to risc0 3.0.5 / LEZ v0.2.0)
 - **Requirements**: P1, P2
 - **Artefacts**: `Cargo.toml`, `m0/Cargo.toml`, `m0/versions.md`, `methods/guest/Cargo.toml`
@@ -68,7 +68,7 @@ builds only the driver.
   outright, which is how CI found out. `scripts/lez-sequencer.sh` now asks the binary
   what it accepts via `--help` rather than assuming (ADR 12).
 - Upstream LEZ is already at v0.2.4, so the product will move again — to wherever
-  `lez-programs` goes. `m0/versions.md` carries the open question to Logos about which
+  `lez-programs` goes. `m0/versions.md` carries the open question to the client about which
   pin the estate is standardising on.
 - Exact pins mean no automatic patch upgrades, including security ones. Bumps are
   deliberate, and `m0/versions.md`'s *Changing any of this* states the procedure: bump,

@@ -1,6 +1,7 @@
 # 15. Packages for the requested feed are rejected strictly
 
-- **Status**: accepted
+- **Status**: accepted; amended by `unnumbered-M5-00-kanon-on-lez-v0-3.md` (decision 10), which sets
+  `MAX_SIGNERS` and `MAX_RECOVERIES` to 12 for LEZ v0.3's gas cap; the figures below are the milestone1 ones
 - **Milestone**: M1 (`M1-13`, `M1-18`)
 - **Requirements**: F3, U6, SEC1
 - **Artefacts**: `verifier-core/src/feed.rs`, `verifier-core/src/error.rs`, `verifier-core/src/value.rs`

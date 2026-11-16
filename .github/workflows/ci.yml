@@ -17,6 +17,47 @@
 #   traceability  the requirement matrix resolves to real evidence
 #   sequencer     a standalone LEZ sequencer comes up, and the push path
 #                 verifies and publishes across it (`e2e/`, its own workspace)
+#   events        Bedrock, a sequencer settling to it and LEZ's indexer come
+#                 up, and the aggregator's events are read back from the indexer
+#   module        the relayer as a Logos Core module builds, passes its tests,
+#                 and runs in a headless `logosctl` (`kanon-module/`, nix)
+#
+# Where the jobs run. Two repository variables, both optional:
+#
+#   RUNNER            the label every job runs on. This repository sets
+#                     `self-hosted`. Unset, jobs run on GitHub's
+#                     `ubuntu-24.04`, so a copy of these workflows elsewhere
+#                     needs no edit. guardrails.yml, lgs-build.yml and
+#                     lez-sequencer-image.yml read it too.
+#   SEQUENCER_RUNNER  the label the `sequencer` and `events` jobs run on. This
+#                     repository sets `sequencer`, which one runner carries,
+#                     because the job's container name and ports are fixed and
+#                     two at once on one machine would collide. Unset, the job
+#                     falls back to RUNNER.
+#
+# The pin has a cost: if the runner carrying `sequencer` is offline, the job
+# waits as pending rather than failing. Unset SEQUENCER_RUNNER to run it
+# anywhere until that runner is back.
+#
+# What a self-hosted machine needs, since several runners share one home
+# directory and nothing here installs system packages without asking:
+#
+#   - the runners installed as services (`./svc.sh install <user>` in each
+#     runner directory). Started from a shell, they die with its session.
+#   - `~/.cargo/bin` in each runner's `.path`, and the toolchains preinstalled:
+#     Rust 1.97.1 with clippy, rustfmt and the riscv32im-unknown-none-elf
+#     target, and `stable`. Jobs that install into a shared toolchain at the
+#     same moment corrupt it. Preinstall a Rust bump before it merges.
+#   - libpcsclite-dev, unzip, a C toolchain, pkg-config, clang/libclang,
+#     protobuf-compiler, git, curl, python3, and Docker with the compose plugin.
+#   - Nix with `experimental-features = nix-command flakes` and Logos's cache
+#     (the substituter and key the `module` job names) in /etc/nix/nix.conf.
+#     `install-nix-action` skips its own settings when Nix is already there.
+#
+# Actions that assume a fresh GitHub machine (rust-cache, the guardrails' cache,
+# free-disk-space) run on GitHub's runners only, and the RISC Zero toolchain
+# gets one home per version (.github/actions/risc0-toolchain), for the same
+# shared-home reason.
 name: CI
 
 on:
@@ -52,9 +93,14 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
+  # `Swatinem/rust-cache` runs on GitHub's own runners only. A self-hosted
+  # runner keeps its disk, so there is nothing to restore, and ours share one
+  # `~/.cargo`. The action's post step deletes `~/.cargo/registry/src`, which it
+  # never caches, and that removed the sources the other runners' builds were
+  # compiling from.
   lint:
     name: fmt and clippy
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -63,6 +109,7 @@ jobs:
           components: clippy, rustfmt
 
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
 
       # Every workspace, and the guest is the one that had been missing. `m0/`
       # resolves separately so that its pins can be frozen to the toolchain its
@@ -76,10 +123,15 @@ jobs:
           cargo fmt --all --manifest-path m0/Cargo.toml -- --check
           cargo fmt --all --manifest-path methods/guest/Cargo.toml -- --check
           cargo fmt --all --manifest-path e2e/Cargo.toml -- --check
+          cargo fmt --all --manifest-path kanon-relayer/Cargo.toml -- --check
+          cargo fmt --all --manifest-path kanon-chain/Cargo.toml -- --check
+          cargo fmt --all --manifest-path kanon-cli/Cargo.toml -- --check
+          cargo fmt --all --manifest-path examples/read-a-price/Cargo.toml -- --check
           cargo fmt --all \
             --manifest-path reference-consumers/pull/guest/Cargo.toml -- --check
           cargo fmt --all \
             --manifest-path reference-consumers/aggregator-read/guest/Cargo.toml -- --check
+          cargo fmt --all --manifest-path kanon-feeds/sample/guest/Cargo.toml -- --check
 
       # RISC0_SKIP_BUILD is required, not a shortcut. `cargo clippy` exports a
       # rustc wrapper that the guest build inherits, and clippy-driver has no
@@ -105,16 +157,26 @@ jobs:
           cargo clippy --release --workspace --all-targets --locked \
             --manifest-path e2e/Cargo.toml -- -D warnings
           cargo clippy --release --workspace --all-targets --locked \
+            --manifest-path kanon-relayer/Cargo.toml -- -D warnings
+          cargo clippy --release --workspace --all-targets --locked \
+            --manifest-path kanon-chain/Cargo.toml -- -D warnings
+          cargo clippy --release --workspace --all-targets --locked \
+            --manifest-path kanon-cli/Cargo.toml -- -D warnings
+          cargo clippy --release --workspace --all-targets --locked \
+            --manifest-path examples/read-a-price/Cargo.toml -- -D warnings
+          cargo clippy --release --workspace --all-targets --locked \
             --manifest-path methods/guest/Cargo.toml -- -D warnings
           cargo clippy --release --workspace --all-targets --locked \
             --manifest-path reference-consumers/pull/guest/Cargo.toml -- -D warnings
           cargo clippy --release --workspace --all-targets --locked \
             --manifest-path reference-consumers/aggregator-read/guest/Cargo.toml \
             -- -D warnings
+          cargo clippy --release --workspace --all-targets --locked \
+            --manifest-path kanon-feeds/sample/guest/Cargo.toml -- -D warnings
 
   build-test:
     name: build and test
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     env:
       RISC0_SKIP_BUILD: 1
     steps:
@@ -123,6 +185,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.97.1
 
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
 
       - name: cargo build
         run: cargo build --release --workspace --locked
@@ -138,9 +201,34 @@ jobs:
       - name: cargo test
         run: cargo test --release --locked --workspace --exclude kanon-methods
 
+      # `kanon-sdk::payload` is behind a default-off feature, so the line above
+      # does not compile it -- which is the point: `arbitrary_precision` is
+      # unified across a workspace and this one delivers the guests. Its tests
+      # still have to run, so they run here, in a build of their own where the
+      # unification reaches nothing that ships.
+      - name: cargo test -p kanon-sdk --features payload
+        run: cargo test --release --locked -p kanon-sdk --features payload
+
+      # Its own workspace, so `--workspace` above does not reach it. Built and
+      # tested here rather than in a job of its own because it needs nothing the
+      # product build does not already have: no guest toolchain, no sequencer.
+      # Three workspaces now: the daemon, the transport they share, and the CLI.
+      - name: cargo test (relayer, chain, cli)
+        run: |
+          cargo build --release --locked --manifest-path kanon-relayer/Cargo.toml
+          cargo test --release --locked --manifest-path kanon-relayer/Cargo.toml
+          cargo build --release --locked --manifest-path kanon-chain/Cargo.toml
+          cargo test --release --locked --manifest-path kanon-chain/Cargo.toml
+          cargo build --release --locked --manifest-path kanon-cli/Cargo.toml
+          cargo test --release --locked --manifest-path kanon-cli/Cargo.toml
+          # An example that stops compiling is a documentation defect
+          # (`examples/README.md`), so it is built with the rest.
+          cargo build --release --locked --manifest-path examples/read-a-price/Cargo.toml
+          cargo test --release --locked --manifest-path examples/read-a-price/Cargo.toml
+
   no-std:
     name: no_std
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -157,6 +245,7 @@ jobs:
           targets: riscv32im-unknown-none-elf
 
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
 
       - name: build the guest-reachable crates for a no_std target
         run: |
@@ -166,13 +255,14 @@ jobs:
 
   pull-independence:
     name: pull has no aggregator dependency
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@1.97.1
 
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
 
       # F9: a consumer using only pull integrates without registering a feed
       # against the aggregator. Nothing in `pull-lib`'s signature reaches an
@@ -223,7 +313,7 @@ jobs:
       # its own authority, in accounts it owns, and F9 has nothing to say about
       # that. What it refuses is a dependency on the push mode's price account,
       # so the closure is what the gate reads and not the word "register". Twice, because the
-      # consumer is two packages: the logic in the root workspace, and the SPEL
+      # consumer is two packages: the logic in the root workspace, and the
       # program in its own guest workspace. The program is the artefact somebody
       # copies, so it is the one this requirement is really about.
       - name: pull's closure is the verifier and the clock, and nothing else of ours
@@ -232,7 +322,7 @@ jobs:
 
           # Two workspaces, because a walk reaches one resolution. The root
           # workspace holds `pull-lib` and the consumer's logic. The consumer's
-          # SPEL program is an excluded workspace with its own lockfile and its
+          # program is an excluded workspace with its own lockfile and its
           # own `[patch.crates-io]`, so the third walk below is the only thing
           # that reaches it.
           #
@@ -285,29 +375,36 @@ jobs:
           diff <(printf '%s\n' kanon-clock pull-lib verifier-core) \
                <(closure -p pull-lib)
 
-          # The consumer's logic adds LEZ and SPEL and nothing else. That it adds
-          # no `kanon-idl` is the load-bearing part: `twap_oracle_core` reaches
-          # this repository through that crate and through no other, so the
-          # canonical price account stays outside a pull consumer's closure while
-          # the account types a program cannot do without come in.
+          # The consumer's logic adds LEZ and nothing else. That it adds no
+          # `kanon-idl` is the load-bearing part: the canonical price account
+          # reaches this repository through that crate and through no other, so it
+          # stays outside a pull consumer's closure while the account types a
+          # program cannot do without come in.
           diff <(printf '%s\n' \
                    kanon-clock \
                    lee_core \
                    pull-lib \
                    reference-consumer-pull \
-                   spel-framework \
-                   spel-framework-core \
-                   spel-framework-macros \
                    verifier-core) \
                <(closure -p reference-consumer-pull)
+
+          # The library a third party's program hooks pull in with (U5): the
+          # consumer's logic and itself, so a program built on it is as free of
+          # the aggregator as the reference consumer.
+          diff <(printf '%s\n' \
+                   kanon-clock \
+                   kanon-feeds-pull \
+                   lee_core \
+                   pull-lib \
+                   reference-consumer-pull \
+                   verifier-core) \
+               <(closure -p kanon-feeds-pull)
 
           # The program itself. `crypto-bigint`, `k256` and `sha2` are the
           # accelerated replacements this guest's `[patch.crates-io]` substitutes
           # for the registry ones, so they arrive by git and the filter sees them;
           # they are the same three `methods/guest` patches, which is deliberate
-          # and which that manifest explains. `nssa_core` resolves to `lee_core`
-          # and appears under that name, which is also the check that the rename
-          # unified rather than duplicating LEZ.
+          # and which that manifest explains.
           diff <(printf '%s\n' \
                    crypto-bigint \
                    k256 \
@@ -317,16 +414,13 @@ jobs:
                    reference-consumer-pull \
                    reference-consumer-pull-guest \
                    sha2 \
-                   spel-framework \
-                   spel-framework-core \
-                   spel-framework-macros \
                    verifier-core) \
                <(closure --manifest-path reference-consumers/pull/guest/Cargo.toml \
                          -p reference-consumer-pull-guest)
 
   guest:
     name: riscv32 guest build
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     env:
       # The guest workspace has its own lockfile, built by risc0-build's nested
       # cargo invocation rather than the outer one, so the outer `--locked` does
@@ -338,6 +432,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.97.1
 
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
 
       # 3.0.5 here, 3.0.6 in `guardrails.yml`, and the difference is deliberate:
       # the product tracks what LEZ pins, while m0 stays on the toolchain its
@@ -346,16 +441,11 @@ jobs:
       # figures stay comparable. rzup resolves releases through api.github.com; the token
       # raises the shared rate limit and needs no scope beyond default read.
       - name: Install RISC Zero toolchain
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          curl -L https://risczero.com/install | bash
-          echo "$HOME/.risc0/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.risc0/bin:$PATH"
-          rzup install cargo-risczero 3.0.5
-          rzup install r0vm 3.0.5
-          rzup install rust 1.97.0
+        uses: ./.github/actions/risc0-toolchain
+        with:
+          version: 3.0.5
+          rust: 1.97.0
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: ./.github/actions/free-disk-space
 
@@ -375,12 +465,11 @@ jobs:
       - name: build the product guests
         run: cargo build --release --locked -p kanon-methods
 
-      # The macro-generated half of the SPEL program: the dispatcher, the account
-      # constraints and the validator SPEL derives from them. None of it exists
-      # before expansion, so no test in the product workspace can reach it, and
-      # the build above proves only that it compiles. The guest is an excluded
-      # workspace, which is why this needs its own manifest rather than a
-      # `--workspace` run.
+      # Each guest's own entry point: the genesis keys it is built with, and that
+      # an unconfigured build refuses to establish an authority. No test in the
+      # product workspace reaches a guest's binary, and the build above proves
+      # only that it compiles. The guest is an excluded workspace, which is why
+      # this needs its own manifest rather than a `--workspace` run.
       - name: test the guests' generated code
         run: |
           cargo test --release --locked \
@@ -391,10 +480,12 @@ jobs:
           cargo test --release --locked \
             --manifest-path reference-consumers/aggregator-read/guest/Cargo.toml \
             --bin aggregator_read_consumer
+          cargo test --release --locked \
+            --manifest-path kanon-feeds/sample/guest/Cargo.toml --bin kanon_feeds_sample
 
   licenses:
     name: cargo deny
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -402,7 +493,7 @@ jobs:
 
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-deny@0.18.2
+          tool: cargo-deny@0.20.2
 
       # The product workspace, then `m0/`, then every guest workspace. Each
       # resolves separately, with its own lockfile and, for the guests, its own
@@ -420,16 +511,21 @@ jobs:
             methods/guest \
             reference-consumers/pull/guest \
             reference-consumers/aggregator-read/guest \
+            kanon-feeds/sample/guest \
             m0/cost-baseline/methods-software/guest \
             m0/cost-baseline/methods-accelerated/guest \
             m0/cost-baseline/methods-mixed/guest \
             m0/lez-probe/methods-accelerated/guest \
             m0/lez-probe/methods-mixed/guest \
-            e2e
+            e2e \
+            kanon-relayer \
+            kanon-chain \
+            kanon-cli \
+            examples/read-a-price
           do
             echo "::group::cargo deny $ws"
-            cargo deny --manifest-path "$ws/Cargo.toml" \
-              check --config "$config" licenses bans sources
+            cargo deny --manifest-path "$ws/Cargo.toml" --config "$config" \
+              check licenses bans sources
             echo "::endgroup::"
           done
 
@@ -439,19 +535,42 @@ jobs:
       # filed this morning against a transitive dependency would fail the
       # licence gate. Failing loudly on a real vulnerability is right; blocking
       # a licence check on database drift is not.
+      #
+      # Until 0.20 this step scanned nothing: 0.18.2 could not parse the 2026
+      # entries in the advisory database and reported that error instead.
+      #
+      # The product workspace and the three program guests' own: a guest
+      # resolves separately, so an advisory against something only a guest
+      # pulls in is invisible to the first. `audit-bundle.sh` scans the same
+      # four (`GUESTS_WORKSPACES`), held equal by `traceability/tests/audit.rs`.
       - name: cargo deny advisories (informational)
         continue-on-error: true
-        run: cargo deny check advisories
+        run: |
+          config="$PWD/deny.toml"
+          status=0
+          cargo deny check advisories || status=1
+          for ws in \
+            methods/guest \
+            reference-consumers/pull/guest \
+            reference-consumers/aggregator-read/guest
+          do
+            echo "::group::cargo deny advisories $ws"
+            cargo deny --manifest-path "$ws/Cargo.toml" --config "$config" \
+              check advisories || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
 
   traceability:
     name: traceability matrix
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@1.97.1
 
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
 
       # Fails if a requirement has no row, if a row names a test, CI job or
       # document that does not exist, or if TRACEABILITY.md no longer matches
@@ -462,7 +581,13 @@ jobs:
 
   sequencer:
     name: standalone LEZ sequencer
-    runs-on: ubuntu-24.04
+    # One at a time, on one runner. The self-hosted runners share a machine, and
+    # this job's container name (`kanon-lez-sequencer`) and port (3055) are
+    # fixed, so two at once would collide. `SEQUENCER_RUNNER` names a label only
+    # one runner carries, and jobs queued for a busy runner wait. A concurrency group did this first and could
+    # not: it holds one running and one pending job, and a third arrival cancels
+    # the pending one. Unset, this is the same runner as every other job.
+    runs-on: ${{ vars.SEQUENCER_RUNNER || vars.RUNNER || 'ubuntu-24.04' }}
     # LEZ itself is still never built here: a cold source build ran past 90
     # minutes and was killed, and because a timeout cancels the job before the
     # cache is written it could never warm up, so `lez-sequencer-image.yml`
@@ -505,6 +630,7 @@ jobs:
       # then found a state directory it could not prove it owned and refused to
       # delete it -- correctly. Cold cache passed, the run after it failed.
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: e2e
 
@@ -512,16 +638,11 @@ jobs:
       # the test deploys a real guest ELF, so the guest has to be cross-compiled
       # here rather than stubbed with RISC0_SKIP_BUILD.
       - name: Install RISC Zero toolchain
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          curl -L https://risczero.com/install | bash
-          echo "$HOME/.risc0/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.risc0/bin:$PATH"
-          rzup install cargo-risczero 3.0.5
-          rzup install r0vm 3.0.5
-          rzup install rust 1.97.0
+        uses: ./.github/actions/risc0-toolchain
+        with:
+          version: 3.0.5
+          rust: 1.97.0
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       # Before the sequencer starts, so a compile error is not reported as a
       # chain that would not come up.
@@ -529,6 +650,15 @@ jobs:
 
       - name: Build the end-to-end test
         run: cargo test --manifest-path e2e/Cargo.toml --locked --no-run
+
+      # The CLI half of U3 runs the binary as a child process, so it has to exist
+      # before the test does. `kanon-cli` is a workspace of its own -- that is
+      # what keeps `reqwest` and `lee` out of the delivered lockfile -- so
+      # `CARGO_BIN_EXE_kanon` is not available to a test in `e2e/`, and the path
+      # is passed in instead. Debug rather than release: it is run six times, not
+      # in a loop.
+      - name: Build the CLI the end-to-end test drives
+        run: cargo build --manifest-path kanon-cli/Cargo.toml --locked
 
       - name: Log in to ghcr
         uses: docker/login-action@v3
@@ -542,30 +672,35 @@ jobs:
       # like. Better than silently starting an hour-long build.
       #
       # Still wanted now that `start` runs the image rather than a binary out of
-      # it: Bedrock's compose file is LEZ's own and `docker compose` reads it from
-      # the host, so a checkout has to exist either way.
+      # it: `start` reads LEZ's debug config from the checkout this leaves.
       - name: Fetch the prebuilt sequencer
         run: scripts/lez-sequencer.sh fetch
 
-      # Both services are containers: Bedrock from the image LEZ's own compose
-      # file names, the sequencer from the image published for this revision
-      # (adr/0034). So this is LEZ's stack rather than an approximation of it.
+      # The sequencer runs from the image published for this revision
+      # (adr/0034), built with LEZ 0.4's `standalone` feature, which mocks the
+      # Bedrock connection: LEZ's own standalone mode, with no Bedrock node.
       # `lgs test-node` is not used and cannot be: see the header of the script,
       # and adr/0012.
-      - name: Start bedrock and the sequencer
+      - name: Start the sequencer
         run: scripts/lez-sequencer.sh start
 
       - name: Smoke the sequencer
         run: scripts/lez-sequencer.sh smoke
 
       # M2's done gate: the push path verifying and publishing across this
-      # sequencer. `start` above gives a clean chain, so the test deploys,
+      # sequencer, and M4's -- "SDK/CLI exercise both modes against sequencer" --
+      # in the same run, because the CLI section shares the chain and the admin
+      # key with the push test and a second binary would take its nonces.
+      #
+      # `start` above gives a clean chain, so the test deploys,
       # claims, initialises, registers and submits from nothing every run --
       # which is what makes its assertions about state rather than about
       # whatever a previous run left behind.
       # Both suites, in one invocation: cargo runs the two test binaries one
       # after another, each driving its own program under its own key.
       - name: Verify and publish, and verify and settle, end to end
+        env:
+          KANON_BIN: ${{ github.workspace }}/kanon-cli/target/debug/kanon
         run: cargo test --manifest-path e2e/Cargo.toml --locked
 
       - name: Sequencer log
@@ -575,3 +710,217 @@ jobs:
       - name: Stop
         if: always()
         run: scripts/lez-sequencer.sh stop || true
+
+  # RFP-020's events (its LP-0012 soft dependency), read back where LEZ serves
+  # them: its indexer, which follows Bedrock, so this job runs the stack the
+  # standalone job above does not -- LEZ's single-node Bedrock (its own compose
+  # file), the sequencer built to settle to it, and the indexer, all from the
+  # image `lez-sequencer-image.yml` publishes (`KANON_SEQUENCER_MODE=indexed`).
+  # A job of its own so a Bedrock that will not come up cannot fail the
+  # standalone suites, and on the same one runner, because the two stacks share
+  # the sequencer's container name and port.
+  events:
+    name: LEZ events, read back through the indexer
+    runs-on: ${{ vars.SEQUENCER_RUNNER || vars.RUNNER || 'ubuntu-24.04' }}
+    # The first run on a runner resolves Bedrock's node from source inside
+    # docker (LEZ's resolver), once per LEZ revision; later runs reuse it.
+    timeout-minutes: 90
+    # Not a merge gate while LEZ's indexer can stop indexing silently on this
+    # runner: 3 of its 10 runs since the image carried `r0vm`, on unchanged
+    # code, and none of 8 local runs. The job still runs and still shows red;
+    # it no longer blocks. A failure runs the diagnosis below, which is what
+    # the cause is waiting on. Restore the gate when it is understood.
+    continue-on-error: true
+    env:
+      KANON_GENESIS_ADMIN: 5b0e4f6dddea8b9ef3118d6002a25c09ab379653ffb60586f4604f1fa6a0b392
+      KANON_PULL_GENESIS_AUTHORITY: 8536b4cd1b24c4af1df73f6b509eadc2d26bebc1f94d10253658419fe643e197
+      KANON_SEQUENCER_MODE: indexed
+      # The indexer's connection pool, so `diagnose` can show whether its last
+      # request to Bedrock was answered. Some 430,000 lines while it first scans
+      # from slot 0, then four a second.
+      KANON_INDEXER_LOG: info,hyper_util::client::legacy::pool=debug
+      RISC0_BUILD_LOCKED: 1
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@1.97.1
+
+      - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
+        with:
+          workspaces: e2e
+
+      - name: Install RISC Zero toolchain
+        uses: ./.github/actions/risc0-toolchain
+        with:
+          version: 3.0.5
+          rust: 1.97.0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: ./.github/actions/free-disk-space
+
+      - name: Build the end-to-end test
+        run: cargo test --manifest-path e2e/Cargo.toml --locked --no-run
+
+      - name: Build the CLI the end-to-end test drives
+        run: cargo build --manifest-path kanon-cli/Cargo.toml --locked
+
+      - name: Log in to ghcr
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Fetch the prebuilt sequencer and indexer
+        run: scripts/lez-sequencer.sh fetch
+
+      - name: Start Bedrock, the sequencer and the indexer
+        run: scripts/lez-sequencer.sh start
+
+      - name: Smoke the sequencer
+        run: scripts/lez-sequencer.sh smoke
+
+      # Ignored by default because it needs this stack; named exactly so the
+      # other ignored test, which writes to the public testnet, never runs here.
+      - name: The aggregator's events reach the indexer
+        id: events-test
+        env:
+          KANON_BIN: ${{ github.workspace }}/kanon-cli/target/debug/kanon
+        run: |
+          KANON_INDEXER_URL="$(cat target/lez-sequencer/indexer)" \
+            cargo test --manifest-path e2e/Cargo.toml --locked --test sequencer_e2e \
+            the_aggregators_events_reach_the_indexer -- --ignored --exact
+
+      # When the test fails -- not when an earlier step did, which would leave
+      # nothing to diagnose -- while the stack is still up: whether Bedrock's
+      # immutable tip (`lib_slot`) still moves while the indexer's stays put,
+      # and the indexer's sockets to Bedrock. `scripts/lez-sequencer.sh` says
+      # what each answer would mean.
+      - name: Diagnose a stalled indexer
+        if: failure() && steps.events-test.conclusion == 'failure'
+        run: scripts/lez-sequencer.sh diagnose 30 || true
+
+      # The indexer's whole log, less the per-request lines: what it indexed,
+      # and anything it complained about, from its first line.
+      - name: Logs
+        if: always()
+        run: |
+          scripts/lez-sequencer.sh logs || true
+          { cat target/lez-sequencer/indexer.log 2>/dev/null \
+            || docker logs kanon-lez-sequencer-indexer 2>&1; } \
+            | grep -v 'jsonrpsee\|execution time\|client::legacy::pool' | head -200 || true
+          ( cd "$(scripts/lez-sequencer.sh checkout)/bedrock" \
+            && docker compose logs --no-color --tail 60 ) 2>&1 | grep -v NoPeersSubscribedToTopic || true
+
+      - name: Stop
+        if: always()
+        run: scripts/lez-sequencer.sh stop || true
+
+  # F8's other half: the relayer as a Logos Core module, in a real host.
+  #
+  # Its own job because it needs nix and nothing else here does. The module is
+  # built by Logos's `logos-module-builder`, and the scaffold its crate compiles
+  # against is generated from `kanon_relayer.lidl` by their `logos-lidl-gen`, so
+  # neither the crate's tests nor its lints can run until nix has produced it.
+  # That is also why `lint` and `licenses` do not list `kanon-module/`: they
+  # would meet a manifest whose path dependency does not exist yet.
+  #
+  # The host check is the part only this job can show: that the `.lgx` the
+  # flake builds installs, that a headless `logosctl` loads it, and that a
+  # relayer running when its module goes away is stopped by the module rather
+  # than dying with its process. It found a crash the Rust tests had not.
+  module:
+    name: logos module
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
+    # The first run builds the module's whole dependency graph in release,
+    # inside nix, with no cargo cache to lean on. Logos's binary cache supplies
+    # the host and the builder; the crate itself is always built.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: cachix/install-nix-action@v31
+        with:
+          # The flake's own `nixConfig`, set here rather than accepted from the
+          # flake, so a runner does not need to trust the flake to use the cache.
+          extra_nix_config: |
+            extra-substituters = https://cache.nix.logos.co/public
+            extra-trusted-public-keys = public:l4HrXgL4nw246+LBh2SOJyhz64BoGegOYLheT/iIAPU=
+
+      - uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
+        with:
+          workspaces: kanon-module/rust-lib
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.20.2
+
+      # The generated scaffold and the SDK source, both gitignored, at the
+      # revisions `flake.lock` pins. Everything below needs them.
+      - name: Generate the module scaffold
+        run: nix run ./kanon-module#generate
+
+      - name: fmt and clippy
+        run: |
+          cargo fmt --manifest-path kanon-module/rust-lib/Cargo.toml -- --check
+          cargo clippy --manifest-path kanon-module/rust-lib/Cargo.toml \
+            --all-targets --locked -- -D warnings
+
+      # The same gate `licenses` runs on every other workspace. The module adds
+      # a lockfile and one crate of its own graph, Logos's SDK.
+      - name: cargo deny
+        run: |
+          cargo deny --manifest-path kanon-module/rust-lib/Cargo.toml \
+            --config "$PWD/deny.toml" check licenses bans sources
+
+      # The module through the C ABI a host drives, events included, and the
+      # closed-stderr case the host check found.
+      - name: Module tests
+        run: cargo test --manifest-path kanon-module/rust-lib/Cargo.toml --locked
+
+      - name: Host check
+        run: nix run ./kanon-module#host-check
+
+  # The Basecamp mini-app (U2) in the builder's own host, reading through the
+  # real kanon_relayer module from a sequencer and a gateway on loopback. What
+  # they serve, and what the unit tests read, is written by the module's
+  # `the_dashboards_fixtures_are_what_the_module_answers`, which `module` runs,
+  # so the two layers cannot drift apart unnoticed.
+  mini-app:
+    name: mini-app
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            extra-substituters = https://cache.nix.logos.co/public
+            extra-trusted-public-keys = public:l4HrXgL4nw246+LBh2SOJyhz64BoGegOYLheT/iIAPU=
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Presentation logic against the module's answers
+        run: node --test 'kanon-app/tests/unit/*.test.mjs'
+
+      - name: The dashboard in a Logos host
+        run: nix build ./kanon-app#integration-test -L
+
+      # M4-21: the same test in Basecamp, the host Logos ships, with the packages
+      # installed into its user directory and the app opened from its sidebar.
+      # It is what caught Basecamp 0.3.0's design system lacking LogosStatCard,
+      # which the builder's host has: the view loaded there and not here.
+      - name: The dashboard in Basecamp
+        run: nix build ./kanon-app#basecamp-test -L

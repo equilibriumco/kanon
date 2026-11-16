@@ -1,0 +1,171 @@
+//! A gateway that misbehaves on purpose.
+//!
+//! Shared by the parallel-fetch suite and the recovery suite rather than written
+//! twice, which is the `e2e/tests/support` idiom: included by path from each
+//! test, so no library edge exists to drag these into anything shipped.
+
+#![allow(dead_code)] // Each suite drives a different subset of the misbehaviour.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+/// A listener that answers every request the same way, after a delay.
+///
+/// Aborted on drop, explicitly: a `JoinHandle` that is merely dropped is
+/// *detached*, not cancelled, so the listener and its responders would outlive
+/// the fixture.
+pub struct FakeGateway {
+    pub url: String,
+    task: tokio::task::JoinHandle<()>,
+    served: Arc<AtomicUsize>,
+}
+
+impl Drop for FakeGateway {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl FakeGateway {
+    /// How many requests it has answered.
+    pub fn served(&self) -> usize {
+        self.served.load(Ordering::Relaxed)
+    }
+}
+
+/// Answers `status` with `body` after `delay`, forever.
+pub async fn fixed(status: u16, body: &'static str, delay: Duration) -> FakeGateway {
+    spawn(move |_| (status, body.to_owned(), delay)).await
+}
+
+/// Fails for the first `failures` requests, then answers 200 with `body`.
+///
+/// The fault injection R4 asks for: a gateway that is down and then is not.
+pub async fn recovering(failures: usize, body: &'static str) -> FakeGateway {
+    spawn(move |served| {
+        if served < failures {
+            (503, "unavailable".to_owned(), Duration::ZERO)
+        } else {
+            (200, body.to_owned(), Duration::ZERO)
+        }
+    })
+    .await
+}
+
+/// Answers `status` for the first `failures` requests, then 200 with `body`.
+///
+/// The status is the caller's, unlike [`recovering`]'s fixed 503, because a
+/// provider-wide 403 that clears is a different claim from a gateway that was
+/// briefly unavailable -- one is the blip that must not end the run, the other is
+/// the outage the back-off is for.
+pub async fn refusing_then_recovering(
+    failures: usize,
+    status: u16,
+    body: &'static str,
+) -> FakeGateway {
+    spawn(move |served| {
+        if served < failures {
+            (status, "refused".to_owned(), Duration::ZERO)
+        } else {
+            (200, body.to_owned(), Duration::ZERO)
+        }
+    })
+    .await
+}
+
+/// A listener whose answer is decided per request by `decide`.
+async fn spawn<F>(decide: F) -> FakeGateway
+where
+    F: Fn(usize) -> (u16, String, Duration) + Send + Sync + 'static,
+{
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a loopback port");
+    let url = format!(
+        "http://{}",
+        listener.local_addr().expect("the bound address")
+    );
+    let served = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&served);
+
+    // Connections are served on this task rather than spawned onto their own, so
+    // aborting it takes the responders with it.
+    let task = tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let mut scratch = [0_u8; 1024];
+            let _ = socket.read(&mut scratch).await;
+            let seen = counter.fetch_add(1, Ordering::Relaxed);
+            let (status, body, delay) = decide(seen);
+            tokio::time::sleep(delay).await;
+            let reason = if status == 200 { "OK" } else { "Error" };
+            let response = format!(
+                "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(response.as_bytes()).await;
+            let _ = socket.shutdown().await;
+        }
+    });
+
+    FakeGateway { url, task, served }
+}
+
+/// A port nothing listens on, which refuses every connection at once.
+///
+/// Bound and never listened on, and held for the rest of the test process.
+/// A port bound and released was free for the next test to bind, and tests in
+/// one binary run in parallel: a fake gateway serving real packages could be
+/// handed it and answer, and a round meant to fail would succeed
+/// (`a_stop_during_the_back_off_does_not_wait_it_out`, once in CI). Bound and
+/// not listening is the version that does both: a listener that never accepts
+/// would let the kernel complete the handshake into its backlog, and a round
+/// against it would hang until its timeout rather than fail at once.
+///
+/// One port for every caller in a process, since all of them want the same
+/// thing, and one socket held rather than one per call.
+pub fn dead_url() -> String {
+    static DEAD: OnceLock<String> = OnceLock::new();
+    DEAD.get_or_init(|| {
+        let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
+        // What keeps the port ours: `SO_REUSEADDR` stays off, as `new_v4`
+        // leaves it. Linux lets a second socket bind a port when both set it
+        // and the holder is not listening -- which this one never is -- and
+        // the other fixtures bind through `TcpListener`, which sets it. So
+        // `socket.set_reuseaddr(true)` here would quietly bring back the flake
+        // this fixture exists to prevent, and no test would fail to say so.
+        socket
+            .bind("127.0.0.1:0".parse().expect("an address"))
+            .expect("a loopback port");
+        let addr = socket.local_addr().expect("the bound address");
+        // Leaked on purpose: closing it would release the port.
+        std::mem::forget(socket);
+        format!("http://{addr}")
+    })
+    .clone()
+}
+
+/// A listener that accepts and then never writes a response.
+pub async fn mute() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a loopback port");
+    let url = format!(
+        "http://{}",
+        listener.local_addr().expect("the bound address")
+    );
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((socket, _)) = listener.accept().await {
+            // Held rather than dropped: closing would be an error the client
+            // reports at once, which is not the case under test.
+            held.push(socket);
+        }
+    });
+    url
+}

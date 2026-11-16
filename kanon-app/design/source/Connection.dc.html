@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Connection settings and an unreachable chain</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#171717;font-family:'Public Sans',sans-serif;color:#FFFFFF}
+a{color:#ED7B58}a:hover{color:#F55702}
+</style>
+</helmet>
+<div style="width: 1280px; height: 640px; box-sizing: border-box; padding: 32px 40px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; background: #171717; color: #FFFFFF; font-family: 'Public Sans', sans-serif;">
+
+  <div style="display: flex; flex-direction: column; gap: 20px;">
+    <div style="display: flex; align-items: center; gap: 16px;">
+      <a href="Main.dc.html" aria-label="Back to feeds" style="display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 1px solid #434343; border-radius: 8px; color: #FFFFFF; background: #2F2F2F;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"></polyline></svg>
+      </a>
+      <h1 style="margin: 0; font-size: 30px; font-weight: 700;">Connection</h1>
+    </div>
+    <div style="padding: 20px; background: #1C1C1C; border: 1px solid #333333; border-radius: 8px; display: flex; flex-direction: column; gap: 16px;">
+      <div style="display: flex; flex-direction: column; gap: 6px;">
+        <label for="c-seq" style="font-size: 12px; color: #A4A4A4;">Sequencer URL</label>
+        <input id="c-seq" type="url" value="https://testnet.lez.logos.co" style="height: 44px; box-sizing: border-box; padding: 0 12px; background: #141414; color: #FFFFFF; border: 1px solid #434343; border-radius: 6px; font-family: monospace; font-size: 13px;">
+        <div style="font-size: 12px; color: #969696;">HTTPS, or plain HTTP to this machine only. A price read over an interceptable connection could be anyone's.</div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 6px;">
+        <label for="c-prog" style="font-size: 12px; color: #A4A4A4;">Aggregator program id</label>
+        <input id="c-prog" type="text" value="9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7" style="height: 44px; box-sizing: border-box; padding: 0 12px; background: #141414; color: #FFFFFF; border: 1px solid #434343; border-radius: 6px; font-family: monospace; font-size: 12px;">
+        <div style="font-size: 12px; color: #969696;">64 hex digits. Every feed and price account is derived from it.</div>
+      </div>
+      <div style="display: flex; gap: 12px;">
+        <button type="button" style="height: 44px; padding: 0 20px; border: none; border-radius: 8px; background: #ED7B58; color: #171717; font-family: inherit; font-size: 14px; font-weight: 700; cursor: pointer;">Save and read</button>
+        <button type="button" style="height: 44px; padding: 0 20px; border: 1px solid #434343; border-radius: 8px; background: #2F2F2F; color: #FFFFFF; font-family: inherit; font-size: 14px; font-weight: 500; cursor: pointer;">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 16px; padding-top: 64px;">
+    <div style="font-size: 12px; color: #A4A4A4;">When the chain cannot be read</div>
+    <div style="padding: 20px; background: #1C1C1C; border: 1px solid rgba(254,188,46,0.4); border-radius: 8px; display: flex; flex-direction: column; gap: 12px;">
+      <div style="display: flex; align-items: center; gap: 12px;">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FEBC2E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+        <div style="font-size: 16px; font-weight: 700;">The sequencer is not answering</div>
+      </div>
+      <div style="padding: 12px; background: #141414; border: 1px solid #2B303B; border-radius: 6px; font-family: monospace; font-size: 12px; line-height: 1.5; color: #A4A4A4;">[THE MODULE'S ERROR TEXT, AS RETURNED IN error]</div>
+      <div style="font-size: 14px; line-height: 1.5; color: #A4A4A4;">Nothing on this screen is a price until the chain answers again. The table keeps its layout, with every value shown as unknown, so a stale number is never mistaken for a live one.</div>
+      <div><button type="button" style="height: 44px; padding: 0 20px; border: 1px solid #434343; border-radius: 8px; background: #2F2F2F; color: #FFFFFF; font-family: inherit; font-size: 14px; font-weight: 500; cursor: pointer;">Try again</button></div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":640}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

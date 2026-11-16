@@ -1,16 +1,123 @@
-# The headless relayer daemon. Not implemented yet.
+# The headless relayer daemon (M4-01 to M4-08, F8 and R4).
 #
-# A binary, not a library, because the requirement is specific: a Logos module
-# accompanied by a Logos Core headless CLI/daemon, runnable as a standalone
-# long-running process with no user-facing app. Equilibrium operates this one
-# under the SLA, so its logging, wallet monitoring and shutdown behaviour are
-# deliverables rather than conveniences.
+# A binary and a library, because the requirement is two things at once: a Logos
+# module accompanied by a Logos Core headless daemon, runnable as a standalone
+# long-running process with no user-facing app. The work lives in the library so
+# the daemon and the module shell are both thin over one implementation, which is
+# how `logos-chat-module` is arranged and what keeps the module packaging from
+# being a rewrite.
+#
+# Equilibrium operates this under the SLA, so its logging, wallet monitoring and
+# shutdown behaviour are deliverables rather than conveniences.
+#
+# # Its own workspace, and why
+#
+# The same argument `e2e/` makes, with a different dependency. This fetches over
+# HTTPS on a schedule, so it needs an async runtime and a TLS stack; submitting
+# will additionally need LEZ's typed RPC client, which is what took `e2e`'s
+# lockfile from 384 packages to 796 and introduced git sources `deny.toml` does
+# not allow the product. None of that is reachable from anything Kanon ships on
+# chain. Resolving it here keeps the delivered lockfile at 383 and the product's
+# source allowlist strict -- the cost `[M2-19:01]` measures, not paid twice.
+[workspace]
+members = ["."]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
 [package]
 name = "kanon-relayer"
 description = "Headless relayer: fetches signed RedStone packages from the DDL gateways and submits them to the adaptor"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 
 [dependencies]
-kanon-sdk.workspace = true
+# The push half of the adaptor's surface: the instruction set and the account
+# order, so the daemon builds a submission the way any other caller does rather
+# than restating it. A path dependency across the workspace boundary, which is
+# what `e2e` does for the same reason.
+kanon-sdk = { path = "../kanon-sdk", version = "0.1.0", features = ["payload"] }
+
+# The published price account's type, so a trigger can compare against what is on
+# chain. Reached through the SDK's own dependency rather than added to the graph:
+# `kanon-sdk` already carries it, and `kanon-idl` documents this as the "one
+# dependency rather than two" the two crates exist to give a caller.
+aggregator-program = { path = "../aggregator-program", version = "0.1.0" }
+
+# The chain's own clock, which is what "now" means for a heartbeat. The host's
+# clock is not it: a price is stale against the chain's time, and ADR 13 is why.
+kanon-clock = { path = "../kanon-clock", version = "0.1.0" }
+verifier-core = { path = "../verifier-core", version = "0.1.0" }
+
+# The daemon is a scheduler around I/O: gateways in parallel, a tick, a shutdown
+# that has to be prompt. `signal` is what makes the shutdown clean rather than a
+# process kill -- M4-08's requirement, and the reason it is in the skeleton.
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "signal", "sync"] }
+
+# Structured logging with reject reasons is M4-06 and a deliverable in its own
+# right, so the field-carrying logger goes in at the skeleton rather than being
+# retrofitted over `println!`.
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+# Configurable data service and feeds, which F8 asks for by name. TOML because an
+# operator edits this by hand.
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+
+thiserror = "2"
+
+# HTTPS to the gateways. rustls rather than native-tls: no OpenSSL to find at
+# build or run time, which matters for a daemon shipped as a Logos module, and it
+# keeps the licence gate looking at Rust crates rather than a system library.
+# `json` is deliberately off -- the response needs `arbitrary_precision`, which is
+# a serde_json feature, and reqwest's own helper would parse it without.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+
+# `arbitrary_precision` is load-bearing, not a preference. The gateway renders
+# each value as a JSON number, and that rendering is lossy against the integer
+# the signature actually covers; parsing it through an f64 adds a second error on
+# top and can land the scaled product on the wrong side of the true value. The
+# raw digits are what `gateway::reconstruct` scales.
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+
+# The sequencer transport and the signed transaction, shared with the CLI rather
+# than written twice. `kanon-chain/Cargo.toml` records why it is a crate: two
+# hand-rolled envelopes can drift, and the whole argument for hand-rolling one is
+# that a single end-to-end test pins it against `common`'s.
+kanon-chain = { path = "../kanon-chain", version = "0.1.0" }
+
+# `Nonce`, which the round hands to `kanon-chain` per submission.
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
+
+# `ProgramId` and `AccountId`, which the round derives accounts with.
+lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
+
+# Signatures arrive base64.
+base64 = "0.22"
+
+# Decoding the published price account.
+borsh = "1.8.0"
+
+# Account ids go on the sequencer's wire as base58, which is how LEZ's `AccountId`
+# serialises itself and what `TESTNET.md` tells an operator to paste into `curl`.
+# One small crate rather than the typed RPC client that would also encode it: that
+# client resolves the whole Bedrock node behind it and seven git sources
+# `deny.toml` marks `# harness-only`, which `traceability/tests/source_boundary.rs`
+# keeps out of every lockfile for something delivered -- this one included.
+# `kanon-relayer/src/chain.rs` has the whole argument. It costs no package: the
+# graph already resolved it through `serde_with`, so this only makes it direct.
+bs58 = "0.5"
+
+[dev-dependencies]
+# `start_paused` drives the heartbeat without waiting for it: the loop's timing is
+# the thing under test, and a test that really slept a heartbeat would either be
+# slow or would test a heartbeat nobody runs in production.
+# `net` and `io-util` stand up a fake gateway on loopback, so the parallel fetch
+# is tested against sockets that really are slow or really do answer 503, rather
+# than against a mock of reqwest. No new dependency: the crate already has tokio.
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "signal", "sync", "test-util", "net", "io-util"] }

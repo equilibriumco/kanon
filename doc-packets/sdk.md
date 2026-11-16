@@ -1,0 +1,278 @@
+# [Journey] Use a RedStone price in a LEZ program or Logos module with the Kanon SDK, in push or pull mode
+
+<!--
+Doc packet for logos-co/logos-docs, `resources/templates/doc-packet.md`
+(M5-04, RFP-020 Supportability 5). Filed there as an issue labelled
+`type:journey`; this copy is the source.
+
+The happy path's output was captured on 2026-10-22 against a local LEZ 0.4
+sequencer (`dev` at `f6afdd28`, standalone) with a feed deployed and published
+as `cli.md` describes, from the commit under *Scope*.
+
+`kanon-cli/tests/operator_doc.rs` holds the `kanon` invocations to the binary.
+The cost figures are `COSTS.md`'s 0.4 phase table, asserted by
+`methods/tests/phases.rs`, and `traceability/tests/cost_quotes.rs` holds the
+ones quoted here to it.
+-->
+
+## Minimum required information
+
+### 1. Outcome and purpose
+
+- **What the user achieves:** their program or module reads a verified
+  RedStone price, either from the price account Kanon's aggregator publishes
+  (push) or by verifying a signed payload itself (pull), and knows which of the
+  two its use calls for.
+- **Why it matters:** an oracle price is only as good as the check a consumer
+  makes before acting on it. Each mode moves that check to a different place,
+  and the SDK keeps the code the same while the mode changes.
+- **Key components:**
+  - **`kanon-sdk`** is the integrator's crate. It has one `Feed` and one `Price`
+    for both modes, `push::read_price` for the published account, and
+    `pull::verify` for a payload.
+  - **`pull-lib`** is the verification a pull consumer links into its own
+    program. It has no dependency on the aggregator, and CI holds that.
+  - **The aggregator** publishes push-mode prices into RFP-019 price accounts.
+  - **The reference consumers**, `reference-consumers/aggregator-read` (push)
+    and `reference-consumers/pull`, are two programs holding the same limit
+    order, one per mode. They are the pattern to copy.
+  - **`kanon-feeds-pull` and `kanon-feeds-push`** give a program of your own
+    either mode without copying: the reference consumers' authority and feed
+    registrations, and a price, behind one `route` call in its handler
+    (`kanon-feeds/README.md`).
+
+### 2. Scope
+
+- **Repositories:** `https://github.com/equilibriumco/kanon` at
+  `aedf72bf5ee6`; and LEZ on `dev` at `f6afdd28` (0.4), as `cli.md` says.
+- **Runtime target:** local (a standalone LEZ 0.4 sequencer), until a 0.4
+  testnet carries the deployment.
+- **Prerequisites:** `cli.md`'s, and a feed registered and published as its
+  steps 1 to 6 leave one. The capture below is a separate run of those steps,
+  so its program id is not the one `cli.md` shows.
+
+### 3. Happy path
+
+**1. Read one feed both ways, off chain.** `examples/read-a-price` is what a
+Logos module or a dashboard does: read the feed's registration, the chain's
+clock, and the published price account; then fetch the gateway's current
+payload and verify it against the same registration.
+
+```sh
+cargo run --manifest-path examples/read-a-price/Cargo.toml -- \
+  http://127.0.0.1:3055 \
+  d53a16baf7b8a7bbf413aaaaf654c1805a844873ef4e1a8fc15c2a7fc262b5c2 \
+  BTC https://oracle-gateway-1.a.redstone.finance
+```
+
+```
+push  81985.4449229 at 1792665200000 ms
+pull  81985.60750058 at 1792665230000 ms, 5 signers
+```
+
+Push answers what the aggregator last published. Pull answers what RedStone
+signed thirty seconds later, and says how many signed: the published account
+records no signer count, so only pull can.
+
+The two calls take the same `Feed`:
+
+```rust
+let feed = Feed {
+    feed_id: &feed_id,
+    assets: AssetPair::new(registration.base_asset, registration.quote_asset),
+    decimals: registration.decimals,
+    max_age_ms: registration.max_age_ms,
+    signers: &signers,
+    threshold: registration.threshold,
+};
+let pushed = push::read_price(&program, &feed, &selector, &published, &now);
+let pulled = pull::verify(&payload::payload(packages), &feed, DATA_SERVICE,
+                          clock.account_id.value(), &clock_data);
+```
+
+**2. Do the same inside a program.** A consumer program reads the price in its
+own transaction, and refuses to act on one it cannot vouch for. The two
+reference consumers are the pattern, under *Recommended consumer pattern*
+below. Their tests run them on a real sequencer:
+
+```sh
+cargo test --manifest-path e2e/Cargo.toml --test pull_consumer_e2e
+```
+
+```
+test the_pull_path_verifies_and_settles_across_a_real_sequencer ... ok
+```
+
+To give a program of your own either mode, depend on `kanon-feeds-pull` or
+`kanon-feeds-push` and route its messages first; `kanon-feeds/README.md` walks
+through it, and `kanon-feeds/sample` is a program built on both.
+
+### 4. Verification
+
+- **Success command:** the `read-a-price` run in step 1.
+- **Expected result:** two lines, `push` and `pull`, each with a price at the
+  feed's decimals, and exit 0. A mode that refuses prints a `refused:` line
+  naming the cause in the SDK's own terms, and the run exits 1: `Stale` when
+  the published price is older than the feed's window, which means nothing has
+  pushed recently; `Unavailable` when nothing ever has. Captured just past the
+  feed's fifteen-minute window, with no relayer running:
+
+  ```
+  push  refused: Stale { timestamp_ms: 1792665200000, now_ms: 1792666106531 }
+  pull  81965.1016095 at 1792666100000 ms, 5 signers
+  Error: "a mode refused; see the line above"
+  ```
+
+---
+
+## Additional information (improves doc quality)
+
+### 5. Configuration
+
+None beyond the feed itself. What a push read checks against, and what a pull
+verification checks the payload's signers against, is the feed's
+registration: its pair, decimals, `max_age_ms`, signer set and threshold. A
+push consumer takes those from the aggregator's registration. A pull consumer
+takes them from an account it owns and governs itself, never from the payload.
+
+| | push | pull |
+| --- | --- | --- |
+| crate | `kanon-sdk` (`push`), or read the account directly | `pull-lib` (in a program), `kanon-sdk` (`pull`) off chain |
+| the roster comes from | the aggregator's admin | the consumer's own authority |
+| the clock | the chain's, as the transaction's timestamp window | the same |
+| depends on the aggregator | yes, its price account | no; CI's `pull-independence` job holds that |
+
+### 6. Known issues and troubleshooting
+
+1. **`Stale` from a push read.** The relayer is not running, or its heartbeat
+   is longer than the feed's `max_age_ms`. A feed must be published more often
+   than its window.
+2. **`UnauthorisedSigner` from a pull verification.** The payload carries a
+   package from a signer outside the roster. Kanon refuses rather than skips
+   it (ADR 15), so a pull roster must hold every signer the data service
+   publishes from. `redstone-primary-prod` signs with five.
+3. **A pull transaction that changes nothing.** It landed outside its timestamp
+   window: the payload aged past `max_age_ms` before the transaction did. LEZ
+   includes it, charges what it ran, and applies nothing. Fetch closer to
+   sending.
+
+Out of scope: rosters over twelve signers. SPEL, which carried the modes as
+extensions up to LEZ v0.2, does not support 0.4; `kanon-feeds` replaces those
+extensions.
+
+### 7. Additional context
+
+- **Existing docs or specs:** `README.md` (*Using Kanon*, step 7),
+  `reference-consumers/*/src/program.rs`, `kanon-feeds/README.md`, `IDL.md`,
+  `COSTS.md`, `MANIPULATION-ANALYSIS.md`, ADR M5-00:02.
+- **Estimated time to complete:** minutes once `cli.md`'s chain is up.
+- **Security notes:** a consumer that takes its roster or its pair from the
+  transaction rather than from state it controls verifies nothing: the payload
+  would vouch for itself. Neither reference consumer takes either from a
+  transaction: each reads them from its own state, and accepts each internal
+  message only from the actor that sends it.
+
+## Recommended consumer pattern
+
+The same four rules in both modes, each shown in a reference consumer that
+holds a limit order and fills it only on a price it can vouch for.
+
+1. **Verify the pair against what the order's owner signed for**, not against
+   the feed's own label. A registration labelling BTC as ETH/USD verifies real
+   BTC packages; only the owner's own expectation catches it.
+2. **Take the window from the registration**, and state it as the
+   transaction's timestamp window, so the chain refuses a stale price before
+   the program acts on it.
+3. **Refuse on unavailable.** No published price, an undecodable account, or a
+   payload that does not verify are errors, never a zero price or a no-op.
+4. **Bind what you read to where it came from.** In push, ask the aggregator's
+   actor on the price account the feed derives, under the aggregator your own
+   state names: on LEZ 0.4 a program cannot read another's state, so the
+   aggregator asserts the price for you (`AssertPrice`), and only its actor
+   could have written what it asserts about. In pull, verify against your own
+   trust account's roster, in that account's own actor.
+
+Push, from `reference-consumers/aggregator-read/src/program.rs`:
+
+```rust
+let aggregator = Actor::new(
+    price_account_address(&registered.aggregator, &order.feed_id),
+    registered.aggregator,
+);
+Ok(Response::keep_state()
+    .send_sync(
+        aggregator,
+        &AssertPrice {
+            variant: ASSERT_PRICE,
+            base_asset: registered.base_asset,  // the pair your authority wrote down
+            quote_asset: registered.quote_asset,
+            at_least_q64: order.limit_price_q64,
+            max_age_ms: registered.max_age_ms,  // your window; the aggregator states it
+        },
+    )
+    .send_sync(
+        Actor::new(order_address(&program, &order_id), program),
+        &Message::Fill,
+    ))
+```
+
+Pull, from `reference-consumers/pull/src/program.rs`:
+
+```rust
+let AsSigned { verified, fresh } = verify_price_as_signed(
+    payload,
+    &config,          // from this trust account's own state
+    &pull_lib::AssetPair::new(order.base_asset, order.quote_asset),
+    &InProgramBackend::new(),
+)
+.map_err(SettleError::Verify)?;
+// ... then, once the price reaches the limit:
+Ok(Response::keep_state()
+    .send_sync(Actor::new(order_address(&program, &order_id), program), &Message::Fill)
+    .timestamp_window(
+        TimestampValidityWindow::try_from(fresh)
+            .expect("max_age_ms > 0, which the configuration check above holds"),
+    ))
+```
+
+## Push or pull: what each costs
+
+Gas on LEZ 0.4 is cycles, one for one. Measured, five signers, the BTC capture
+(`COSTS.md`):
+
+| operation | gas | who pays |
+| --- | ---: | --- |
+| a push consumer's settlement (aggregator-read) | 67,054 | the consumer, per read |
+| a pull consumer's settlement (verifies five signatures) | 3,102,543 | the consumer, per read |
+| a push update (the aggregator, five signers) | 3,077,359 | the relayer, per update |
+
+A push read costs about 1/46 of a pull read, because it verifies nothing: the
+aggregator verified once, when it published. Most of a pull read is signature
+recovery, about 605,000 gas per signer the payload carries.
+
+**Choose push** when many readers read one feed, when a price up to one
+heartbeat old is good enough, and when trusting the aggregator's admin and its
+relayer is acceptable (`CENTRALISATION.md` says what one operator controls).
+Reads are cheap, and someone else pays to publish.
+
+**Choose pull** when the program needs the newest round RedStone has signed,
+or must choose its own roster rather than the aggregator's admin's, or when
+there is no aggregator to depend on. Each read pays its own verification,
+about 3.1M gas at five signers, so it suits occasional, high-value actions:
+settling an order, not reading every block.
+
+For a feed read R times per update, push costs the readers R × 67,054 and the
+relayer 3,077,359; pull costs the readers R × 3,102,543. Pull is cheaper in
+total only while R < 1.01 -- a feed read about once per update or less. The
+case for pull is freshness and independence, not cost.
+
+**Against a chain with the primitives** (`COSTS.md`, M5-07). Signature recovery
+and keccak256 are 97.81% of a push update on LEZ, because LEZ has no host
+primitive for either and the program computes both. On Ethereum, `ecrecover` is
+a 3,000-gas precompile, and RFP-020 puts RedStone's EVM verification at 50,000
+to 100,000 gas, so five recoveries alone are 30% of a 50,000-gas verification and
+15% of a 100,000-gas one, keccak256 left out on that side -- cited, not measured
+here. Gas on the two chains is not the same unit; only the shares compare. A
+native primitive would change the choice above: at 1,000 gas a call, a pull
+read falls from 3,102,543 to 102,303 (30.3x), and pull stays the cheaper mode
+while R < 2.19.

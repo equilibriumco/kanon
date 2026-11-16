@@ -62,6 +62,8 @@ they describe the design being proposed for acceptance.
 | [M3-08:02](unnumbered-M3-08-the-guests-are-compiled-in-a-container.md) | The guests are compiled in a container, so a program id is a property of the source | accepted, unnumbered |
 | [M3-09:01](unnumbered-M3-09-the-precompile-delta-is-a-function-not-a-figure.md) | The precompile delta is a function, not a figure | accepted, unnumbered |
 | [M3-10:01](unnumbered-M3-10-a-transaction-is-not-its-body.md) | A transaction is not its body, and the difference is measured | accepted, unnumbered |
+| [M5-00:01](unnumbered-M5-00-kanon-on-lez-v0-3.md) | Kanon on LEZ v0.3 | accepted, unnumbered |
+| [M5-00:02](unnumbered-M5-00-kanon-on-lez-0-4.md) | Kanon on LEZ 0.4 | accepted, unnumbered |
 
 ## How they fit together
 
@@ -242,25 +244,16 @@ arrives with fifty sites of churn behind it.
 
 ## Open questions carried by these decisions
 
-Three are with Logos, down from seven at M2: questions 4, 6 and 7 are answered and
-question 3 is a request rather than a question. `m0/versions.md`, *Open: questions
-outstanding with Logos*, states all of them in full with the answers appended, and the
-mapping to the bullets below is not one-to-one, so it is spelled out per bullet rather
-than by a count. Two of the answers -- the account-owner rule pair and the upgrade
-path -- hold against LEZ v0.3.0 and not against the v0.2.0 this milestone delivers on,
-so they are live here and are an argument inside the pin question rather than closed:
+Six are with the client. `m0/versions.md`, *Open: questions outstanding with the client*,
+states five of them in full and the mapping is not one-to-one, so it is spelled
+out per bullet rather than by a count:
 
-- **Is a SPEL release coming, or is pinning `main` sanctioned** (ADR 8, ADR 14). SPEL
-  resolves LEZ, so this settles the LEZ pin with it — which is why M0's separate
-  "which LEZ pin is the estate standardising on" is no longer asked on its own. The
-  scaffold PR #246 half of that question is withdrawn: it merged on 2026-08-10, and
-  M1-04a had already removed the dependency on `lgs test-node` (ADR 12).
+- **Which LEZ pin the estate is standardising on**, and the timeline for scaffold
+  PR #246 including whether `test-node` is in scope (ADR 8, ADR 12).
   `m0/versions.md` item 1.
-- **Where the RFP-001 admin-authority extension is going to live**, now that the work
-  has moved off PR #212 and onto a separate extension crate in a personal namespace
-  (ADR 14). `m0/versions.md` item 2.
+- **Is `#212` merging, and when** (ADR 14). `m0/versions.md` item 2.
 - **Is LEZ's transitive LGPL-3.0 dependency an accepted position for the estate**
-  (ADR 1) — and, separately, three Logos crates ship without a `license` field, which a
+  (ADR 1) — and, separately, three upstream crates ship without a `license` field, which a
   one-line manifest change would fix for every downstream consumer (ADR 9). The
   second half is `m0/versions.md` item 3; the LGPL question is stated in
   `deny.toml` beside the exceptions it justifies rather than there.
@@ -283,8 +276,6 @@ so they are live here and are an argument inside the pin question rather than cl
   because a seed is read as an expression and a bare keyword is not one; only the
   raw `r#const("...")` and the legacy `literal("...")` work. Not in
   `m0/versions.md`, which predates it.
-- **What happens to a price account when the program that created it is upgraded**
-  (ADR 22). Nothing LEZ documents answers it. `m0/versions.md` item 6.
 
 One that `m0/versions.md` carried as M2's is now closed rather than answered: which SPEL
 revision the aggregator builds against had already been decided by the dependency graph,

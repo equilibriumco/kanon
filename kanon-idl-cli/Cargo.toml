@@ -1,0 +1,42 @@
+# Reads a Kanon LEZ 0.4 IDL and turns it into transactions: the message bytes,
+# the actor each call is addressed to, and every actor it must declare. Also
+# decodes what the chain hands back (account state, event data) by the same
+# file. The `kanon-idl` binary is the command line over it, the IDL-driven CLI
+# M4-12 names, which SPEL provided until LEZ 0.3.
+#
+# Nothing here knows a Kanon program: it reads only the IDL, so the tests beside
+# it are what tie each file to the Rust it describes.
+[package]
+name = "kanon-idl-cli"
+description = "Encode calls to, and decode state and events of, a program described by a Kanon LEZ 0.4 IDL"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "kanon-idl"
+path = "src/bin/kanon-idl.rs"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = "1"
+# The IDL's own derivations, computed from its formulas rather than through
+# LEZ's types, so a test comparing the two checks the formula a non-Rust client
+# would follow.
+sha2 = { workspace = true, features = ["std"] }
+hex = "0.4"
+# Account ids as LEZ's RPC writes them.
+bs58 = "0.5"
+base64 = "0.22"
+
+[dev-dependencies]
+aggregator-program.workspace = true
+kanon-sdk.workspace = true
+lee_core.workspace = true
+borsh = { workspace = true, features = ["derive"] }
+kanon-idl.workspace = true
+verifier-core = { workspace = true, features = ["test-fixtures"] }
+# The consumers whose IDLs are tested here, and through whose test harnesses
+# (included by path) each IDL-built call runs.
+reference-consumer-pull.workspace = true
+reference-consumer-aggregator-read.workspace = true
