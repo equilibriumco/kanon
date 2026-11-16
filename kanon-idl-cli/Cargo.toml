@@ -2,7 +2,7 @@
 # the actor each call is addressed to, and every actor it must declare. Also
 # decodes what the chain hands back (account state, event data) by the same
 # file. The `kanon-idl` binary is the command line over it, the IDL-driven CLI
-# M4-12 names, which SPEL provided until LEZ 0.3 (`logos-kanon-dev#98`).
+# M4-12 names, which SPEL provided until LEZ 0.3.
 #
 # Nothing here knows a Kanon program: it reads only the IDL, so the tests beside
 # it are what tie each file to the Rust it describes.

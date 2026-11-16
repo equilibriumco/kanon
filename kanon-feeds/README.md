@@ -20,8 +20,8 @@ libraries: a dependency and one call in the program's handler.
 **1. The dependency**, in the program's guest `Cargo.toml`:
 
 ```toml
-kanon-feeds-pull = { git = "https://github.com/equilibriumco/logos-kanon-dev", rev = "<commit>" }
-kanon-feeds-push = { git = "https://github.com/equilibriumco/logos-kanon-dev", rev = "<commit>" }
+kanon-feeds-pull = { git = "https://github.com/equilibriumco/logos-kanon", rev = "<commit>" }
+kanon-feeds-push = { git = "https://github.com/equilibriumco/logos-kanon", rev = "<commit>" }
 ```
 
 **2. The route**, at the top of the handler. Each half's messages start with an

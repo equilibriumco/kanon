@@ -43,9 +43,8 @@ ones quoted here to it.
 
 ### 2. Scope
 
-- **Repositories:** `https://github.com/equilibriumco/logos-kanon-dev` at
-  `aedf72bf5ee6` -- **private today**; and LEZ on `dev` at `f6afdd28` (0.4),
-  as `cli.md` says.
+- **Repositories:** `https://github.com/equilibriumco/logos-kanon` at
+  `aedf72bf5ee6`; and LEZ on `dev` at `f6afdd28` (0.4), as `cli.md` says.
 - **Runtime target:** local (a standalone LEZ 0.4 sequencer), until a 0.4
   testnet carries the deployment.
 - **Prerequisites:** `cli.md`'s, and a feed registered and published as its

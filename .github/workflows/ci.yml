@@ -729,16 +729,15 @@ jobs:
     # runner: 3 of its 10 runs since the image carried `r0vm`, on unchanged
     # code, and none of 8 local runs. The job still runs and still shows red;
     # it no longer blocks. A failure runs the diagnosis below, which is what
-    # the cause is waiting on. Restore the gate when it is understood:
-    # `logos-kanon-dev#133`.
+    # the cause is waiting on. Restore the gate when it is understood.
     continue-on-error: true
     env:
       KANON_GENESIS_ADMIN: 5b0e4f6dddea8b9ef3118d6002a25c09ab379653ffb60586f4604f1fa6a0b392
       KANON_PULL_GENESIS_AUTHORITY: 8536b4cd1b24c4af1df73f6b509eadc2d26bebc1f94d10253658419fe643e197
       KANON_SEQUENCER_MODE: indexed
       # The indexer's connection pool, so `diagnose` can show whether its last
-      # request to Bedrock was answered (logos-kanon-dev#133). Some 430,000
-      # lines while it first scans from slot 0, then four a second.
+      # request to Bedrock was answered. Some 430,000 lines while it first scans
+      # from slot 0, then four a second.
       KANON_INDEXER_LOG: info,hyper_util::client::legacy::pool=debug
       RISC0_BUILD_LOCKED: 1
     permissions:

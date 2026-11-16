@@ -165,7 +165,7 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
     cycles more than before, and a registration 1,609.
 14. **The IDLs are in a format of Kanon's own, written by hand.** SPEL
     generated them up to v0.2 and has no 0.3 or 0.4 support, and Logos advised
-    going without it for now (`logos-kanon-dev#98`). Its format would not fit
+    going without it for now (2026-10-21). Its format would not fit
     anyway: it describes instructions over account lists, and a 0.4 call is a
     message to one actor plus the actors it touches. `kanon-lez-0.4`
     (`IDL.md`) says, per call, the borsh variant path, the actor it is sent
@@ -217,14 +217,14 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
   runs with RISC0 dev mode on, which LEZ's own `Justfile` suggests for it. With
   `r0vm` and dev mode off it still stopped in 3 of 10 CI runs on unchanged
   code (after 2, 7 and 10 blocks) and in none of 8 local runs, so that is not
-  a fix, and the earlier claim that it was is withdrawn. The cause is open
-  (`logos-kanon-dev#133`). Two stalls diagnosed in CI rule out two
-  candidates: Bedrock kept finalising, and the indexer was not hung on a
-  request -- it kept polling Bedrock and every request was answered, having
-  indexed block 1 and nothing after. What is left is whether the sequencer's
-  later blocks reached its channel on Bedrock at all, which
-  `scripts/lez-sequencer.sh diagnose` now reports; the `events` job runs it on
-  a failure, and no longer gates a merge until this is understood.
+  a fix, and the earlier claim that it was is withdrawn. The cause is open.
+  Two stalls diagnosed in CI rule out two candidates: Bedrock kept
+  finalising, and the indexer was not hung on a request -- it kept polling
+  Bedrock and every request was answered, having indexed block 1 and nothing
+  after. What is left is whether the sequencer's later blocks reached its
+  channel on Bedrock at all, which `scripts/lez-sequencer.sh diagnose` now
+  reports; the `events` job runs it on a failure, and no longer gates a merge
+  until this is understood.
 - **Awkward, for Logos.** 0.4's guidance is "ask the owner, don't read its
   data", but RFP-019's price account is defined as bytes a consumer reads. On
   0.4 the bytes are an off-chain contract only; on chain a consumer depends on

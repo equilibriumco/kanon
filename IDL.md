@@ -21,7 +21,7 @@ there so a conformance test notices if the two ever disagree.
 
 Up to LEZ v0.2 the IDLs were SPEL's, generated from the guest source, and
 SPEL's `spel` CLI read them (M4-12). SPEL has no LEZ 0.3 or 0.4 support, and
-Logos advised going without it for now (2026-10-21, `logos-kanon-dev#98`). SPEL's format also no longer fits: it describes
+Logos advised going without it for now (2026-10-21). SPEL's format also no longer fits: it describes
 instructions over a list of accounts, and on LEZ 0.4 a program is an actor
 per account that receives one message.
 
