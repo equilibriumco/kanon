@@ -70,7 +70,7 @@ confidence-threshold = 0.93
 # these appear. No first-party code pulls any of them in, and removing them is
 # upstream's decision rather than this repository's.
 #
-# The LGPL entries are the ones that matter and they are a question for Logos,
+# The LGPL entries are the ones that matter and they are a question for the client,
 # recorded in `m0/versions.md`. Stated precisely, because the loose version of this
 # sentence overstates it: `malachite` (LGPL-3.0-only) arrives through
 # `lee_core` -> `risc0-zkvm` -> `risc0-circuit-rv32im` only when risc0's proving
@@ -118,7 +118,7 @@ allow = ["LGPL-3.0-or-later"]
 name = "option-ext"
 allow = ["MPL-2.0"]
 
-# Three Logos crates carry no `license` field in their manifests, so cargo-deny
+# Three upstream crates carry no `license` field in their manifests, so cargo-deny
 # reports them as unlicensed. They are not: each repository ships a licence file,
 # and the terms are permissive. Clarified here rather than allowlisted, because a
 # clarification is a statement about a specific crate that a reviewer can check,
@@ -126,7 +126,7 @@ allow = ["MPL-2.0"]
 #
 # This is worth fixing upstream rather than carrying forever: a one-line
 # `license = "..."` in each manifest would remove all three entries. Raised with
-# Logos alongside the pin questions in `m0/versions.md`.
+# the client alongside the pin questions in `m0/versions.md`.
 [[licenses.clarify]]
 # `logos-blockchain/lez-programs` ships LICENSE: "MIT License, Copyright (c) 2026
 # Logos Blockchain". Reached for the canonical price account.

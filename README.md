@@ -220,7 +220,7 @@ carry.
 On a local LEZ 0.4 sequencer, for M5: `TESTNET.md` records the deployment,
 its addresses, and the relayer run against it for the test, and keeps the
 v0.3.0 one before it. The public testnet still runs v0.3.1, so the public
-deployment waits for a 0.4 testnet (`TESTNET.md` has Logos's target date).
+deployment waits for a 0.4 testnet (`TESTNET.md` has the target date).
 `TESTNET.md` also keeps the 2026-09-11 deployment on the v0.2 testnet, which no
 longer exists there.
 
@@ -435,7 +435,7 @@ Rust SDK sits in a monorepo alongside BUSL packages.
 Every exception is per-crate and commented in `deny.toml`. All of them are RISC Zero
 host or build-time crates reached through LEZ's own SDK; none is reachable from a
 guest. The LGPL ones are confined to the measurement workspace's proving path and are
-absent from the product lockfile, and they remain an open question with Logos rather
+absent from the product lockfile, and they remain an open question with the client rather
 than a chosen position. See *Open: the LGPL-3.0 dependency* in `m0/versions.md`.
 
 ```sh

@@ -13,7 +13,7 @@
 
 ## Context
 
-On 2026-10-19 Logos asked for everything on LEZ 0.4 as soon as possible, to find
+On 2026-10-19 the client asked for everything on LEZ 0.4 as soon as possible, to find
 out what works and what is awkward; no compatibility with the v0.2 or v0.3 work
 is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
 (`fa68310`, 2026-10-14). It has no tag yet.
@@ -164,7 +164,7 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
     not fees of their own: with them a price write costs 1,152 to 1,302
     cycles more than before, and a registration 1,609.
 14. **The IDLs are in a format of Kanon's own, written by hand.** SPEL
-    generated them up to v0.2 and has no 0.3 or 0.4 support, and Logos advised
+    generated them up to v0.2 and has no 0.3 or 0.4 support, and the client advised
     going without it for now (2026-10-21). Its format would not fit
     anyway: it describes instructions over account lists, and a 0.4 call is a
     message to one actor plus the actors it touches. `kanon-lez-0.4`
@@ -206,7 +206,7 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
   scripts/lez-sequencer.sh start` runs LEZ's single-node Bedrock, a sequencer
   built without `standalone`, and the indexer; CI's `events` job runs the
   read-back test against it. The reference consumers emit none.
-- **Awkward, for Logos: events.** A refused transaction's events are
+- **Awkward, for the client: events.** A refused transaction's events are
   discarded, where LP-0012 asked that they survive a failure, so a refusal's
   only record is its exit code. The sequencer's RPC has no event method;
   only the indexer serves them, and an indexer left at its default
@@ -225,7 +225,7 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
   channel on Bedrock at all, which `scripts/lez-sequencer.sh diagnose` now
   reports; the `events` job runs it on a failure, and no longer gates a merge
   until this is understood.
-- **Awkward, for Logos.** 0.4's guidance is "ask the owner, don't read its
+- **Awkward, for the client.** 0.4's guidance is "ask the owner, don't read its
   data", but RFP-019's price account is defined as bytes a consumer reads. On
   0.4 the bytes are an off-chain contract only; on chain a consumer depends on
   the aggregator's `AssertPrice`, a message interface the RFP does not

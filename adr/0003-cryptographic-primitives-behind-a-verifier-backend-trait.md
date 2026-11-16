@@ -67,7 +67,7 @@ distinct encodings — which defeats any replay defence keyed on signature bytes
   asks for and what the proposal promised. A **scheme** swap is not: it needs a method
   signature change. The proposal's §2 claim of "no change to the aggregator, the pull
   library, the SDK surface, or the tests" holds for the first case and not the second,
-  and that narrowing should be stated to Logos at the M1 gate review rather than left
+  and that narrowing should be stated to the client at the M1 gate review rather than left
   implicit.
 - A precompile arriving in LEZ is a one-file change plus a type parameter, and the
   cost of being ready for it is one trait.

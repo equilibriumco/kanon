@@ -134,7 +134,7 @@ either — pausing is gated on the authority that was given up. What has been lo
 of is still running. That reasoning survives as a hazard to document, and it does not
 survive as a reason to narrow the contract: F6 names RFP-001's authority, and revocation
 is one of RFP-001's four hard functionality requirements. Omitting it is a scope
-variance to agree with Logos, not a local product choice — and since `None` is already a
+variance to agree with the client, not a local product choice — and since `None` is already a
 stored state every read refuses, exposing it costs one instruction, which is cheaper
 than the conversation. Revocation clears any pending nomination with it, or a nominee
 could accept afterwards and take an authority its holder had given up.
@@ -222,7 +222,7 @@ holds.
   and this satisfies the naming; it does not deliver the standardisation, because the
   parts carrying the convention are the parts that do not fit. That is a finding about
   #212 rather than a cost of this decision, and it is the more useful thing to send
-  Logos than another ask about the merge date: not *when* does it land, but that as
+  the client than another ask about the merge date: not *when* does it land, but that as
   written it does not fit a program keeping its own config state, and why.
 - **ADR 14's "the same surface locally" is now false, in the direction of more rather
   than less.** Every operation #212 has is here; on top of it are a genesis-gated
@@ -239,7 +239,7 @@ holds.
   source, which is what makes the squatting question in `m0/versions.md` item 4 sharper
   rather than milder. That is a platform property rather than a decision of this
   repository, and it is not yet written down anywhere: `m0/versions.md` carries the
-  questions outstanding with Logos but has no section on this one, so it is recorded
+  questions outstanding with the client but has no section on this one, so it is recorded
   here until it does.
 - **One feed per pair stays operational rather than structural.** [ADR
   32](0032-one-price-account-per-feed-and-anyone-may-fill-it.md) left that property to

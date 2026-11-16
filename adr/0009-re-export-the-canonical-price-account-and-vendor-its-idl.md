@@ -64,8 +64,8 @@ what the test is for.
   `uniswap_v3_math`, `alloy_primitives` — is proven to cross-compile to riscv32 on every
   push. M2's aggregator guest depends on that being true.
 - `twap_oracle_core`'s pins are inherited, and they are stricter than they need to be.
-  Two questions went to Logos and are tracked in `m0/versions.md` (*Open: questions
-  outstanding with Logos*, items 3 and 4): an account-type crate
+  Two questions went to the client and are tracked in `m0/versions.md` (*Open: questions
+  outstanding with the client*, items 3 and 4): an account-type crate
   needs neither risc0 nor `uniswap_v3_math` to carry six Borsh fields, so splitting
   `OraclePriceAccount` into a standalone crate — or at minimum loosening `=3.0.5` to
   `^3.0.5` — would make the canonical account usable by the external adaptors it was
