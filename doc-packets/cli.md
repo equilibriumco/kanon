@@ -52,7 +52,7 @@ binary, and the exit codes to `CLI.md`.
 ### 2. Scope
 
 - **Repositories:**
-  - `https://github.com/equilibriumco/logos-kanon` at `aedf72bf5ee6`.
+  - `https://github.com/equilibriumco/kanon` at `aedf72bf5ee6`.
   - `https://github.com/logos-blockchain/logos-execution-zone` on `dev` at
     `f6afdd28` (LEZ 0.4, untagged), for the sequencer and the wallet.
 - **Runtime target:** local (a standalone LEZ 0.4 sequencer). The public
