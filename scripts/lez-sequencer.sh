@@ -1198,7 +1198,7 @@ cmd_logs() {
 }
 
 # What to read when the indexer stops indexing, which it can do silently (CI's
-# `events` job; logos-kanon-dev#133). It indexes the sequencer's blocks from its
+# `events` job). It indexes the sequencer's blocks from its
 # channel on Bedrock, below Bedrock's immutable tip, so two samples tell the
 # candidates apart. If `lib_slot` does not move, Bedrock stopped finalising.
 # If the channel's `tip_message` does not move while the sequencer keeps

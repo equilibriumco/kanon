@@ -162,7 +162,7 @@ copyleft, transitive dependencies included, so it is recorded as a narrow per-cr
 exception in `deny.toml` and raised here rather than waved through. The gate itself is
 [ADR 1](../adr/0001-dual-licence-enforced-by-a-machine-checked-allowlist.md).
 
-## Open: questions outstanding with Logos
+## Open: questions outstanding with the client
 
 Five, in descending order of how much they block delivery. All five concern
 repositories outside this one, which is why they are tracked here rather than resolved
@@ -178,7 +178,7 @@ and M2-06 through M2-10 are designed against its `#[require_admin(config)]` plus
 `AdminConfig` shape with a shim held in reserve (ADR 14). One naming trap: the RFP-001
 milestone text promises `renounce_admin` where the code implements `revoke_admin`.
 
-**3. Three Logos crates ship without licence metadata.** `twap_oracle_core`,
+**3. Three upstream crates ship without licence metadata.** `twap_oracle_core`,
 `spel-framework-core` and `spel-framework-macros` declare no `license` field, so
 cargo-deny reports them as unlicensed. They are not: `lez-programs` ships a LICENSE
 file (MIT) and `spel` ships LICENSE-MIT and LICENSE-APACHE-v2, and the terms are

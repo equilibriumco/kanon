@@ -1,7 +1,7 @@
 //! The fee ledger and the monthly report compute what they say (M5-15, M5-16).
 //!
 //! Both are Python, outside every Rust test, and both turn logs into figures a
-//! report to Logos will quote. So each runs here over a synthetic month whose
+//! report to the client will quote. So each runs here over a synthetic month whose
 //! answers are worked out by hand in the comments, with an entry from the month
 //! before and the month after that must not count.
 

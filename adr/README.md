@@ -244,7 +244,7 @@ arrives with fifty sites of churn behind it.
 
 ## Open questions carried by these decisions
 
-Six are with Logos. `m0/versions.md`, *Open: questions outstanding with Logos*,
+Six are with the client. `m0/versions.md`, *Open: questions outstanding with the client*,
 states five of them in full and the mapping is not one-to-one, so it is spelled
 out per bullet rather than by a count:
 
@@ -253,7 +253,7 @@ out per bullet rather than by a count:
   `m0/versions.md` item 1.
 - **Is `#212` merging, and when** (ADR 14). `m0/versions.md` item 2.
 - **Is LEZ's transitive LGPL-3.0 dependency an accepted position for the estate**
-  (ADR 1) — and, separately, three Logos crates ship without a `license` field, which a
+  (ADR 1) — and, separately, three upstream crates ship without a `license` field, which a
   one-line manifest change would fix for every downstream consumer (ADR 9). The
   second half is `m0/versions.md` item 3; the LGPL question is stated in
   `deny.toml` beside the exceptions it justifies rather than there.

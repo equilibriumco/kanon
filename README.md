@@ -1,7 +1,6 @@
 # Kanon: RedStone oracle adaptor for LEZ
 
-Built by Equilibrium Engineering Oy under the Logos RFP Program, RFP-020. Dual
-licensed MIT and Apache-2.0. **Unaudited; not for production use** -- see
+Dual licensed MIT and Apache-2.0. **Unaudited; not for production use** -- see
 *Status and disclaimer* below.
 
 Two ways for a LEZ program to use a RedStone price:
@@ -24,11 +23,11 @@ The M0 measurement report is `m0/M0-report.pdf`, with its harnesses under `m0/`.
 
 ## Status and disclaimer
 
-**Unaudited software -- not for production use.** This adaptor was developed
-under the Logos RFP Program (RFP-020) and is provided as open-source software
-under the MIT and Apache-2.0 licences, WITHOUT WARRANTY OF ANY KIND. It has not
-undergone an independent security audit. Do not deploy it on any mainnet or
-production network, or use it with assets of value, without your own
+**Unaudited software -- not for production use.** Developed by Equilibrium
+under the Logos RFP Program (RFP-020). This adaptor is provided as open-source
+software under the MIT and Apache-2.0 licences, WITHOUT WARRANTY OF ANY KIND.
+It has not undergone an independent security audit. Do not deploy it on any
+mainnet or production network, or use it with assets of value, without your own
 independent security audit and testing.
 
 Anyone who deploys, hosts, operates or uses this software, or any service based
@@ -221,7 +220,7 @@ carry.
 On a local LEZ 0.4 sequencer, for M5: `TESTNET.md` records the deployment,
 its addresses, and the relayer run against it for the test, and keeps the
 v0.3.0 one before it. The public testnet still runs v0.3.1, so the public
-deployment waits for a 0.4 testnet (`TESTNET.md` has Logos's target date).
+deployment waits for a 0.4 testnet (`TESTNET.md` has the target date).
 `TESTNET.md` also keeps the 2026-09-11 deployment on the v0.2 testnet, which no
 longer exists there.
 
@@ -436,7 +435,7 @@ Rust SDK sits in a monorepo alongside BUSL packages.
 Every exception is per-crate and commented in `deny.toml`. All of them are RISC Zero
 host or build-time crates reached through LEZ's own SDK; none is reachable from a
 guest. The LGPL ones are confined to the measurement workspace's proving path and are
-absent from the product lockfile, and they remain an open question with Logos rather
+absent from the product lockfile, and they remain an open question with the client rather
 than a chosen position. See *Open: the LGPL-3.0 dependency* in `m0/versions.md`.
 
 ```sh

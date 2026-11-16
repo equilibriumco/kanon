@@ -14,9 +14,9 @@ M5 runs on LEZ 0.4. The deployment recorded below was made at `dev`
 (`scripts/lez-sequencer.sh`). The product lockfiles have since moved to the
 release candidate `v0.4.0-rc3` (`bafd07be`); that move changed the clock
 account and the guests' LEZ dependency, and this deployment has not been
-repeated at it. The public testnet still runs v0.3.1; Logos
-targets 0.4 there for the end of November 2026, and the public deployment waits
-for it (that date is Logos's, and stated here only). What is recorded here is the M5-01 deployment and the M5-02 relayer, run
+repeated at it. The public testnet still runs v0.3.1; 0.4
+is targeted there for the end of November 2026, and the public deployment waits
+for it (that date is the client's, and stated here only). What is recorded here is the M5-01 deployment and the M5-02 relayer, run
 against the local chain on 2026-10-20 from `03f9906`.
 
 ### The deployment
@@ -98,7 +98,7 @@ this section was assembled from, and the relayer runs from
 
 M5 ran on LEZ v0.3.0, then the version every product lockfile pinned, against
 a local sequencer built from that revision (`scripts/lez-sequencer.sh`). The
-public testnet now runs v0.3.1, which Logos calls experimental, with v0.4 as the
+public testnet now runs v0.3.1, which is marked experimental, with v0.4 as the
 target for the end of November 2026; v0.4 replaces the programming model, so the
 public deployment moves to the milestone that ports Kanon to it. What is
 recorded here is the M5-01 deployment and the M5-02 relayer, run against the
@@ -277,5 +277,5 @@ the update path.
 mnemonic fill rather than LEZ account ids for real assets. The five are the USD
 pairs by name — `FEEDS.md` records M2-00 confirming all five on
 `redstone-primary-prod`. What 32 bytes should identify USD on LEZ is an open
-question for Logos; the `twap_oracle` deployed on this same testnet uses genuine
+question for the client; the `twap_oracle` deployed on this same testnet uses genuine
 token-definition accounts for its own pair.

@@ -11,7 +11,7 @@
 //! read by the same file.
 //!
 //! SPEL's IDL described LEZ 0.2's instructions over account lists, and SPEL has
-//! no 0.3 or 0.4 support (`logos-kanon-dev#98`), so this format is Kanon's own.
+//! no 0.3 or 0.4 support, so this format is Kanon's own.
 //! It keeps SPEL's spelling of types (`{"array": ["u8", 32]}`, `{"vec": ..}`,
 //! `{"option": ..}`, `{"defined": ..}`) so a reader of one reads the other.
 //!

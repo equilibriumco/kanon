@@ -43,4 +43,4 @@ each with its transaction or commit. -->
 
 ## Next month
 
-<!-- Anything planned that consumers or Logos should know about in advance. -->
+<!-- Anything planned that consumers or the client should know about in advance. -->

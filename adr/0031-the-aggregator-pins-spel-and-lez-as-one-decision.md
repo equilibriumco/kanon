@@ -99,7 +99,7 @@ a trade-off.
   guest's dependency graph small. Rejected because the framework's value is that Logos
   maintains it against LEZ: a vendored copy would have to be re-checked against every LEZ
   bump by hand, which is the work the pin does mechanically.
-- **Wait for the SPEL question to be settled with Logos before building.** The question
+- **Wait for the SPEL question to be settled with the client before building.** The question
   was recorded as outstanding, so this was the procedurally correct-looking option.
   Rejected because the graph had already answered it, and holding M2-01 for confirmation
   of something `Cargo.lock` states would have stalled the milestone's critical path.

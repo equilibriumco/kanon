@@ -579,7 +579,7 @@ fn raw_cycles(vector: &Vector, stage: u8, payload: Vec<u8>, signer_bytes: &[u8])
 ///
 /// `[M3-09:01]` records why it is not collapsed into a single number: the answer
 /// swings by a factor of three across the band, and the term it swings on is one
-/// the reader — Logos, deciding whether to build the thing — controls and we do
+/// the reader — the client, deciding whether to build the thing — controls and we do
 /// not.
 mod precompile {
 

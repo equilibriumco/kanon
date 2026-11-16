@@ -3,7 +3,7 @@
 - **Status**: accepted, contingency live
 - **Milestone**: M1 (`M1-07` answered; built in `M2-06`–`M2-10`)
 - **Requirements**: F6, SEC2
-- **Artefacts**: `logos-co/spel` PR #212 upstream; tracked in `m0/versions.md` (*Open: questions outstanding with Logos*, item 2)
+- **Artefacts**: `logos-co/spel` PR #212 upstream; tracked in `m0/versions.md` (*Open: questions outstanding with the client*, item 2)
 
 ## Context
 
@@ -44,7 +44,7 @@ the swap is a dependency change rather than a redesign.
   an external review queue.
 - If #212 merges before M2-06, the shim is deleted and nothing else moves. If it does
   not, the shim ships alongside the same instructions.
-- The question to Logos is now narrow, and that narrowing is the deliverable of M1-07:
+- The question to the client is now narrow, and that narrowing is the deliverable of M1-07:
   not *"is there an admin-authority interface"* but *"is #212 merging, and when"*.
 - One naming trap, recorded so it is not rediscovered: the milestone text promises
   `renounce_admin` where the code implements `revoke_admin`.
