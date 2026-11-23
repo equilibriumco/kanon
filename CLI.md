@@ -105,7 +105,7 @@ for. If a read fails, the command says so and sends anyway.
 Fetch a RedStone gateway, recover the exact signed values, and push one price.
 
 ```
-$ kanon submit BTC --gateway https://oracle-gateway-1.a.redstone.finance
+$ kanon submit BTC --gateway https://oracle-gateway.a.redstone.finance --gateway-key-file ~/.config/kanon/redstone.key
 feed       BTC (5 packages, 8 decimals as registered)
 submitted
 signer     645e00b6de254b082aff89ed5ecb2447d010df94e8404b12ece11ea5f44264ba
@@ -117,6 +117,7 @@ hash       0x9f2c...
 | --- | --- | --- |
 | `--gateway` (`KANON_GATEWAY`) | — | A RedStone DDL gateway. |
 | `--data-service` | `redstone-primary-prod` | The service the gateway serves. |
+| `--gateway-key-file` (`KANON_GATEWAY_KEY_FILE`) | — | A file holding the gateway's API key, its owner's alone (`chmod 600`). RedStone's gateways answer 403 without one (`FEEDS.md`, *Gateways*); the key is sent as `x-api-key` and never printed. |
 
 **The scale is not a flag.** It is read from the feed account, where `register`
 wrote it. It was a flag once, defaulting to 8, and a feed registered at 6 then
@@ -274,7 +275,7 @@ Verify a payload off chain, the way a pull consumer would — before spending a
 transaction to find out it would be rejected.
 
 ```
-$ kanon dry-run BTC --gateway https://oracle-gateway-1.a.redstone.finance
+$ kanon dry-run BTC --gateway https://oracle-gateway.a.redstone.finance --gateway-key-file ~/.config/kanon/redstone.key
 feed       BTC
 verified   yes
 price      77772.695
@@ -297,6 +298,7 @@ exit 5
 | `--gateway` (`KANON_GATEWAY`) | — | Fetch a fresh payload from this gateway. |
 | `--payload` | — | Check a payload already on disk instead. |
 | `--data-service` | `redstone-primary-prod` | The service the gateway serves. |
+| `--gateway-key-file` (`KANON_GATEWAY_KEY_FILE`) | — | A file holding the gateway's API key, its owner's alone (`chmod 600`). RedStone's gateways answer 403 without one (`FEEDS.md`, *Gateways*); the key is sent as `x-api-key` and never printed. |
 
 The scale a fetched payload is reconstructed at is read from the feed account,
 the same way `submit` reads it, and a fetched payload is the one `submit` would
@@ -336,7 +338,7 @@ feed's roster: the signer-roster tracking `MANIPULATION-ANALYSIS.md` recommends,
 as a command a scheduler runs and alerts on.
 
 ```
-$ kanon roster BTC --gateway https://oracle-gateway-2.a.redstone.finance
+$ kanon roster BTC --gateway https://oracle-gateway.a.redstone.finance --gateway-key-file ~/.config/kanon/redstone.key
 feed       BTC
 roster     5 signers, threshold 3
 rounds     3 watched, the newest 6.1 s old when fetched
@@ -349,6 +351,7 @@ silent     none
 | --- | --- | --- |
 | `--gateway` (`KANON_GATEWAY`) | — | The RedStone DDL gateway to watch. |
 | `--data-service` | `redstone-primary-prod` | The service the gateway serves. |
+| `--gateway-key-file` (`KANON_GATEWAY_KEY_FILE`) | — | A file holding the gateway's API key, its owner's alone (`chmod 600`). RedStone's gateways answer 403 without one (`FEEDS.md`, *Gateways*); the key is sent as `x-api-key` and never printed. |
 | `--rounds` | 3 | How many distinct rounds to watch before concluding. |
 | `--timeout-s` | 90 | How long to wait for them. |
 

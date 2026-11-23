@@ -25,6 +25,33 @@ pub use kanon_sdk::payload::{
     SignedPackage,
 };
 
+pub use kanon_chain::ApiKey;
+
+/// One gateway: where it is, and the key it asks for.
+///
+/// The key is `None` for a gateway that asks for none, which is what a local
+/// test gateway is. `RedStone`'s own have asked for one since November 2026,
+/// and hand out the URL together with the key (`FEEDS.md`, *Gateways*). Its
+/// `Debug` prints no part of the key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gateway {
+    /// The gateway's base URL, which every log line names it by.
+    pub url: String,
+    /// The `x-api-key` it is sent, if any.
+    pub key: Option<ApiKey>,
+}
+
+impl Gateway {
+    /// A gateway that asks for no key.
+    #[must_use]
+    pub fn open(url: impl Into<String>) -> Self {
+        Self {
+            url: url.into(),
+            key: None,
+        }
+    }
+}
+
 /// Why a fetch did not produce a body.
 #[derive(Debug, thiserror::Error)]
 pub enum FetchError {
@@ -63,25 +90,24 @@ pub enum FetchError {
 /// and a message that does not say which one failed is unactionable at 3am.
 pub async fn fetch_latest(
     client: &reqwest::Client,
-    gateway: &str,
+    gateway: &Gateway,
     data_service: &str,
     timeout: std::time::Duration,
 ) -> Result<String, FetchError> {
-    let url = latest_url(gateway, data_service);
-    let response = client
-        .get(&url)
+    let url = latest_url(&gateway.url, data_service);
+    let response = kanon_chain::authorise(client.get(&url), gateway.key.as_ref())
         .timeout(timeout)
         .send()
         .await
         .map_err(|source| FetchError::Transport {
-            gateway: gateway.to_owned(),
+            gateway: gateway.url.clone(),
             source,
         })?;
 
     let status = response.status();
     if !status.is_success() {
         return Err(FetchError::Status {
-            gateway: gateway.to_owned(),
+            gateway: gateway.url.clone(),
             status: status.as_u16(),
         });
     }
@@ -90,7 +116,7 @@ pub async fn fetch_latest(
         .text()
         .await
         .map_err(|source| FetchError::Transport {
-            gateway: gateway.to_owned(),
+            gateway: gateway.url.clone(),
             source,
         })
 }
@@ -163,7 +189,7 @@ pub struct Answered {
 /// asked with no gateways, which [`crate::RelayerConfig`] refuses to produce.
 pub async fn fetch_first_success(
     client: &reqwest::Client,
-    gateways: &[String],
+    gateways: &[Gateway],
     data_service: &str,
     timeout: std::time::Duration,
 ) -> Result<Answered, RoundFailed> {
@@ -180,10 +206,10 @@ pub async fn fetch_first_success(
             let outcome = fetch_latest(&client, &gateway, &data_service, timeout)
                 .await
                 .map(|body| Answered {
-                    gateway: gateway.clone(),
+                    gateway: gateway.url.clone(),
                     body,
                 });
-            (gateway, outcome)
+            (gateway.url, outcome)
         });
     }
 

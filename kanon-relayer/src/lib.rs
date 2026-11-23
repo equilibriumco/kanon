@@ -52,8 +52,10 @@ pub use kanon_chain::{account_bytes, RpcError};
 /// wrapper rather than the relayer inside it.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub use config::{ConfigError, RelayerConfig};
-pub use gateway::{Answered, FetchError, PackageError, Reconstructed, RoundFailed, SignedPackage};
+pub use config::{ConfigError, GatewayEntry, KeyedGateway, RelayerConfig};
+pub use gateway::{
+    Answered, FetchError, Gateway, PackageError, Reconstructed, RoundFailed, SignedPackage,
+};
 /// The sequencer transport, shared with the CLI rather than written twice.
 pub use kanon_chain::{self as chain, submit};
 pub use reject::Reason;
@@ -419,7 +421,26 @@ impl Relayer {
         // with something unparseable wins the race, cancels the others, and fails
         // the round on its own -- one broken gateway defeating the redundancy the
         // parallel fetch exists to provide. Copilot on #82.
-        let mut remaining: Vec<String> = self.config.data_service.gateways.clone();
+        //
+        // The keys are read here, every round, as the signing key is: a rotated
+        // key is picked up without a restart. A key file that has become
+        // unreadable is the operator's to fix, not weather, so it counts toward
+        // stopping the way a refused endpoint does.
+        let mut remaining = match self.config.gateways() {
+            Ok(gateways) => gateways,
+            Err(error) => {
+                tracing::error!(
+                    reason = "gateway_key_unusable",
+                    detail = %error,
+                    "a gateway's key cannot be read, so nothing can be fetched"
+                );
+                return RoundOutcome {
+                    fetch_failed: true,
+                    verdict: Verdict::EndpointRefused,
+                    ..RoundOutcome::default()
+                };
+            }
+        };
 
         // One deadline for the whole round rather than a fresh timeout per
         // attempt. Each disqualified gateway sends the loop round again, and
@@ -606,7 +627,7 @@ impl Relayer {
                             .iter()
                             .map(|(_, error)| reject::Reason::from(error)),
                     );
-                    remaining.retain(|gateway| gateway != &answered.gateway);
+                    remaining.retain(|gateway| gateway.url != answered.gateway);
                 }
                 Err(error) => {
                     tracing::warn!(
@@ -623,7 +644,7 @@ impl Relayer {
                     // response must not become permanent because a different
                     // gateway was independently broken. @diogofriggo on #82.
                     unparseable = true;
-                    remaining.retain(|gateway| gateway != &answered.gateway);
+                    remaining.retain(|gateway| gateway.url != answered.gateway);
                 }
             }
         };

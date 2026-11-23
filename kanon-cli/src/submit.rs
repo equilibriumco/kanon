@@ -38,6 +38,12 @@ pub struct Args {
     #[arg(long, default_value = gateway::DEFAULT_DATA_SERVICE)]
     pub data_service: String,
 
+    /// A file holding the gateway's API key, which RedStone's gateways have asked
+    /// for since November 2026. Its owner's alone (`chmod 600`); the key is sent
+    /// as `x-api-key` and never printed.
+    #[arg(long, env = "KANON_GATEWAY_KEY_FILE")]
+    pub gateway_key_file: Option<String>,
+
     #[command(flatten)]
     pub key: Key,
 }
@@ -61,6 +67,7 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
     })?;
 
     gateway::check(&args.gateway)?;
+    let gateway_key = gateway::key(args.gateway_key_file.as_deref())?;
     let key = args.key.read()?;
 
     // The scale comes from the feed account, not from a flag. `register` wrote it
@@ -76,7 +83,7 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
         chain::registered_feed(&client, sequencer, program, &feed_id, &args.feed).await?;
     let decimals = registered.decimals;
 
-    let body = gateway::fetch(&args.gateway, &args.data_service).await?;
+    let body = gateway::fetch(&args.gateway, gateway_key.as_ref(), &args.data_service).await?;
     let reconstructed = kanon_sdk::payload::parse_latest(&body, |id| id == args.feed, |_| decimals)
         .map_err(|error| {
             // Not `Chain`, which is exit 1 and promises a retry. A body that is

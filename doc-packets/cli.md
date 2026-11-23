@@ -71,7 +71,11 @@ binary, and the exit codes to `CLI.md`.
   - Disk: LEZ's checkout and build came to 6.4 GB on the machine this was
     captured on. Kanon's own build directories grow to tens of GB across its
     workspaces in debug and release; budget accordingly.
-  - Outbound HTTPS to `oracle-gateway-1.a.redstone.finance`.
+  - Outbound HTTPS to `oracle-gateway.a.redstone.finance`, and a RedStone API key
+    for it in a file of its own (`chmod 600`): RedStone's gateways answer 403
+    without one. Request it through the form in RedStone's pull-model
+    documentation; RedStone sends the gateway URL with it (`FEEDS.md`,
+    *Gateways*).
 
 ### 3. Happy path
 
@@ -201,7 +205,7 @@ Queued, not executed. `kanon query` after the next block to see the effect.
 **5. Push a price by hand**, from RedStone's live gateway:
 
 ```sh
-kanon submit BTC --gateway https://oracle-gateway-1.a.redstone.finance
+kanon submit BTC --gateway https://oracle-gateway.a.redstone.finance --gateway-key-file ~/.config/kanon/redstone.key
 ```
 
 ```
@@ -234,7 +238,7 @@ gateway serves now against the feed as registered, and answers as a submission
 would, without sending one:
 
 ```sh
-kanon dry-run BTC --gateway https://oracle-gateway-1.a.redstone.finance
+kanon dry-run BTC --gateway https://oracle-gateway.a.redstone.finance --gateway-key-file ~/.config/kanon/redstone.key
 ```
 
 ```
@@ -255,8 +259,8 @@ the documented one):
 [data_service]
 name = "redstone-primary-prod"
 gateways = [
-  "https://oracle-gateway-1.a.redstone.finance",
-  "https://oracle-gateway-2.a.redstone.finance",
+  { url = "https://oracle-gateway.a.redstone.finance", api_key_file = "/etc/kanon/redstone-gateway-1.key" },
+  { url = "https://oracle-gateway.a.redstone.finance", api_key_file = "/etc/kanon/redstone-gateway-2.key" },
 ]
 
 [chain]
@@ -332,7 +336,7 @@ needs a key.
 
 ```sh
 kanon freshness BTC
-kanon roster BTC --gateway https://oracle-gateway-1.a.redstone.finance
+kanon roster BTC --gateway https://oracle-gateway.a.redstone.finance --gateway-key-file ~/.config/kanon/redstone.key
 ```
 
 ```
@@ -386,7 +390,8 @@ hour. `RUNBOOK.md` says what to do when either fires.
 | `LEE_WALLET_HOME_DIR` | LEZ `wallet` | the wallet's config and keys | `./wallet-home` |
 | `LEE_WALLET_PASSWORD` | LEZ `wallet` | the password its key store is encrypted with; read from here or a TTY | |
 | `[chain]`, `[triggers]`, `[[feed]]`, `[signer]` | `relayer.toml` | as in step 8; `RELAYER.md` documents every key | |
-| `KANON_GATEWAY` | `kanon roster`, `submit`, `dry-run` | the RedStone gateway to fetch | `https://oracle-gateway-1.a.redstone.finance` |
+| `KANON_GATEWAY` | `kanon roster`, `submit`, `dry-run` | the RedStone gateway to fetch | `https://oracle-gateway.a.redstone.finance` |
+| `KANON_GATEWAY_KEY_FILE` | `kanon roster`, `submit`, `dry-run`, `read-a-price` | the file holding that gateway's API key, `chmod 600` | `~/.config/kanon/redstone.key` |
 | `KANON_LEDGER` | `fee-ledger.py` | the fee ledger file | `~/.local/share/kanon/ledger.jsonl` |
 
 Ports: the sequencer's RPC on 3055; with `KANON_SEQUENCER_MODE=indexed`, Bedrock

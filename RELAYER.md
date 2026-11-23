@@ -125,7 +125,13 @@ forever — @diogofriggo caught that on #83.
 Only one thing ends the run on purpose: **three consecutive rounds in which every
 gateway refused for a reason no retry can change** — a 404, a 403, a redirect
 into a captive portal. That is a wrong URL or a revoked credential, and stopping
-is what surfaces it.
+is what surfaces it. RedStone's gateways answer 403 to a request without a
+valid API key (`FEEDS.md`, *Gateways*), so a missing or wrong key ends here too:
+each gateway in `gateways` takes `{ url, api_key_file }`, as
+`relayer.example.toml` shows, and the key is sent as `x-api-key`. A key file that
+cannot be read, or that anyone else can read, stops the daemon at startup with
+exit code 2, and if it goes missing later, each round fails with
+`gateway_key_unusable` and counts toward this stop.
 
 Three rather than one because the back-off doubles between them. The shipped
 example points at two gateways behind one provider, so a single bot-challenge 403
@@ -193,6 +199,7 @@ Off unless `[signer]` is configured. See **Submitting, and how to turn it on**.
 | `no_signer_configured` | A submission was due and no `[signer]` is configured, so nothing was sent. | Nothing. This is the default. |
 | `no_nonce_this_round` | A submission was due and the signer's nonce could not be read, so nothing was sent. | Check the sequencer. The round logs the read's own reason beside this. |
 | `signer_key_unusable` | The key file could not be read, or is readable by somebody other than its owner. | Rotate the key, then `chmod 600`. |
+| `gateway_key_unusable` | A gateway's `api_key_file` could not be read, is readable by somebody other than its owner, or holds no key. The round fetches nothing, and three in a row stop the daemon. | Restore the file, or rotate the key if anyone else could read it, then `chmod 600`. |
 | `submission_key_invalid` | The key file's 32 bytes are not a secp256k1 scalar. | Generate a real key. |
 | `submission_instruction_malformed` | The instruction would not encode. | A bug here, not a configuration error. |
 | `submission_envelope_malformed` | The transaction would not encode. | As above. |

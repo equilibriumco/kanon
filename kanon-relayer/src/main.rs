@@ -66,6 +66,14 @@ fn main() -> ExitCode {
         }
     };
 
+    // The gateway keys are read at startup too, not only each round, so a
+    // missing or exposed key file stops the daemon here with the file named,
+    // rather than as a run of refused rounds.
+    if let Err(error) = config.gateways() {
+        tracing::error!(path = %path, %error, "a gateway key was refused");
+        return ExitCode::from(2);
+    }
+
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
         Err(error) => {

@@ -57,6 +57,12 @@ pub struct Args {
     /// The data service the gateway serves, e.g. `redstone-primary-prod`.
     #[arg(long, default_value = gateway::DEFAULT_DATA_SERVICE)]
     pub data_service: String,
+
+    /// A file holding the gateway's API key, which RedStone's gateways have asked
+    /// for since November 2026. Its owner's alone (`chmod 600`); the key is sent
+    /// as `x-api-key` and never printed.
+    #[arg(long, env = "KANON_GATEWAY_KEY_FILE", conflicts_with = "payload")]
+    pub gateway_key_file: Option<String>,
 }
 
 /// What the dry run concluded.
@@ -224,8 +230,9 @@ async fn payload(
         ));
     };
     gateway::check(url)?;
+    let gateway_key = gateway::key(args.gateway_key_file.as_deref())?;
 
-    let body = gateway::fetch(url, &args.data_service).await?;
+    let body = gateway::fetch(url, gateway_key.as_ref(), &args.data_service).await?;
     let reconstructed = kanon_sdk::payload::parse_latest(&body, |id| id == args.feed, |_| decimals)
         .map_err(|error| {
             // As `submit`: a body that is not the documented shape means the

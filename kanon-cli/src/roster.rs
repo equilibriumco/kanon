@@ -38,6 +38,12 @@ pub struct Args {
     #[arg(long, default_value = gateway::DEFAULT_DATA_SERVICE)]
     pub data_service: String,
 
+    /// A file holding the gateway's API key, which RedStone's gateways have asked
+    /// for since November 2026. Its owner's alone (`chmod 600`); the key is sent
+    /// as `x-api-key` and never printed.
+    #[arg(long, env = "KANON_GATEWAY_KEY_FILE")]
+    pub gateway_key_file: Option<String>,
+
     /// How many distinct rounds to watch before concluding.
     #[arg(long, default_value_t = 3)]
     pub rounds: usize,
@@ -109,6 +115,7 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
     let program = endpoint.program()?;
     let sequencer = endpoint.sequencer()?;
     gateway::check(&args.gateway)?;
+    let gateway_key = gateway::key(args.gateway_key_file.as_deref())?;
     let feed_id = kanon_chain::padded_feed_id(&args.feed).ok_or_else(|| {
         Failure::Refused(format!(
             "the feed id {:?} is longer than the 32 bytes it is padded into on chain",
@@ -121,7 +128,7 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
         chain::registered_feed(&client, sequencer, program, &feed_id, &args.feed).await?;
     let roster: BTreeSet<[u8; 20]> = registered.signers.iter().copied().collect();
 
-    let (seen, dropped) = watch(args, registered.decimals).await?;
+    let (seen, dropped) = watch(args, gateway_key.as_ref(), registered.decimals).await?;
 
     let served: BTreeSet<[u8; 20]> = seen
         .values()
@@ -178,7 +185,11 @@ type Rounds = BTreeMap<u64, (BTreeSet<[u8; 20]>, u64)>;
 /// [`Failure::Chain`] when it does not within `args.timeout_s`, or will not
 /// answer; [`Failure::Absent`] when it does not serve the feed;
 /// [`Failure::Refused`] when its answer is not a gateway's.
-async fn watch(args: &Args, decimals: u8) -> Result<(Rounds, usize), Failure> {
+async fn watch(
+    args: &Args,
+    gateway_key: Option<&kanon_chain::ApiKey>,
+    decimals: u8,
+) -> Result<(Rounds, usize), Failure> {
     let mut seen = Rounds::new();
     let started = tokio::time::Instant::now();
     let deadline = started + Duration::from_secs(args.timeout_s);
@@ -189,7 +200,7 @@ async fn watch(args: &Args, decimals: u8) -> Result<(Rounds, usize), Failure> {
     let mut reasons = BTreeSet::new();
     let mut dropped = 0;
     loop {
-        let body = gateway::fetch(&args.gateway, &args.data_service).await?;
+        let body = gateway::fetch(&args.gateway, gateway_key, &args.data_service).await?;
         let fetched_at = now_ms();
         let reconstructed =
             kanon_sdk::payload::parse_latest(&body, |id| id == args.feed, |_| decimals).map_err(

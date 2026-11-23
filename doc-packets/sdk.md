@@ -59,10 +59,11 @@ clock, and the published price account; then fetch the gateway's current
 payload and verify it against the same registration.
 
 ```sh
+KANON_GATEWAY_KEY_FILE=~/.config/kanon/redstone.key \
 cargo run --manifest-path examples/read-a-price/Cargo.toml -- \
   http://127.0.0.1:3055 \
   d53a16baf7b8a7bbf413aaaaf654c1805a844873ef4e1a8fc15c2a7fc262b5c2 \
-  BTC https://oracle-gateway-1.a.redstone.finance
+  BTC https://oracle-gateway.a.redstone.finance
 ```
 
 ```

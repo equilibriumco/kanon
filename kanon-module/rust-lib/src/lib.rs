@@ -81,6 +81,10 @@ struct Running {
 pub struct KanonRelayer {
     running: Option<Running>,
     shared: Arc<Mutex<Shared>>,
+    /// The configuration `start` last accepted, for the gateway keys `dry_run`
+    /// sends: the contract's `dry_run` names a gateway by URL and carries no
+    /// key, so a gateway this configuration gives a key file is sent that key.
+    config: Option<RelayerConfig>,
 }
 
 impl KanonRelayer {
@@ -158,6 +162,10 @@ impl KanonRelayerModule for KanonRelayer {
 
     fn start(&mut self, config_toml: String) -> Result<serde_json::Value, String> {
         let config = RelayerConfig::parse(&config_toml).map_err(|error| error.to_string())?;
+        // The gateway key files are read now, as the daemon reads them at
+        // startup, so a missing or exposed one is `start`'s error rather than a
+        // run of refused rounds.
+        config.gateways().map_err(|error| error.to_string())?;
 
         self.reap();
         if self.running.is_some() {
@@ -171,6 +179,7 @@ impl KanonRelayerModule for KanonRelayer {
             .map_err(|error| format!("cannot start the async runtime: {error}"))?;
 
         logging();
+        self.config = Some(config.clone());
         *self.shared() = Shared {
             running: true,
             ..Shared::default()
@@ -283,7 +292,28 @@ impl KanonRelayerModule for KanonRelayer {
         gateway: String,
         data_service: String,
     ) -> DryRun {
-        reads::dry_run(&sequencer_url, &program_id, &feed, &gateway, &data_service)
+        // The key `start`'s configuration gives this gateway, if any. A gateway
+        // it does not name is fetched without one, which `RedStone`'s refuse.
+        let key = match self
+            .config
+            .as_ref()
+            .map(RelayerConfig::gateways)
+            .transpose()
+        {
+            Ok(gateways) => gateways
+                .into_iter()
+                .flatten()
+                .find(|configured| configured.url == gateway)
+                .and_then(|configured| configured.key),
+            Err(error) => return reads::refused_dry_run(&feed, error.to_string()),
+        };
+        reads::dry_run(
+            &sequencer_url,
+            &program_id,
+            &feed,
+            &kanon_relayer::Gateway { url: gateway, key },
+            &data_service,
+        )
     }
 
     fn about_to_unload(&mut self) -> logos_rust_sdk::Shutdown {
