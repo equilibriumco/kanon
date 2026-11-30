@@ -193,7 +193,7 @@ Off unless `[signer]` is configured. See **Submitting, and how to turn it on**.
 | `no_signer_configured` | A submission was due and no `[signer]` is configured, so nothing was sent. | Nothing. This is the default. |
 | `no_nonce_this_round` | A submission was due and the signer's nonce could not be read, so nothing was sent. | Check the sequencer. The round logs the read's own reason beside this. |
 | `signer_key_unusable` | The key file could not be read, or is readable by somebody other than its owner. | Rotate the key, then `chmod 600`. |
-| `submission_key_invalid` | The key file's 32 bytes are not a secp256k1 scalar. | Generate a real key. |
+| `submission_key_invalid` | The key file's 32 bytes are not a key. Since LEZ v0.4.1 any 32 bytes are an account secret, so this is not expected; it stays so a refusal later is not a new code. | Generate a real key. |
 | `submission_instruction_malformed` | The instruction would not encode. | A bug here, not a configuration error. |
 | `submission_envelope_malformed` | The transaction would not encode. | As above. |
 | `feed_paused` | A submission was due and the feed is paused on chain, so nothing was sent. | Nothing, unless the pause is a mistake: the admin runs `kanon unpause <feed>`. Not sent because the program would refuse it and LEZ charges for a refused transaction. |
@@ -280,8 +280,11 @@ worse than one that says it is not configured to.
 key_file = "/etc/kanon/relayer.key"
 ```
 
-The file holds the secp256k1 private key as 64 hex characters, and **nothing
-else**. It is read at startup and again per submission, never held in memory
+The file holds the account's secret as 64 hex characters, and **nothing
+else** -- the same 32 bytes a LEZ wallet keeps for a public account. Since LEZ
+v0.4.1 an account signs with a fresh key per nonce derived from that secret, and
+its id is derived from it too, so a file written for an earlier LEZ names a
+different account here: fund the one `kanon` prints as the signer. It is read at startup and again per submission, never held in memory
 between them, and never written to a log.
 
 The daemon refuses a key file any other user can read. A key that has been

@@ -272,6 +272,10 @@ pub async fn serving_a_narrower_roster(now_ms: u64, roster: usize, threshold: u8
 }
 
 /// The program every suite configures.
+/// The zone this fake chain answers `getZoneId` with: what every signature
+/// sent to it must be bound to.
+pub const ZONE: [u8; 32] = [0x2C; 32];
+
 const PROGRAM: [u8; 32] = [
     0x91, 0x66, 0xc6, 0xf3, 0xf0, 0x31, 0x93, 0x4e, 0x58, 0x15, 0x69, 0xc5, 0x44, 0xdf, 0xf7, 0x13,
     0x6c, 0x67, 0xfd, 0xb8, 0x37, 0x0b, 0x80, 0xc1, 0x66, 0x82, 0x3e, 0x8a, 0xe1, 0x13, 0xc1, 0xf7,
@@ -413,6 +417,10 @@ async fn spawn(now_ms: u64, behaviour: Behaviour) -> FakeSequencer {
                     }
                 }
                 "getAccountsNonces" => "[0]".to_owned(),
+                "getZoneId" => format!(
+                    "\"{}\"",
+                    ZONE.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+                ),
                 "getAccountBalance" => {
                     tokio::time::sleep(behaviour.balance_stall).await;
                     "0".to_owned()

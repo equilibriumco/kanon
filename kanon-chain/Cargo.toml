@@ -44,12 +44,12 @@ kanon-sdk = { path = "../kanon-sdk", version = "0.1.0" }
 
 # LEZ's transaction types and its signing: the message, its hash, the witness
 # set, the signature. Everything easy to get wrong is theirs rather than ours.
-lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
+lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2" }
 
 # `Nonce`, which `lee` does not re-export. Same tag, character for character, for
 # the reason the root manifest gives: cargo does not unify a `tag` source with a
 # `rev` source even when both name one commit.
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2" }
 
 # What the envelope is encoded with, at the version LEZ's own graph resolves.
 borsh = "1.8.0"

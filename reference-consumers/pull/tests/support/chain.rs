@@ -145,7 +145,21 @@ impl Chain {
         actors: &[AccountId],
     ) -> Result<(), u32> {
         let context = PublicExecutionContext::new(
-            actors.iter().copied().chain([to]).map(Self::actor),
+            actors
+                .iter()
+                .copied()
+                .chain([to])
+                .map(Self::actor)
+                .map(|actor| {
+                    // What a transaction may claim at most: every actor of an
+                    // account that signs is marked a signer (LEZ #1144).
+                    let authority = if signers.contains(&actor.account_id) {
+                        lee_core::execution_state::Authority::Signer
+                    } else {
+                        lee_core::execution_state::Authority::None
+                    };
+                    (actor, authority)
+                }),
             signers.iter().copied(),
         );
         let root = RootCall {

@@ -536,6 +536,7 @@ async fn the_push_path_verifies_and_publishes_across_a_real_sequencer() {
         nonce,
         &TEST_ADMIN_KEY,
         kanon_relayer::submit::Fees::for_gas(chain::GAS_LIMIT),
+        &chain::zone().await,
     )
     .expect("the relayer signs and encodes its own submission");
     chain::send_wire(&wire).await;

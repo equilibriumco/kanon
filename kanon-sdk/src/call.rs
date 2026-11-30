@@ -235,5 +235,5 @@ pub fn submission_gas(signers: usize) -> u64 {
 
 /// The gas every other call declares: registering, rotating, pausing or
 /// retiring a feed, and moving the admin authority. None of them verifies a
-/// signature; a registration measures 70,521 on LEZ 0.4 (`COSTS.md`).
+/// signature; a registration measures 79,718 on LEZ 0.4 (`COSTS.md`).
 pub const ADMIN_GAS: u64 = 1_000_000;

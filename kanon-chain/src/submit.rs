@@ -32,7 +32,8 @@ use std::collections::BTreeMap;
 use base64::Engine as _;
 use kanon_sdk::Call;
 use lee::public_transaction::{Message, WitnessSet};
-use lee::{AccountId, FeeDeclaration, PrivateKey, PublicTransaction};
+use lee::signature::{public_account_id, PublicAccountSecret, Signer, INITIAL_KEY_TYPE};
+use lee::{AccountId, Authority, FeeDeclaration, PublicTransaction};
 use lee_core::account::Nonce;
 
 /// Why a submission could not be built or sent.
@@ -41,7 +42,7 @@ pub enum SubmitError {
     #[error("the instruction could not be encoded: {0}")]
     InstructionMalformed(String),
 
-    #[error("the signing key is not a valid secp256k1 key")]
+    #[error("the signing key is not a valid key")]
     KeyInvalid,
 
     #[error("the transaction could not be encoded: {0}")]
@@ -137,12 +138,18 @@ pub fn key_from_file(path: &str) -> Result<[u8; 32], KeyFileError> {
 /// Its own function because the relayer needs it twice: to ask for the signer's
 /// nonce, and to know which account the wallet monitor should be watching.
 ///
+/// Since LEZ v0.4.1 a key file holds the account's *secret*, as a LEZ wallet's
+/// does: the account signs with a fresh Schnorr key per nonce derived from it,
+/// and its id is the hash of the nonce-0 key. Before, the 32 bytes were a
+/// secp256k1 key and the id hashed its public key, so the same file names a
+/// different account on v0.4.1 than it did on rc3.
+///
 /// # Errors
 ///
-/// [`SubmitError::KeyInvalid`] when the bytes are not a secp256k1 scalar.
+/// None since v0.4.1, where any 32 bytes are a secret; the `Result` is kept so
+/// a key that is refused again later is not an API change.
 pub fn signing_account(key: &[u8; 32]) -> Result<[u8; 32], SubmitError> {
-    let key = PrivateKey::try_new(*key).map_err(|_| SubmitError::KeyInvalid)?;
-    Ok(AccountId::from(&lee::PublicKey::new_from_private_key(&key)).into_value())
+    Ok(public_account_id(&PublicAccountSecret::new(*key)).into_value())
 }
 
 /// What a transaction offers to pay.
@@ -184,27 +191,42 @@ impl Fees {
 /// payer, so `nonce` is its account's. An admin call names that same account
 /// as the one it speaks for, which is what its signature authorises.
 ///
+/// Since LEZ v0.4.1 two more things go in. Each actor carries its authority, and
+/// an actor on the signing account is marked [`Authority::Signer`] -- which
+/// grants only the root call (#1144); a program passes authority on only by
+/// attaching it to a message. And the signature covers `zone`, the chain's
+/// [`crate::zone_id`], so it is refused on any other chain (#1168).
+///
 /// # Errors
 ///
-/// [`SubmitError`] when the key is not a key, or the message or envelope
-/// cannot be encoded.
+/// [`SubmitError`] when the message or envelope cannot be encoded.
 pub fn signed(
     call: &Call,
     nonce: Nonce,
     key: &[u8; 32],
     fees: Fees,
+    zone: &[u8; 32],
 ) -> Result<String, SubmitError> {
-    let key = PrivateKey::try_new(*key).map_err(|_| SubmitError::KeyInvalid)?;
-    let payer = AccountId::from(&lee::PublicKey::new_from_private_key(&key));
+    let secret = PublicAccountSecret::new(*key);
+    let signer = Signer::new(&secret, nonce, INITIAL_KEY_TYPE, INITIAL_KEY_TYPE);
+    let payer = signer.account_id();
+    let actors = call.actors.iter().map(|actor| {
+        let authority = if actor.account_id == payer {
+            Authority::Signer
+        } else {
+            Authority::None
+        };
+        (*actor, authority)
+    });
     let message = Message::try_new_with_fees(
         call.to,
-        call.actors.iter().copied(),
+        actors,
         BTreeMap::from([(payer, nonce)]),
         &call.message,
         FeeDeclaration::new(payer, fees.gas_limit, fees.tip, fees.max_fee),
     )
     .map_err(|error| SubmitError::InstructionMalformed(format!("{error:?}")))?;
-    let witness = WitnessSet::for_message(&message, &[&key]);
+    let witness = WitnessSet::sign(&message, zone, &[signer]);
     encode(&PublicTransaction::new(message, witness))
 }
 
@@ -251,15 +273,20 @@ mod tests {
         assert_eq!(back, PROGRAM);
     }
 
+    /// A zone to sign for, and one that is not it.
+    const ZONE: [u8; 32] = [0x5A; 32];
+    const OTHER_ZONE: [u8; 32] = [0x5B; 32];
+
     #[test]
     fn a_transaction_is_signed_by_the_payer_it_declares() {
+        use lee::Authority;
         use lee_core::account::Actor;
 
         let key = [7_u8; 32];
         let payer = AccountId::new(signing_account(&key).expect("a valid key"));
         let program = program_id(PROGRAM).expect("an id");
         let call = kanon_sdk::call::initialise_admin(&program, payer);
-        let wire = signed(&call, Nonce(3), &key, Fees::for_gas(4_000_000)).expect("signs");
+        let wire = signed(&call, Nonce(3), &key, Fees::for_gas(4_000_000), &ZONE).expect("signs");
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(wire)
             .expect("base64");
@@ -272,22 +299,83 @@ mod tests {
             message.execution.root.message,
             borsh::to_vec(&call.message).expect("encodes")
         );
+        // Every actor the call declares and no other; the payer's own actor is
+        // the one its signature grants, and nothing else is granted.
+        let expected: std::collections::BTreeMap<Actor, Authority> = call
+            .actors
+            .iter()
+            .map(|actor| {
+                let authority = if actor.account_id == payer {
+                    Authority::Signer
+                } else {
+                    Authority::None
+                };
+                (*actor, authority)
+            })
+            .collect();
+        assert_eq!(message.public_context.actors, expected);
         assert_eq!(
-            message.public_context.actors,
-            call.actors.iter().copied().collect(),
-            "every actor the call declares, and no other"
+            message
+                .public_context
+                .actors
+                .get(&Actor::new(payer, program)),
+            Some(&Authority::Signer)
         );
         assert_eq!(
             message.nonces,
             std::collections::BTreeMap::from([(payer, Nonce(3))])
         );
-        let fee = message
-            .execution
-            .fee
-            .expect("LEZ refuses a transaction without one");
+        let fee = message.fee.expect("LEZ refuses a transaction without one");
         assert_eq!(fee.payer, payer);
         assert_eq!(fee.gas_limit, 4_000_000);
-        assert!(lee::is_fee_authorized(message, transaction.witness_set()));
+        assert!(lee::is_fee_authorized(message));
+    }
+
+    #[test]
+    fn the_signature_holds_for_its_zone_and_no_other() {
+        // What the sequencer does with a new account's first transaction: read
+        // the initial key out of the witness, check it is the account's, and
+        // authenticate the signature over the message bound to the chain's zone.
+        use lee::signature::{authenticate, current_key};
+
+        let key = [9_u8; 32];
+        let payer = AccountId::new(signing_account(&key).expect("a valid key"));
+        let program = program_id(PROGRAM).expect("an id");
+        let call = kanon_sdk::call::initialise_admin(&program, payer);
+        let wire = signed(&call, Nonce(0), &key, Fees::for_gas(4_000_000), &ZONE).expect("signs");
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(wire)
+            .expect("base64");
+        let transaction: PublicTransaction =
+            borsh::from_slice(&bytes[1..]).expect("a public transaction");
+        let entries = transaction.witness_set().entries();
+        assert_eq!(entries.len(), 1, "one signer: the payer");
+        let entry = &entries[0];
+        let (current, signature) =
+            current_key(None, payer, &entry.auth_data).expect("the key is the payer's");
+
+        let verify = |zone: &[u8; 32]| {
+            let bound = transaction.message().message_with_keys(zone, &[entry.next]);
+            authenticate(&current, &bound, signature, &entry.next)
+        };
+        assert!(verify(&ZONE).is_ok(), "the zone it was signed for");
+        assert!(verify(&OTHER_ZONE).is_err(), "any other zone refuses it");
+    }
+
+    #[test]
+    fn a_secret_derives_the_account_lez_publishes_for_it() {
+        // LEZ's own vector: `testnet_initial_state`'s first genesis account, its
+        // secret and the address its tests pin (`PUB_ACC_A_TEXT_ADDR`). A key
+        // file read any other way would sign as an account nobody funded.
+        let secret = [
+            16, 162, 106, 154, 236, 125, 52, 184, 35, 100, 238, 174, 69, 197, 41, 77, 187, 10, 118,
+            75, 0, 11, 148, 238, 185, 181, 133, 17, 220, 72, 124, 77,
+        ];
+        let account = signing_account(&secret).expect("any 32 bytes are a secret");
+        assert_eq!(
+            crate::wire_account(&account),
+            "7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain"
+        );
     }
 
     #[test]

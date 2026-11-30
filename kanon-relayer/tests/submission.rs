@@ -637,13 +637,26 @@ async fn a_submission_pays_its_fee_and_is_sent_to_the_feed_it_read() {
     let signer =
         kanon_chain::submit::signing_account(&kanon_chain::account_bytes(KEY).expect("hex"))
             .expect("a key");
-    let fee = message.execution.fee.expect("a fee declaration");
+    let fee = message.fee.expect("a fee declaration");
     assert_eq!(*fee.payer.value(), signer, "the signing key pays");
     assert_eq!(
         fee.gas_limit, 5_000_000,
         "the configured limit, not the default"
     );
-    assert!(lee::is_fee_authorized(message, transaction.witness_set()));
+    assert!(lee::is_fee_authorized(message));
+
+    // Signed for the zone the chain answered with, as the sequencer checks it:
+    // a relayer that signed for a zone of its own would be refused by every
+    // chain, without a reason.
+    let entry = &transaction.witness_set().entries()[0];
+    let (current, signature) =
+        lee::signature::current_key(None, lee::AccountId::new(signer), &entry.auth_data)
+            .expect("the key is the signer's");
+    let bound = message.message_with_keys(&fake_sequencer::ZONE, &[entry.next]);
+    assert!(
+        lee::signature::authenticate(&current, &bound, signature, &entry.next).is_ok(),
+        "not signed for the chain's zone"
+    );
 
     let sent: aggregator_program::Message =
         borsh::from_slice(&message.execution.root.message).expect("an aggregator message");
@@ -684,7 +697,6 @@ async fn without_a_configured_limit_a_submission_declares_what_its_roster_needs(
     assert_eq!(submissions.len(), 1, "{submissions:?}");
     let fee = transaction_in(&submissions[0])
         .message()
-        .execution
         .fee
         .expect("a fee declaration");
     assert_eq!(fee.gas_limit, kanon_sdk::call::submission_gas(5));

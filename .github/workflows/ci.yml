@@ -434,16 +434,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         if: runner.environment == 'github-hosted'
 
-      # 3.0.5 here, 3.0.6 in `guardrails.yml`, and the difference is deliberate:
-      # the product tracks what LEZ pins, while m0 stays on the toolchain its
-      # published figures were measured on. `adr/0008` records the experiment
-      # that showed the cycle counts are identical across the two, so the
+      # 3.1.0 here, 3.0.6 in `guardrails.yml`, and the difference is deliberate:
+      # the product tracks what LEZ pins (3.1.0 since LEZ v0.4.1), while m0 stays
+      # on the toolchain its published figures were measured on. `adr/0008`
+      # records the experiment that showed the cycle counts are identical across
+      # 3.0.5 and 3.0.6, and the per-component figures held on 3.1.0, so the
       # figures stay comparable. rzup resolves releases through api.github.com; the token
       # raises the shared rate limit and needs no scope beyond default read.
       - name: Install RISC Zero toolchain
         uses: ./.github/actions/risc0-toolchain
         with:
-          version: 3.0.5
+          version: 3.1.0
           rust: 1.97.0
           token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -640,7 +641,7 @@ jobs:
       - name: Install RISC Zero toolchain
         uses: ./.github/actions/risc0-toolchain
         with:
-          version: 3.0.5
+          version: 3.1.0
           rust: 1.97.0
           token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -756,7 +757,7 @@ jobs:
       - name: Install RISC Zero toolchain
         uses: ./.github/actions/risc0-toolchain
         with:
-          version: 3.0.5
+          version: 3.1.0
           rust: 1.97.0
           token: ${{ secrets.GITHUB_TOKEN }}
 

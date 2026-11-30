@@ -21,7 +21,7 @@
     logoscore-cli.url = "github:logos-co/logos-logoscore-cli/e8c8e0fe6006cd463ef94c44146ea704f23a1c9a";
 
     lez-src = {
-      url = "github:logos-blockchain/logos-execution-zone/bafd07be0701398f9bc435f73ab05e9a7936c301";
+      url = "github:logos-blockchain/logos-execution-zone/347821138182b9daf09b5a8472ef003d959f51b2";
       flake = false;
     };
   };

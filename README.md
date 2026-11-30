@@ -14,7 +14,7 @@ Two ways for a LEZ program to use a RedStone price:
   aggregator is involved.
 
 Both modes verify with one implementation, `verifier-core`. Kanon runs on **LEZ
-0.4** (`v0.4.0-rc3`, `bafd07be`, a release candidate); how the port changed the
+0.4** (`v0.4.1`, `34782113`); how the port changed the
 programs is ADR M5-00:02 (and M5-00:01 for v0.3 before it), and what each
 operation costs is `COSTS.md`. `TRACEABILITY.md` maps every RFP-020 requirement
 to the code and the tests behind it.

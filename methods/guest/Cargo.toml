@@ -11,7 +11,7 @@ license = "MIT OR Apache-2.0"
 [workspace]
 
 [dependencies]
-risc0-zkvm = { version = "=3.0.5", default-features = false, features = ["std"] }
+risc0-zkvm = { version = "=3.1.0", default-features = false, features = ["std"] }
 verifier-core = { path = "../../verifier-core", version = "0.1.0" }
 # Not for its own sake: linking it here is what proves the canonical price
 # account, and the LEZ crate beneath it, cross-compile to riscv32.
@@ -26,7 +26,7 @@ aggregator-program = { path = "../../aggregator-program", version = "0.1.0" }
 
 # LEZ, spelled with the `rev` the root workspace uses: cargo only unifies the two
 # when the source and revision match character for character.
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2" }
 borsh = { version = "1", features = ["derive"] }
 
 # The mixed configuration: accelerate recovery, leave keccak256 in software.

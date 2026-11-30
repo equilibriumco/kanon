@@ -24,7 +24,7 @@ pub mod submit;
 
 pub use rpc::{
     account_balance, account_data, account_nonces, account_view, client, send_transaction,
-    wire_account, RpcError,
+    wire_account, zone_id, RpcError,
 };
 pub use submit::{key_from_file, KeyFileError};
 

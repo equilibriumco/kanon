@@ -146,8 +146,19 @@ fn transact(
         admitted: signers.iter().copied().collect(),
         deliveries: Vec::new(),
     };
-    let context =
-        PublicExecutionContext::new(actors.iter().copied().chain([to]), signers.iter().copied());
+    let context = PublicExecutionContext::new(
+        actors.iter().copied().chain([to]).map(|actor| {
+            // What a transaction may claim at most: every actor of an
+            // account that signs is marked a signer (LEZ #1144).
+            let authority = if signers.contains(&actor.account_id) {
+                lee_core::execution_state::Authority::Signer
+            } else {
+                lee_core::execution_state::Authority::None
+            };
+            (actor, authority)
+        }),
+        signers.iter().copied(),
+    );
     WholeExecution::new(
         context,
         TransactionEntry::Sync(RootCall { to, message }),
@@ -407,12 +418,12 @@ fn measured() -> Vec<(&'static str, Deliveries)> {
 /// What `COSTS.md` publishes, per operation: each delivery's cycles, in the
 /// order LEZ runs them.
 const PUBLISHED: [(&str, &[u64]); 6] = [
-    ("submit, first write, 5 signers", &[3_059_690, 14_104]),
-    ("submit, update, 5 signers", &[3_059_690, 17_669]),
-    ("submit, update, 3 signers", &[1_849_652, 17_669]),
-    ("register a feed", &[16_086, 22_177, 21_564, 10_694]),
-    ("pull settle, 5 signers", &[22_466, 3_065_875, 14_202]),
-    ("aggregator-read settle", &[16_263, 24_401, 12_326, 14_064]),
+    ("submit, first write, 5 signers", &[3_058_761, 16_345]),
+    ("submit, update, 5 signers", &[3_058_761, 19_916]),
+    ("submit, update, 3 signers", &[1_849_131, 19_916]),
+    ("register a feed", &[18_647, 24_375, 24_031, 12_665]),
+    ("pull settle, 5 signers", &[23_853, 3_064_751, 14_312]),
+    ("aggregator-read settle", &[16_237, 24_506, 12_429, 14_061]),
 ];
 
 #[test]
@@ -723,12 +734,12 @@ fn the_cost_summary_is_reproducible() {
         share_bps % 100
     );
 
-    assert_eq!(share_bps, 9_781);
+    assert_eq!(share_bps, 9_777);
     assert_eq!(calldata, 729);
-    assert_eq!(per_submission, 24_624_704);
+    assert_eq!(per_submission, 24_635_248);
     assert_eq!(SUBMISSIONS_PER_DAY, 514);
-    assert_eq!(per_day, 12_657_097_856);
-    assert_eq!(short_per_day, 70_919_147_520);
+    assert_eq!(per_day, 12_662_517_472);
+    assert_eq!(short_per_day, 70_949_514_240);
     assert_eq!(times_tenths, 56);
-    assert_eq!(ratios, [458, 399, 184, 336, 303, 161]);
+    assert_eq!(ratios, [449, 392, 182, 334, 302, 161]);
 }

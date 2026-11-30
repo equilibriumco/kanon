@@ -127,7 +127,7 @@ pub fn handle(
     if input.from.is_some() {
         return Err(NOT_FROM_THE_TRANSACTION);
     }
-    if !input.is_authorized {
+    if !input.is_authorized() {
         return Err(NOT_SIGNED);
     }
     let program = input.receiver.program_account_id;

@@ -20,21 +20,21 @@ the BTC capture, five signers.
 
 | operation | gas | where it goes |
 | --- | ---: | --- |
-| push update (aggregator) | 3,077,359 | 97.81% signature recovery and keccak256 |
-| pull settlement (consumer verifies) | 3,102,543 | the same verification, in the consumer |
-| push read (the aggregator asserts the price for the consumer) | 67,054 | no verification at all |
-| register a feed | 70,521 | |
+| push update (aggregator) | 3,078,677 | 97.77% signature recovery and keccak256 |
+| pull settlement (consumer verifies) | 3,102,916 | the same verification, in the consumer |
+| push read (the aggregator asserts the price for the consumer) | 67,233 | no verification at all |
+| register a feed | 79,718 | |
 | largest submission a feed allows: 12 signers, 32 KiB payload | 7,476,923 | under the 10,000,000 cap |
 
-**What relaying costs.** A five-signer submission is 3,077,359 execution gas
+**What relaying costs.** A five-signer submission is 3,078,677 execution gas
 plus at least 729 storage gas (its message: the payload),
-so **24,624,704 base units** at the minimum base fee, for the captured BTC
+so **24,635,248 base units** at the minimum base fee, for the captured BTC
 payload: recovery costs what the signatures make it, so another payload runs a
 fraction of a percent either side (`the_table_is_not_particular_to_one_feed`
 bounds the other captured feeds within 1%). F7's five
 feeds, registered with a fifteen-minute window and relayed on the example
 configuration's fourteen-minute heartbeat, are 514 submissions a day:
-**12,657,097,856 base units a day**, before any deviation-triggered update, and
+**12,662,517,472 base units a day**, before any deviation-triggered update, and
 more whenever the base fee is above its floor. A LEZ base unit is a Bedrock one.
 That rests on LEZ v0.3.0's source, where the sequencer hands a deposit's amount
 to the bridge's mint unchanged, and on one local rehearsal that minted 1,000,000
@@ -42,7 +42,7 @@ and 250,000 exactly (`RUNBOOK.md`, *Fund the relayer*); it has not been
 re-checked on 0.4, nor seen on the testnet. Bedrock amounts carry no decimals. What is still open is how
 much mining yields against this figure, not the rate between the two. The window
 sets the cadence: a three-minute one needs a heartbeat inside it, 2,880
-submissions a day and 70,919,147,520 base units, 5.6 times as much. A refused
+submissions a day and 70,949,514,240 base units, 5.6 times as much. A refused
 submission is charged only what it ran (ADR M5-00:01, decision 11).
 
 **What a precompile would change.** Signature recovery and keccak256 are
@@ -51,9 +51,9 @@ them and adds ten calls of unknown cost `c` (`[M3-09:01]`):
 
 | operation | today | c = 0 | c = 1,000 | c = 10,000 |
 | --- | ---: | ---: | ---: | ---: |
-| push update | 3,077,359 | 67,119 (45.8x) | 77,119 (39.9x) | 167,119 (18.4x) |
-| pull settlement | 3,102,543 | 92,303 (33.6x) | 102,303 (30.3x) | 192,303 (16.1x) |
-| push read | 67,054 | 67,054 (1.0x: it verifies nothing) | | |
+| push update | 3,078,677 | 68,437 (44.9x) | 78,437 (39.2x) | 168,437 (18.2x) |
+| pull settlement | 3,102,916 | 92,676 (33.4x) | 102,676 (30.2x) | 192,676 (16.1x) |
+| push read | 67,233 | 67,233 (1.0x: it verifies nothing) | | |
 
 On LEZ that is a saving in fees, not only in cycles: at `c` = 1,000 a day of
 the relaying above would cost about a fortieth as much. A pull consumer
@@ -65,7 +65,7 @@ prices `ecrecover` at 3,000 gas a call (precompile `0x01`) and keccak256 at 30
 gas plus 6 a word. RFP-020 puts RedStone's EVM verification at 50,000 to
 100,000 gas end to end, so five recoveries alone, 15,000 gas, are 30% of a
 50,000-gas verification and 15% of a 100,000-gas one, keccak256 left out on that
-side. On LEZ, recovery and keccak256 together are 97.81% of a submission: the
+side. On LEZ, recovery and keccak256 together are 97.77% of a submission: the
 missing primitive does not make verification dearer, it makes it nearly the whole
 cost. Gas on the two
 chains is not the same unit, so only the shares compare.
@@ -122,20 +122,22 @@ BTC capture:
 
 | operation | deliveries | total |
 | --- | --- | ---: |
-| submit, first write, 5 signers | 3,059,690 + 14,104 | 3,073,794 |
-| submit, update, 5 signers | 3,059,690 + 17,669 | 3,077,359 |
-| submit, update, 3 signers | 1,849,652 + 17,669 | 1,867,321 |
-| register a feed | 16,086 + 22,177 + 21,564 + 10,694 | 70,521 |
-| pull settle, 5 signers | 22,466 + 3,065,875 + 14,202 | 3,102,543 |
-| aggregator-read settle | 16,263 + 24,401 + 12,326 + 14,064 | 67,054 |
+| submit, first write, 5 signers | 3,058,761 + 16,345 | 3,075,106 |
+| submit, update, 5 signers | 3,058,761 + 19,916 | 3,078,677 |
+| submit, update, 3 signers | 1,849,131 + 19,916 | 1,869,047 |
+| register a feed | 18,647 + 24,375 + 24,031 + 12,665 | 79,718 |
+| pull settle, 5 signers | 23,853 + 3,064,751 + 14,312 | 3,102,916 |
+| aggregator-read settle | 16,237 + 24,506 + 12,429 + 14,061 | 67,233 |
 
 What the table says:
 
 - **Verification is one delivery, and it is still almost everything.** A
   submission is the feed's actor verifying against the registration it holds,
-  then the price account's actor writing the price; the write is about half a
+  then the price account's actor writing the price; the write is under one
   percent. v0.2's whole submission was 3,483,749 and v0.3's 3,091,165; 0.4's is
-  3,077,359 for an update.
+  3,078,677 for an update (3,077,359 at `v0.4.0-rc3`: the move to v0.4.1 and
+  RISC Zero 3.1 shifted the deliveries by about a thousand cycles, and the
+  verification components not at all).
 - **Each further actor costs about 10,000 to 25,000.** A registration is four
   deliveries (the signer's actor, the admin config, the feed, the price
   account), a pull settlement three (the order, the trust that verifies, the
@@ -984,9 +986,13 @@ a figure for it and is a stand-in rather than a measurement.
 
 ## Reproducing
 
-Measured on `risc0-zkvm` 3.0.5 with guest `rustc` 1.97.0, and confirmed identical
-on the 3.0.6 toolchain — only the image id moves, which is the finding
-`adr/0008-exact-pins-and-tracking-the-estate.md` records. `guardrails.yml` runs
+Measured on `risc0-zkvm` 3.1.0 with guest `rustc` 1.97.0, at LEZ `v0.4.1`. The
+per-component figures were first measured on 3.0.5 and confirmed identical on
+3.0.6 — only the image id moves, which is the finding
+`adr/0008-exact-pins-and-tracking-the-estate.md` records — and are identical on
+3.1.0 as well. The transaction-level figures, which include LEZ's own code in
+the guest, moved by under a tenth of a percent (a registration by 13%) in the
+same move; the two causes were not measured apart. `guardrails.yml` runs
 the assertions on every push, with the pinned toolchain installed.
 
 Cycle counts are a deterministic function of the guest ELF and its input, so the
