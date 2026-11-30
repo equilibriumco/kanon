@@ -612,8 +612,8 @@ jobs:
       #
       # Both are set here rather than one per step, because `kanon-methods`
       # builds all three guests in one invocation and each reads its own.
-      KANON_GENESIS_ADMIN: 5b0e4f6dddea8b9ef3118d6002a25c09ab379653ffb60586f4604f1fa6a0b392
-      KANON_PULL_GENESIS_AUTHORITY: 8536b4cd1b24c4af1df73f6b509eadc2d26bebc1f94d10253658419fe643e197
+      KANON_GENESIS_ADMIN: b06417dec9d648a26929fe8f2785f6de8284f3ad2df02808ccfc816c26c41324
+      KANON_PULL_GENESIS_AUTHORITY: ef5802a1211efdae4415bd31b61e22b95494ce4a8cbd63ee8f9a8d773d91a5be
       RISC0_BUILD_LOCKED: 1
     permissions:
       contents: read
@@ -733,8 +733,8 @@ jobs:
     # the cause is waiting on. Restore the gate when it is understood.
     continue-on-error: true
     env:
-      KANON_GENESIS_ADMIN: 5b0e4f6dddea8b9ef3118d6002a25c09ab379653ffb60586f4604f1fa6a0b392
-      KANON_PULL_GENESIS_AUTHORITY: 8536b4cd1b24c4af1df73f6b509eadc2d26bebc1f94d10253658419fe643e197
+      KANON_GENESIS_ADMIN: b06417dec9d648a26929fe8f2785f6de8284f3ad2df02808ccfc816c26c41324
+      KANON_PULL_GENESIS_AUTHORITY: ef5802a1211efdae4415bd31b61e22b95494ce4a8cbd63ee8f9a8d773d91a5be
       KANON_SEQUENCER_MODE: indexed
       # The indexer's connection pool, so `diagnose` can show whether its last
       # request to Bedrock was answered. Some 430,000 lines while it first scans

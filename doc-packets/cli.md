@@ -92,10 +92,10 @@ LEZ=$(scripts/lez-sequencer.sh checkout)
 
 **2. Build and deploy the aggregator.** The guest compiles in its genesis
 authority, the one key that may establish the admin. Here that is the fixed
-test key `11…11`, whose account is `5b0e…b392`; use your own.
+test key `11…11`, whose account is `b064…1324`; use your own.
 
 ```sh
-KANON_GENESIS_ADMIN=5b0e4f6dddea8b9ef3118d6002a25c09ab379653ffb60586f4604f1fa6a0b392 \
+KANON_GENESIS_ADMIN=b06417dec9d648a26929fe8f2785f6de8284f3ad2df02808ccfc816c26c41324 \
   cargo build --release --locked -p kanon-methods
 # -> target/riscv-guest/kanon-methods/kanon-guest/riscv32im-risc0-zkvm-elf/docker/aggregator.bin
 ```
@@ -156,7 +156,7 @@ kanon init
 
 ```
 established
-signer     5b0e4f6dddea8b9ef3118d6002a25c09ab379653ffb60586f4604f1fa6a0b392
+signer     b06417dec9d648a26929fe8f2785f6de8284f3ad2df02808ccfc816c26c41324
 nonce      0
 hash       47d7fef9b362a9ee7112dfbe79b0475382f91ff77e91bf1b68ca6e31f3c512e6
 
@@ -169,7 +169,7 @@ anything is sent, naming the admin:
 
 ```
 $ kanon init
-kanon: this deployment's authority is already established (admin 5b0e4f6dddea8b9ef3118d6002a25c09ab379653ffb60586f4604f1fa6a0b392); `init` runs once
+kanon: this deployment's authority is already established (admin b06417dec9d648a26929fe8f2785f6de8284f3ad2df02808ccfc816c26c41324); `init` runs once
 ```
 
 **4. Register BTC** with RedStone's five signers on `redstone-primary-prod`,
@@ -191,7 +191,7 @@ kanon register BTC \
 ```
 feed       BTC (5 signers, threshold 3)
 registered
-signer     5b0e4f6dddea8b9ef3118d6002a25c09ab379653ffb60586f4604f1fa6a0b392
+signer     b06417dec9d648a26929fe8f2785f6de8284f3ad2df02808ccfc816c26c41324
 nonce      1
 hash       91998fe3d3d2f5fb72572b6d7fd683287a3aa653e1f75cd243c793c345670752
 
@@ -207,7 +207,7 @@ kanon submit BTC --gateway https://oracle-gateway-1.a.redstone.finance
 ```
 feed       BTC (5 packages, 8 decimals as registered)
 submitted
-signer     5b0e4f6dddea8b9ef3118d6002a25c09ab379653ffb60586f4604f1fa6a0b392
+signer     b06417dec9d648a26929fe8f2785f6de8284f3ad2df02808ccfc816c26c41324
 nonce      2
 hash       c12d30dbb221b05fa7da859c376d5c8180ceaffd132b44c95f479e8676873ce0
 
@@ -304,7 +304,7 @@ kanon unpause BTC
 ```
 feed       BTC
 paused
-signer     5b0e4f6dddea8b9ef3118d6002a25c09ab379653ffb60586f4604f1fa6a0b392
+signer     b06417dec9d648a26929fe8f2785f6de8284f3ad2df02808ccfc816c26c41324
 nonce      4
 hash       60292b3e544b6febe87c849e7ba5ad0a16d2e76d74d993f91a4a4f3fd67a06de
 
@@ -312,7 +312,7 @@ Queued, not executed. `kanon query` after the next block to see the effect.
 
 feed       BTC
 unpaused
-signer     5b0e4f6dddea8b9ef3118d6002a25c09ab379653ffb60586f4604f1fa6a0b392
+signer     b06417dec9d648a26929fe8f2785f6de8284f3ad2df02808ccfc816c26c41324
 nonce      5
 hash       e176de4e0c128bfbd87c40197fc07d1c0d0b8ff3c7899a141733334278ad03c2
 
@@ -382,7 +382,7 @@ hour. `RUNBOOK.md` says what to do when either fires.
 | `KANON_GAS_LIMIT` | `kanon` | overrides the gas a command declares | unset |
 | `KANON_SEQUENCER_RUNTIME` | `scripts/lez-sequencer.sh` | `container` (default) runs the sequencer from its image; `host` runs it as a host process, where there is no Docker, after `build` | `host` |
 | `KANON_SEQUENCER_MODE` | `scripts/lez-sequencer.sh` | `standalone` (default): the sequencer alone; `indexed`: with LEZ's single-node Bedrock and indexer, for reading events back | `standalone` |
-| `KANON_GENESIS_ADMIN` | the guest build | the account id that may run `kanon init` | `5b0e…b392` |
+| `KANON_GENESIS_ADMIN` | the guest build | the account id that may run `kanon init` | `b064…1324` |
 | `LEE_WALLET_HOME_DIR` | LEZ `wallet` | the wallet's config and keys | `./wallet-home` |
 | `LEE_WALLET_PASSWORD` | LEZ `wallet` | the password its key store is encrypted with; read from here or a TTY | |
 | `[chain]`, `[triggers]`, `[[feed]]`, `[signer]` | `relayer.toml` | as in step 8; `RELAYER.md` documents every key | |

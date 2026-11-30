@@ -84,7 +84,7 @@ const TEST_ADMIN_KEY: [u8; 32] = [0x11; 32];
 /// line, neither of which can call a function. `require_a_configured_build`
 /// derives it from [`TEST_ADMIN_KEY`] and refuses to run if the two disagree,
 /// so it is a cache of that derivation rather than a second source of truth.
-const EXPECTED_GENESIS: &str = "5b0e4f6dddea8b9ef3118d6002a25c09ab379653ffb60586f4604f1fa6a0b392";
+const EXPECTED_GENESIS: &str = "b06417dec9d648a26929fe8f2785f6de8284f3ad2df02808ccfc816c26c41324";
 
 fn test_admin() -> AccountId {
     account_of(&TEST_ADMIN_KEY)
