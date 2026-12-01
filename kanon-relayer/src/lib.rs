@@ -270,8 +270,10 @@ enum Signing {
     Unknown,
     /// No `[signer]` section. The default, and not a fault.
     NotConfigured,
-    /// A signer is configured and could not be made ready.
-    Unavailable,
+    /// A signer is configured and could not be made ready, and which read
+    /// stopped it: the per-feed line names it, because it is the line
+    /// `RELAYER.md` sends the operator to. @diogofriggo on #141.
+    Unavailable(Unready),
     /// The key, the next nonce to sign with, and the zone to sign for.
     ///
     /// All carried so none is redone per feed: the key was read and the
@@ -285,6 +287,40 @@ enum Signing {
         nonce: u128,
         zone: [u8; 32],
     },
+}
+
+/// Which part of a signer could not be established this round.
+///
+/// Separate codes because they point at different faults: an unreadable key or
+/// nonce is the operator's file or the signer's account, a missing zone is a
+/// sequencer that does not answer `getZoneId` -- one older than LEZ v0.4.1, or
+/// not the chain configured -- and would stop every submission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unready {
+    /// The key, its account or its nonce.
+    Nonce,
+    /// The zone every signature is bound to.
+    Zone,
+}
+
+impl Unready {
+    fn code(self) -> &'static str {
+        match self {
+            Self::Nonce => "no_nonce_this_round",
+            Self::Zone => "no_zone_this_round",
+        }
+    }
+
+    fn message(self) -> &'static str {
+        match self {
+            Self::Nonce => {
+                "a submission is due and the signer's nonce is unknown, so nothing was sent"
+            }
+            Self::Zone => {
+                "a submission is due and the chain's zone is unknown, so nothing was signed or sent"
+            }
+        }
+    }
 }
 
 /// Why a feed's published price could not be established.
@@ -785,13 +821,13 @@ impl Relayer {
                     );
                     continue;
                 }
-                Signing::Unavailable => {
+                Signing::Unavailable(unready) => {
                     tracing::warn!(
                         feed = %feed.id,
                         decision = decision.code(),
-                        reason = "no_nonce_this_round",
-                        "a submission is due and the signer's nonce is unknown, so nothing \
-                         was sent"
+                        reason = unready.code(),
+                        "{}",
+                        unready.message()
                     );
                     continue;
                 }
@@ -975,7 +1011,7 @@ impl Relayer {
                     detail = %error,
                     "the signing key cannot be read, so nothing can be submitted"
                 );
-                return Signing::Unavailable;
+                return Signing::Unavailable(Unready::Nonce);
             }
         };
         let Ok(signer) = submit::signing_account(&key) else {
@@ -983,7 +1019,7 @@ impl Relayer {
                 reason = "submission_key_invalid",
                 "the signing key is not a valid key"
             );
-            return Signing::Unavailable;
+            return Signing::Unavailable(Unready::Nonce);
         };
 
         let zone = match chain::zone_id(
@@ -991,7 +1027,7 @@ impl Relayer {
             &self.config.chain.sequencer_url,
             match remaining(deadline) {
                 Some(left) => left,
-                None => return Signing::Unavailable,
+                None => return Signing::Unavailable(Unready::Zone),
             },
         )
         .await
@@ -1003,7 +1039,7 @@ impl Relayer {
                     detail = %error,
                     "the chain's zone could not be read, so nothing is submitted this round"
                 );
-                return Signing::Unavailable;
+                return Signing::Unavailable(Unready::Zone);
             }
         };
 
@@ -1013,7 +1049,7 @@ impl Relayer {
             std::slice::from_ref(&signer),
             match remaining(deadline) {
                 Some(left) => left,
-                None => return Signing::Unavailable,
+                None => return Signing::Unavailable(Unready::Nonce),
             },
         )
         .await
@@ -1021,10 +1057,8 @@ impl Relayer {
             Ok(nonces) => nonces
                 .first()
                 .copied()
-                .map_or(Signing::Unavailable, |nonce| Signing::Ready {
-                    key,
-                    nonce,
-                    zone,
+                .map_or(Signing::Unavailable(Unready::Nonce), |nonce| {
+                    Signing::Ready { key, nonce, zone }
                 }),
             Err(error) => {
                 tracing::warn!(
@@ -1032,7 +1066,7 @@ impl Relayer {
                     detail = %error,
                     "the signer's nonce could not be read, so nothing is submitted this round"
                 );
-                Signing::Unavailable
+                Signing::Unavailable(Unready::Nonce)
             }
         }
     }
