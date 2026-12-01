@@ -38,7 +38,8 @@
 # (default 3).
 #
 # Key files are 64 hex characters, `chmod 600`, as `kanon` requires. Their
-# contents are never printed. LEZ's wallet takes a private key only as a
+# contents are never printed. Since LEZ v0.4.1 a key file is the account's
+# secret, which LEZ's wallet takes as `--secret`, and only as a
 # command-line argument, so each import is visible in the process list for the
 # moment it runs; run this on a machine nobody else is logged into.
 #
@@ -120,7 +121,7 @@ wallet_home() {
 
 # Imports a key and prints the account it signs as, base58.
 import_key() {
-  "$KANON_WALLET" account import public --private-key "$(key_hex "$1")" 2>&1 \
+  "$KANON_WALLET" account import public --secret "$(key_hex "$1")" 2>&1 \
     | grep -o 'Public/[1-9A-HJ-NP-Za-km-z]*' | head -1 | cut -d/ -f2
 }
 

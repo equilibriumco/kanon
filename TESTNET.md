@@ -12,11 +12,12 @@ operating one is outside the scope of the work delivered here.
 M5 runs on LEZ 0.4. The deployment recorded below was made at `dev`
 `f6afdd28`, against a local standalone sequencer built from it
 (`scripts/lez-sequencer.sh`). The product lockfiles have since moved to the
-release candidate `v0.4.0-rc3` (`bafd07be`); that move changed the clock
-account and the guests' LEZ dependency, and this deployment has not been
-repeated at it. The public testnet still runs v0.3.1; 0.4
-is targeted there for the end of November 2026, and the public deployment waits
-for it (that date is the client's, and stated here only). What is recorded here is the M5-01 deployment and the M5-02 relayer, run
+release `v0.4.1` (`34782113`), by way of `v0.4.0-rc3` (`bafd07be`); those
+moves changed the clock account, how accounts are derived from their keys, and
+the guests' LEZ and RISC Zero dependencies (ADR M5-00:02), and this deployment
+has not been repeated at either. The public testnet moved to v0.4 on
+2026-12-01, and the public deployment on it is the next step; it is not made
+yet. What is recorded here is the M5-01 deployment and the M5-02 relayer, run
 against the local chain on 2026-10-20 from `03f9906`.
 
 ### The deployment

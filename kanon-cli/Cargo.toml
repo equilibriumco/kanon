@@ -56,8 +56,13 @@ borsh = "1.8.0"
 # the three that sign. Declared when they were first named, which is now: #85
 # removed them for sitting in this lockfile ahead of need, and `git grep lee --
 # kanon-cli/src/` is no longer empty.
-lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
+lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2" }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2" }
+
+# The loader's state as `kanon program` reads it. Since LEZ v0.4.1 its types live
+# in their own crate rather than in `lee_core`; already in this graph through
+# `lee`, so naming it adds nothing to the lockfile.
+program_loader_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2" }
 
 # The feed configuration `register` builds and the verifier's own validation of
 # it, so a feed this accepts is one a pull consumer can use. Reached through the

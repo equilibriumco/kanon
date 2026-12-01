@@ -113,8 +113,9 @@ jobs:
   # The product path's own figures. Separate from the job above because it is a
   # separate workspace on separate pins: m0 is frozen to the toolchain its
   # published figures were measured on, while the product tracks what LEZ pins,
-  # which is 3.0.5. `adr/0008` records that the cycle counts are identical on
-  # both, so the two sets of figures stay comparable.
+  # which is 3.1.0 since LEZ v0.4.1. `adr/0008` records that the cycle counts
+  # were identical across 3.0.5 and 3.0.6, and the per-component figures are
+  # unchanged on 3.1.0 too, so the two sets stay comparable.
   #
   # Here rather than in `ci.yml` for the reason this workflow exists: a red tick
   # here means a measured figure moved.
@@ -129,7 +130,7 @@ jobs:
       - name: Install RISC Zero toolchain
         uses: ./.github/actions/risc0-toolchain
         with:
-          version: 3.0.5
+          version: 3.1.0
           rust: 1.97.0
           token: ${{ secrets.GITHUB_TOKEN }}
 

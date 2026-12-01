@@ -146,6 +146,7 @@ fn expected(call: &kanon_sdk::Call, gas_limit: u64) -> lee::public_transaction::
             lee_core::account::Nonce(NONCE),
             &key_bytes(),
             kanon_chain::submit::Fees::for_gas(gas_limit),
+            &fake_sequencer::ZONE,
         )
         .expect("the fixture key signs"),
     )
@@ -162,6 +163,34 @@ const SUBMIT_GAS: u64 = 1_620_000;
 const ADMIN_GAS: u64 = 1_000_000;
 
 /// Every message the fixture was sent.
+/// Whether a recorded envelope's signature holds for `zone`, checked as the
+/// sequencer checks it: against the signer's key at the fixture's nonce, which
+/// the chain holds once the account has signed before (here, `NONCE` times).
+fn signed_for(envelope: &str, zone: &[u8; 32]) -> bool {
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(envelope)
+        .expect("the CLI sends standard base64");
+    let transaction: lee::PublicTransaction =
+        borsh::from_slice(&bytes[1..]).expect("the envelope is a borsh PublicTransaction");
+    let signer = lee::AccountId::new(
+        kanon_chain::submit::signing_account(&key_bytes()).expect("the fixture key derives"),
+    );
+    let entry = &transaction.witness_set().entries()[0];
+    let stored = lee::signature::key_state(
+        &lee::signature::PublicAccountSecret::new(key_bytes()),
+        lee::signature::INITIAL_KEY_TYPE,
+        lee_core::account::Nonce(fake_sequencer::NONCE),
+    );
+    let Ok((current, signature)) =
+        lee::signature::current_key(Some(stored), signer, &entry.auth_data)
+    else {
+        return false;
+    };
+    let bound = transaction.message().message_with_keys(zone, &[entry.next]);
+    lee::signature::authenticate(&current, &bound, signature, &entry.next).is_ok()
+}
+
 fn sent(chain: &fake_sequencer::FakeSequencer) -> Vec<lee::public_transaction::Message> {
     chain
         .submissions()
@@ -257,6 +286,10 @@ fn submit_pushes_the_payload_the_gateway_served() {
         kanon_sdk::payload::payload(&on_roster.kept),
     );
     assert_eq!(sent(&chain), vec![expected(&call, SUBMIT_GAS)]);
+    // Signed for the zone the chain answered with, and only that one.
+    let envelope = &chain.submissions()[0];
+    assert!(signed_for(envelope, &fake_sequencer::ZONE));
+    assert!(!signed_for(envelope, &[0; 32]));
 
     // The three left out are named, each once.
     let said = stderr(&output);

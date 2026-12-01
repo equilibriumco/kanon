@@ -104,7 +104,7 @@ mod tests {
             let input = ReceiveInput {
                 receiver: to,
                 from: Some(key),
-                is_authorized: false,
+                grants: std::collections::BTreeSet::new(),
                 pre_state: Vec::new().into(),
                 message,
             };

@@ -13,6 +13,7 @@
 //! `AGGREGATOR_ID`.
 
 use lee_core::program::{ProgramHeader, PROGRAM_LOADER_ACCOUNT_ID};
+use program_loader_core::LoaderActorState as _;
 
 use crate::chain::{Endpoint, TIMEOUT};
 use crate::Failure;
@@ -60,7 +61,8 @@ pub async fn run(endpoint: &Endpoint, json: bool) -> Result<(), Failure> {
         })?;
     // Since LEZ v0.4.0-rc3 (#943) the loader's state is a tagged `LoaderEntry`,
     // so a segment can never be read as a header; decode it through the
-    // loader's own reader rather than as a bare `ProgramHeader`.
+    // loader's own reader (in `program_loader_core` since v0.4.1) rather than
+    // as a bare `ProgramHeader`.
     let header = ProgramHeader::from_loader_actor_state(&data).ok_or_else(|| {
         Failure::Refused(format!(
             "the loader's state at {} is not a program header (a segment, or not a loader entry)",

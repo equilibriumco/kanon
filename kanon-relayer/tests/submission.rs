@@ -243,6 +243,45 @@ async fn without_a_signer_a_due_feed_is_decided_and_not_sent() {
 }
 
 #[tokio::test]
+async fn a_chain_without_a_zone_is_named_as_that_and_not_as_a_nonce() {
+    // A sequencer that does not answer `getZoneId` stops every submission, and
+    // the per-feed line is the one `RELAYER.md` sends the operator to: it must
+    // name the zone, not the nonce, which was never asked for. @diogofriggo on
+    // #141.
+    let path = key_file("nozone", KEY, 0o600);
+    let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
+    let chain = fake_sequencer::without_a_zone(1_800_000_000_000).await;
+    let text = config(
+        &gateway.url,
+        &chain.url,
+        &format!("\n[signer]\nkey_file = \"{}\"\n", path.display()),
+    );
+    let relayer = Relayer::new(RelayerConfig::parse(&text).expect("the fixture config is valid"));
+
+    let capture = capture::Capture::start();
+    let outcome = relayer
+        .run(async { tokio::time::sleep(Duration::from_millis(300)).await })
+        .await;
+
+    assert!(outcome.stopped_on_request);
+    let event = capture.reason("no_zone_this_round");
+    assert_eq!(event.field("decision"), Some("first_publication"));
+    assert_eq!(event.level, tracing::Level::WARN);
+    assert!(
+        capture
+            .events()
+            .iter()
+            .all(|event| event.field("reason") != Some("no_nonce_this_round")),
+        "a missing zone was reported as a missing nonce"
+    );
+    assert!(
+        chain.submissions().is_empty(),
+        "a submission went out without a zone to sign for: {:?}",
+        chain.submissions()
+    );
+}
+
+#[tokio::test]
 async fn a_price_account_that_cannot_be_read_is_not_a_price_that_was_never_published() {
     // `decide` maps a missing published price to `FirstPublication`, which
     // submits. So returning `None` for a read that *failed* turns a sequencer
@@ -637,13 +676,26 @@ async fn a_submission_pays_its_fee_and_is_sent_to_the_feed_it_read() {
     let signer =
         kanon_chain::submit::signing_account(&kanon_chain::account_bytes(KEY).expect("hex"))
             .expect("a key");
-    let fee = message.execution.fee.expect("a fee declaration");
+    let fee = message.fee.expect("a fee declaration");
     assert_eq!(*fee.payer.value(), signer, "the signing key pays");
     assert_eq!(
         fee.gas_limit, 5_000_000,
         "the configured limit, not the default"
     );
-    assert!(lee::is_fee_authorized(message, transaction.witness_set()));
+    assert!(lee::is_fee_authorized(message));
+
+    // Signed for the zone the chain answered with, as the sequencer checks it:
+    // a relayer that signed for a zone of its own would be refused by every
+    // chain, without a reason.
+    let entry = &transaction.witness_set().entries()[0];
+    let (current, signature) =
+        lee::signature::current_key(None, lee::AccountId::new(signer), &entry.auth_data)
+            .expect("the key is the signer's");
+    let bound = message.message_with_keys(&fake_sequencer::ZONE, &[entry.next]);
+    assert!(
+        lee::signature::authenticate(&current, &bound, signature, &entry.next).is_ok(),
+        "not signed for the chain's zone"
+    );
 
     let sent: aggregator_program::Message =
         borsh::from_slice(&message.execution.root.message).expect("an aggregator message");
@@ -684,7 +736,6 @@ async fn without_a_configured_limit_a_submission_declares_what_its_roster_needs(
     assert_eq!(submissions.len(), 1, "{submissions:?}");
     let fee = transaction_in(&submissions[0])
         .message()
-        .execution
         .fee
         .expect("a fee declaration");
     assert_eq!(fee.gas_limit, kanon_sdk::call::submission_gas(5));

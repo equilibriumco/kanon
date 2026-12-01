@@ -149,7 +149,7 @@ fn push(v: &Vector, payload: &[u8], signers: &[SignerAddress], threshold: u8) ->
     let input = ReceiveInput {
         receiver: Actor::new(feed_account_id(&PROGRAM, &feed.feed_id), PROGRAM),
         from: None,
-        is_authorized: false,
+        grants: std::collections::BTreeSet::new(),
         pre_state: borsh::to_vec(&feed).expect("encodes").into(),
         message: borsh::to_vec(&Message::SubmitPrice {
             payload: payload.to_vec(),

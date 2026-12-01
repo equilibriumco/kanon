@@ -79,6 +79,9 @@ struct Behaviour {
     balance_stall: std::time::Duration,
     /// Every account read but the clock's comes back as a JSON-RPC error.
     refuse_price_reads: bool,
+    /// `getZoneId` comes back as a JSON-RPC error: a sequencer older than
+    /// LEZ v0.4.1, which has no such method.
+    refuse_zone: bool,
     /// The `result` value `sendTransaction` answers with, verbatim JSON.
     send_result: &'static str,
     /// What every account read but the clock's answers with, as `data` bytes.
@@ -103,6 +106,7 @@ impl Default for Behaviour {
         Self {
             balance_stall: std::time::Duration::ZERO,
             refuse_price_reads: false,
+            refuse_zone: false,
             send_result: "\"0xaccepted\"",
             price_data: Vec::new(),
             paused: false,
@@ -197,6 +201,18 @@ pub async fn answering_sends_without_a_hash(now_ms: u64) -> FakeSequencer {
     .await
 }
 
+/// Everything answers but `getZoneId`, as a sequencer older than LEZ v0.4.1.
+pub async fn without_a_zone(now_ms: u64) -> FakeSequencer {
+    spawn(
+        now_ms,
+        Behaviour {
+            refuse_zone: true,
+            ..Behaviour::default()
+        },
+    )
+    .await
+}
+
 /// The clock reads; every other account refuses.
 ///
 /// A sequencer having a bad minute rather than one that is gone: the round can
@@ -270,6 +286,10 @@ pub async fn serving_a_narrower_roster(now_ms: u64, roster: usize, threshold: u8
     )
     .await
 }
+
+/// The zone this fake chain answers `getZoneId` with: what every signature
+/// sent to it must be bound to.
+pub const ZONE: [u8; 32] = [0x2C; 32];
 
 /// The program every suite configures.
 const PROGRAM: [u8; 32] = [
@@ -413,6 +433,11 @@ async fn spawn(now_ms: u64, behaviour: Behaviour) -> FakeSequencer {
                     }
                 }
                 "getAccountsNonces" => "[0]".to_owned(),
+                "getZoneId" if behaviour.refuse_zone => String::new(),
+                "getZoneId" => format!(
+                    "\"{}\"",
+                    ZONE.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+                ),
                 "getAccountBalance" => {
                     tokio::time::sleep(behaviour.balance_stall).await;
                     "0".to_owned()

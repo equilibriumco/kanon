@@ -14,7 +14,7 @@ Two ways for a LEZ program to use a RedStone price:
   aggregator is involved.
 
 Both modes verify with one implementation, `verifier-core`. Kanon runs on **LEZ
-0.4** (`v0.4.0-rc3`, `bafd07be`, a release candidate); how the port changed the
+0.4** (`v0.4.1`, `34782113`); how the port changed the
 programs is ADR M5-00:02 (and M5-00:01 for v0.3 before it), and what each
 operation costs is `COSTS.md`. `TRACEABILITY.md` maps every RFP-020 requirement
 to the code and the tests behind it.
@@ -496,8 +496,8 @@ The tests that use it live in `e2e/`, which is a workspace of its own (see
 
 ```sh
 cargo build --manifest-path kanon-cli/Cargo.toml     # the CLI half drives the binary
-KANON_GENESIS_ADMIN=5b0e4f6dddea8b9ef3118d6002a25c09ab379653ffb60586f4604f1fa6a0b392 \
-KANON_PULL_GENESIS_AUTHORITY=8536b4cd1b24c4af1df73f6b509eadc2d26bebc1f94d10253658419fe643e197 \
+KANON_GENESIS_ADMIN=b06417dec9d648a26929fe8f2785f6de8284f3ad2df02808ccfc816c26c41324 \
+KANON_PULL_GENESIS_AUTHORITY=ef5802a1211efdae4415bd31b61e22b95494ce4a8cbd63ee8f9a8d773d91a5be \
 KANON_BIN=$PWD/kanon-cli/target/debug/kanon \
   cargo test --manifest-path e2e/Cargo.toml
 ```

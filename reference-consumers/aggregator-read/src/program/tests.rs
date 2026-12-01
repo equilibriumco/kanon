@@ -64,7 +64,7 @@ fn deliver(
     let input = ReceiveInput {
         receiver: to,
         from,
-        is_authorized: false,
+        grants: std::collections::BTreeSet::new(),
         pre_state: state.to_vec().into(),
         message: borsh::to_vec(message).expect("encodes"),
     };
@@ -88,7 +88,7 @@ fn a_message_that_is_not_one_of_ours_is_refused_with_a_code() {
     let input = ReceiveInput {
         receiver: order_actor(),
         from: None,
-        is_authorized: false,
+        grants: std::collections::BTreeSet::new(),
         pre_state: Vec::new().into(),
         message: vec![0xFF, 0xFF],
     };
@@ -236,7 +236,7 @@ fn a_call_another_program_sends_in_a_transaction_the_key_signed_is_refused() {
         let input = |from| ReceiveInput {
             receiver: ours(key),
             from,
-            is_authorized: true,
+            grants: [ours(key)].into(),
             pre_state: Vec::new().into(),
             message: borsh::to_vec(&message).expect("encodes"),
         };

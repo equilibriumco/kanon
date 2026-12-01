@@ -237,12 +237,19 @@ pub async fn sign_and_send(
                 )
             })?;
 
+    // The signature is bound to the chain's zone, asked for each time rather
+    // than configured: a reset chain is a new zone (`kanon_chain::zone_id`).
+    let zone = kanon_chain::zone_id(&client, endpoint, TIMEOUT)
+        .await
+        .map_err(|error| Failure::Chain(error.to_string()))?;
+
     // The signing key pays, and signs whether or not the call names it.
     let transaction = kanon_chain::submit::signed(
         call,
         lee_core::account::Nonce(nonce),
         &key,
         kanon_chain::submit::Fees::for_gas(gas_limit),
+        &zone,
     )
     .map_err(|error| Failure::Refused(error.to_string()))?;
 

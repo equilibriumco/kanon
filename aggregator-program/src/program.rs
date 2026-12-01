@@ -199,7 +199,7 @@ pub fn handle(input: &ReceiveInput, genesis: &[u8; 32]) -> Result<Response, Refu
             if input.from.is_some() {
                 return Err(RouteError::NotFromTheTransaction.into());
             }
-            if !input.is_authorized {
+            if !input.is_authorized() {
                 return Err(AdminError::NotSigned.into());
             }
             let program = input.receiver.program_account_id;

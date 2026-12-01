@@ -64,7 +64,7 @@ fn the_ledger_reports_a_month_from_its_own_snapshots_and_deposits() {
     assert_eq!(summary["base_fee_exec_min"], 8);
     assert_eq!(summary["base_fee_exec_max"], 9);
 
-    // 30,000,000 against 24,624,704 is 1.22 times.
+    // 30,000,000 against 24,635,248 is 1.22 times.
     let (_, markdown, _) = script(
         "fee-ledger.py",
         &["--ledger", path, "report", "--month", "2026-10"],
