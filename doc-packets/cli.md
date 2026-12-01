@@ -7,8 +7,12 @@ Doc packet for logos-co/logos-docs, `resources/templates/doc-packet.md`
 
 Every output block below was captured on 2026-10-22 against a local LEZ 0.4
 sequencer (`dev` at `f6afdd28`, standalone, run as a host process), with the
-CLI and relayer built from the commit under *Scope*. Hashes, nonces and account
-ids are that run's; prices are RedStone's live ones at the time. The guest was
+CLI and relayer built from the commit under *Scope*. Hashes, nonces, blocks and
+the program id are that run's; prices are RedStone's live ones at the time.
+The commands, and the account ids a key signs as, are LEZ v0.4.1's: it changed
+how an account derives from its key and how the wallet imports one, and
+`scripts/deploy-aggregator.sh` ran this deployment on a local v0.4.1 sequencer
+on 2026-12-01. The guest was
 built outside the container (`KANON_GUEST_BUILD=host`), which changes only its
 image id, and that appears nowhere below; step 2's command is the documented
 build.
@@ -53,18 +57,18 @@ binary, and the exit codes to `CLI.md`.
 
 - **Repositories:**
   - `https://github.com/equilibriumco/kanon` at `aedf72bf5ee6`.
-  - `https://github.com/logos-blockchain/logos-execution-zone` on `dev` at
-    `f6afdd28` (LEZ 0.4, untagged), for the sequencer and the wallet.
-- **Runtime target:** local (a standalone LEZ 0.4 sequencer). The public
-  deployment waits for a 0.4 testnet; when it is up, step 2 is skipped and the
-  program id comes from `TESTNET.md`.
+  - `https://github.com/logos-blockchain/logos-execution-zone` at `v0.4.1`
+    (`34782113`), for the sequencer and the wallet.
+- **Runtime target:** local (a standalone LEZ v0.4.1 sequencer). The public
+  testnet runs v0.4 since 2026-12-01 and Kanon is not deployed there yet; once
+  it is, step 2 is skipped and the program id comes from `TESTNET.md`.
 - **Prerequisites:**
   - Linux x86_64. Docker with the compose and buildx plugins. Without Docker,
     `KANON_SEQUENCER_RUNTIME=host` runs the sequencer as a host process after
     `scripts/lez-sequencer.sh build`.
-  - RISC Zero's toolchain at **3.0.5**, installed with `rzup`: cargo-risczero
-    and r0vm 3.0.5, guest Rust 1.97.0. That is what the product's guests pin
-    (`risc0-zkvm = "=3.0.5"`) and what CI installs
+  - RISC Zero's toolchain at **3.1.0**, installed with `rzup`: cargo-risczero
+    and r0vm 3.1.0, guest Rust 1.97.0. That is what the product's guests pin
+    (`risc0-zkvm = "=3.1.0"`, LEZ v0.4.1's floor) and what CI installs
     (`.github/actions/risc0-toolchain`).
   - A stable Rust for the host. Its version does not affect the build.
   - git, curl, python3.
@@ -113,8 +117,8 @@ echo '{"sequencer":{"sequencer_addr":"http://127.0.0.1:3055"},"seq_poll_timeout"
 export LEE_WALLET_PASSWORD=<a password>
 WALLET=$LEZ/target/release/wallet
 $WALLET check-health
-$WALLET account import public --private-key <the funded key, hex>
-$WALLET account import public --private-key 1111111111111111111111111111111111111111111111111111111111111111
+$WALLET account import public --secret <the funded key, hex>
+$WALLET account import public --secret 1111111111111111111111111111111111111111111111111111111111111111
 for l in header seg1 seg2 seg3 seg4 seg5; do $WALLET account new public --label kanon-$l; done
 $WALLET program-loader deploy --elf aggregator.bin --header kanon-header \
   --segments kanon-seg1 kanon-seg2 kanon-seg3 kanon-seg4 kanon-seg5 \
@@ -123,8 +127,8 @@ $WALLET program-loader deploy --elf aggregator.bin --header kanon-header \
 
 ```
 ✅All looks good!
-Imported public account Public/6iArKUXxhUJqS7kCaPNhwMWt3ro71PDyBj7jwAyE2VQV
-Imported public account Public/78Skt7EQTvVwfWVYnA1XMjghv3aUR1V5wgQAfVLKJZG5
+Imported public account Public/7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain
+Imported public account Public/CsZH7SmHGso4iYFhcejYuYSPHGpUSFtGJg6R89CDTA43
 ...
 Transaction is included in block 17
 Program deployed. Header account id: 7iQrWbBTrhgsk9mE3XNuMWkSFZreQ2LvbDTSLKKKvbaP
@@ -138,7 +142,7 @@ Fund the admin, which pays for everything from here:
 
 ```sh
 $WALLET auth-transfer send --from <the funded account> \
-  --to Public/78Skt7EQTvVwfWVYnA1XMjghv3aUR1V5wgQAfVLKJZG5 --amount 100000000000
+  --to Public/CsZH7SmHGso4iYFhcejYuYSPHGpUSFtGJg6R89CDTA43 --amount 100000000000
 ```
 
 ```
@@ -424,8 +428,8 @@ on 1.
    non-zero `dropped` beside a silent signer may be a scale or format problem
    rather than a removal.
 
-Out of scope for this release: a testnet deployment, which waits for a LEZ 0.4
-testnet. The IDL-driven CLI, `kanon-idl`, builds any call from the program's
+Out of scope for this release: the testnet deployment. The v0.4 testnet is up
+since 2026-12-01, and Kanon's deployment on it is the next step. The IDL-driven CLI, `kanon-idl`, builds any call from the program's
 IDL without signing it; `IDL.md` documents it. A service
 that signs with more than twelve is served by registering twelve of them:
 `submit` sends only the roster's packages.
