@@ -388,6 +388,7 @@ fn program_reads_the_header_the_loader_holds() {
     // Encoded by the loader's own writer, so the fixture is what a chain holds
     // and cannot drift from it: a bare borsh header was right until LEZ #943
     // tagged the loader's state, and this test kept passing on the old shape.
+    use program_loader_core::LoaderActorState as _;
     let header = lee_core::program::ProgramHeader {
         image_id: [1, 2, 3, 4, 5, 6, 7, 0xdead_beef],
         program_first_segment: lee_core::account::AccountId::new([0x5e; 32]),
@@ -432,7 +433,8 @@ fn program_reads_the_header_the_loader_holds() {
 fn program_refuses_a_segment_where_a_header_should_be() {
     // What the loader's tag is for: a segment's bytes are not a header, even
     // when they would decode as one untagged.
-    let segment = lee_core::program::ProgramSegment {
+    use program_loader_core::LoaderActorState as _;
+    let segment = program_loader_core::ProgramSegment {
         bytecode: vec![0xaa; 64],
         next_segment: None,
     };

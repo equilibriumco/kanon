@@ -59,7 +59,7 @@ const TEST_AUTHORITY_KEY: [u8; 32] = [0x22; 32];
 /// The account id the guest must carry as `KANON_PULL_GENESIS_AUTHORITY`.
 /// `require_a_configured_build` derives it from [`TEST_AUTHORITY_KEY`] and
 /// refuses to run if the two disagree.
-const EXPECTED_GENESIS: &str = "8536b4cd1b24c4af1df73f6b509eadc2d26bebc1f94d10253658419fe643e197";
+const EXPECTED_GENESIS: &str = "ef5802a1211efdae4415bd31b61e22b95494ce4a8cbd63ee8f9a8d773d91a5be";
 
 /// The owner that opens orders here: a second party, so the test cannot
 /// confuse an order's owner with the program's authority.

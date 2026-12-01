@@ -40,6 +40,27 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
    by `rev`, since a tag can be moved and a commit cannot. What the move changed
    for Kanon was the clock: LEZ #988 left one clock account,
    `/LEZ/ClockProgramAccount/0000000`, where there had been three.
+   *Moved 2026-12-01* to the release `v0.4.1` (`34782113`), the version the
+   public 0.4 testnet runs. What that move changed for Kanon:
+   - **A signature grants only the root call** (LEZ #1144). Each actor a
+     transaction declares carries an authority, and a program passes authority
+     on only by attaching a grant to a message it sends; a PDA seed grants the
+     actor it derives. The programs already checked authority at the root and
+     identified every later hop by its sender, with each hop's PDA seed
+     attached, so `is_authorized` became a method and nothing else moved. The
+     transport marks the signing account's actors `Signer`.
+   - **Signatures are bound to the zone** (LEZ #1168): `sha256(channel id ‖
+     genesis hash)`, asked of the sequencer (`getZoneId`) whenever a
+     transaction is signed rather than configured, since a recreated chain is a
+     new zone.
+   - **A key file holds the account's secret.** A public account now signs
+     with a fresh Schnorr key per nonce derived from its secret, and its id is
+     the hash of the nonce-0 key, so the same 32 bytes name a different account
+     than on rc3. `kanon-chain` pins LEZ's own genesis vector for it.
+   - **System programs are PDAs of the system upgrader** (LEZ #946), which
+     moved the clock program's id; `kanon-clock` pins the new one.
+   - **RISC Zero 3.1**: `lee_core` requires `risc0-zkvm` 3.1.0, so the guests
+     move from 3.0.5 with it.
 
 2. **Three actors, and chains of messages between them.** The aggregator keeps
    a feed's registration, a feed's price, and the admin config, each on its own
@@ -141,9 +162,10 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
 12. **Costs are measured per delivery.** A 0.4 transaction is a chain of
     guest runs, so `methods/tests/phases.rs` runs each transaction through
     the executor with every delivery executed on the product ELF in the zkVM,
-    and pins each delivery's cycles. A five-signer update is 3,077,359 (v0.3:
-    3,091,165), a pull settlement 3,102,543, an aggregator-read settlement
-    67,054 across four deliveries, a registration 70,521 across four. The
+    and pins each delivery's cycles. A five-signer update is 3,078,677 (v0.3:
+    3,091,165; `v0.4.0-rc3`: 3,077,359), a pull settlement 3,102,916, an
+    aggregator-read settlement 67,233 across four deliveries, a registration
+    79,718 across four. The
     gas a submission declares (M5-00:01, decision 12) still covers every
     roster size within a quarter.
 

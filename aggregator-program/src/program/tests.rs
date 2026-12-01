@@ -61,7 +61,7 @@ fn deliver(
     let input = ReceiveInput {
         receiver: to,
         from,
-        is_authorized: false,
+        grants: std::collections::BTreeSet::new(),
         pre_state: state.to_vec().into(),
         message: borsh::to_vec(message).expect("encodes"),
     };
@@ -304,7 +304,7 @@ fn a_message_that_is_not_one_of_ours_is_refused_with_a_code() {
     let input = ReceiveInput {
         receiver: feed_actor(),
         from: None,
-        is_authorized: false,
+        grants: std::collections::BTreeSet::new(),
         pre_state: stored(&feed()).into(),
         message: vec![0xFF, 0xFF],
     };
@@ -596,7 +596,7 @@ fn an_admin_call_another_program_sends_in_a_transaction_the_admin_signed_is_refu
     let input = |from| ReceiveInput {
         receiver: ours(admin),
         from,
-        is_authorized: true,
+        grants: [ours(admin)].into(),
         pre_state: Vec::new().into(),
         message: borsh::to_vec(&Message::Admin(AdminCall::RevokeAdmin)).expect("encodes"),
     };

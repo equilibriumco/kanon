@@ -129,8 +129,8 @@ kanon-feeds-push = { path = "kanon-feeds/push", version = "0.1.0" }
 #
 # `m0/` keeps its own pin: it tracks the LEZ its published figures were measured
 # against. The workspace split is what lets those be different answers.
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
-clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2" }
+clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2" }
 
 # Only for `kanon-clock`'s conformance test, which encodes a clock account the
 # way upstream does and checks that the declared layout reads it. Pinned to what
@@ -140,23 +140,25 @@ borsh = "1.8.0"
 serde = { version = "1", features = ["derive"] }
 sha2 = { version = "0.10", default-features = false }
 
-# Exact, not a caret range, and deliberately 3.0.5 where `m0/Cargo.toml` says 3.0.6.
+# Exact, not a caret range, and deliberately 3.1.0 where `m0/Cargo.toml` says 3.0.6.
 # Two pins because they answer two questions. The measurement pin is frozen to
 # the toolchain its published figures were measured on. This one tracks what LEZ
-# pins, which is 3.0.5: `lee_core` treats it as a floor rather than a ceiling, so
-# the baseline was free to take 3.0.6 and did, but everything Logos ships -- LEZ,
-# `lez-programs`, `twap_oracle_core` -- is on 3.0.5, and an exact pin above the
-# estate's is what made the canonical price account crate unresolvable against
-# this graph.
+# pins: `lee_core` treats it as a floor rather than a ceiling, and at LEZ v0.4.1
+# that floor is 3.1.0, so the product cannot resolve below it. It was 3.0.5 until
+# then, when an exact pin above the estate's is what made the canonical price
+# account crate (`twap_oracle_core`) unresolvable against this graph.
 #
 # The figures stay comparable: m0's guardrails were run against 3.0.5 and every
-# published cycle count was unchanged,
-# even though the guest image ID moves. `adr/0008-exact-pins-and-tracking-the-estate.md`
-# records the experiment and what it settled.
+# published cycle count was unchanged, and the per-component figures are
+# unchanged on 3.1.0 too, even though the guest image ID moves.
+# `adr/0008-exact-pins-and-tracking-the-estate.md` records the experiment and
+# what it settled.
 #
 # `client` and no more. The default set adds `bonsai`, whose remote proving
 # client drags an HTTP and TLS stack into the lockfile for a service this
 # repository does not call; `client` alone carries the local executor, which is
 # all `methods/tests/cost.rs` needs.
-risc0-zkvm = { version = "=3.0.5", default-features = false, features = ["client"] }
-risc0-build = "=3.0.5"
+risc0-zkvm = { version = "=3.1.0", default-features = false, features = ["client"] }
+# Behind the zkVM on purpose: `risc0-build` has no 3.1 release, 3.0.7 is its
+# newest 3.x, and it is what LEZ v0.4.1 itself pins beside `risc0-zkvm` 3.1.0.
+risc0-build = "=3.0.7"

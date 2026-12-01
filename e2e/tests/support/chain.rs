@@ -83,6 +83,13 @@ pub async fn call(method: &str, params: serde_json::Value) -> serde_json::Value 
     answer["result"].clone()
 }
 
+/// The zone the chain under test binds signatures to.
+pub async fn zone() -> [u8; 32] {
+    rpc::zone_id(&http(), &sequencer_url(), TIMEOUT)
+        .await
+        .expect("the sequencer answers getZoneId")
+}
+
 /// The account a key signs as.
 pub fn account_of(key: &[u8; 32]) -> AccountId {
     AccountId::new(submit::signing_account(key).expect("a valid key"))
@@ -175,20 +182,40 @@ pub async fn send_admitting(
     evidence: Vec<lee::PublicAccountEvidence>,
 ) {
     let signers: Vec<AccountId> = keys.iter().map(account_of).collect();
-    let private: Vec<lee::PrivateKey> = keys
-        .iter()
-        .map(|key| lee::PrivateKey::try_new(*key).expect("a valid key"))
-        .collect();
     let fees = submit::Fees::for_gas(GAS_LIMIT);
     let nonces: BTreeMap<AccountId, Nonce> = signers
         .iter()
         .copied()
         .zip(nonces(&signers).await)
         .collect();
+    // One LEZ signer per key, at its account's nonce: since v0.4.1 a key file
+    // holds the account's secret, and each nonce signs with its own key.
+    let signing: Vec<lee::signature::Signer> = keys
+        .iter()
+        .zip(&signers)
+        .map(|(key, account)| {
+            lee::signature::Signer::new(
+                &lee::signature::PublicAccountSecret::new(*key),
+                nonces[account],
+                lee::signature::INITIAL_KEY_TYPE,
+                lee::signature::INITIAL_KEY_TYPE,
+            )
+        })
+        .collect();
+    // An actor on a signing account is marked a signer, as the product's own
+    // transport marks it (`kanon_chain::submit::signed`).
+    let actors = actors.into_iter().chain([to]).map(|actor| {
+        let authority = if signers.contains(&actor.account_id) {
+            lee::Authority::Signer
+        } else {
+            lee::Authority::None
+        };
+        (actor, authority)
+    });
     let message = Message::new(
         to,
         message,
-        actors.into_iter().chain([to]),
+        actors,
         nonces,
         Some(lee::FeeDeclaration::new(
             signers[0],
@@ -198,7 +225,7 @@ pub async fn send_admitting(
         )),
         evidence,
     );
-    let witness = WitnessSet::for_message(&message, &private.iter().collect::<Vec<_>>());
+    let witness = WitnessSet::sign(&message, &zone().await, &signing);
     let wire = submit::encode(&lee::PublicTransaction::new(message, witness))
         .expect("the transaction encodes");
     send_wire(&wire).await;
@@ -243,7 +270,6 @@ pub async fn send_wire(wire: &str) {
 pub async fn fund(from: &[u8; 32], to: &[u8; 32], amount: u128) {
     let recipient = account_of(to);
     let before = balance(recipient).await;
-    let key = lee::PrivateKey::try_new(*to).expect("a valid key");
     send_admitting(
         Actor::native_balance(account_of(from)),
         borsh::to_vec(&lee_core::native_token::Message::Transfer {
@@ -254,7 +280,7 @@ pub async fn fund(from: &[u8; 32], to: &[u8; 32], amount: u128) {
         vec![Actor::native_balance(recipient)],
         &[*from],
         vec![lee::PublicAccountEvidence::Key(
-            lee::PublicKey::new_from_private_key(&key),
+            lee::signature::initial_key(&lee::signature::PublicAccountSecret::new(*to)),
         )],
     )
     .await;

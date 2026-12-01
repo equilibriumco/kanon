@@ -101,6 +101,10 @@ pub const NONCE: u128 = 7;
 /// The transaction hash the fixture accepts a submission with.
 pub const HASH: &str = "0xaccepted";
 
+/// The zone this fake chain answers `getZoneId` with: what every signature sent
+/// to it must be bound to.
+pub const ZONE: [u8; 32] = [0x2C; 32];
+
 /// Borsh bytes for a clock account reading `now_ms`.
 ///
 /// A `u64` block id then a `u64` millisecond timestamp, built by hand so the
@@ -195,6 +199,12 @@ async fn serve(
         // holds.
         "getAccountsNonces" => format!(r#"{{"jsonrpc":"2.0","id":1,"result":[{NONCE}]}}"#),
         "sendTransaction" => format!(r#"{{"jsonrpc":"2.0","id":1,"result":"{HASH}"}}"#),
+        "getZoneId" => format!(
+            r#"{{"jsonrpc":"2.0","id":1,"result":"{}"}}"#,
+            ZONE.iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        ),
         _ => match answer {
             Answer::Refusal => {
                 r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"no such account"}}"#

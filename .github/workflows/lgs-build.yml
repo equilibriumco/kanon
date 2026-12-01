@@ -54,12 +54,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.97.1
 
       # `lgs build` compiles `methods/`, which cross-compiles the product guest, so
-      # this needs the same rzup toolchain `ci.yml`'s `guest` job installs. 3.0.5 is
-      # what the product tracks; `adr/0008` has why m0 sits on 3.0.6.
+      # this needs the same rzup toolchain `ci.yml`'s `guest` job installs. 3.1.0 is
+      # what the product tracks (LEZ v0.4.1's); `adr/0008` has why m0 sits on 3.0.6.
       - name: Install RISC Zero toolchain
         uses: ./.github/actions/risc0-toolchain
         with:
-          version: 3.0.5
+          version: 3.1.0
           rust: 1.97.0
           token: ${{ secrets.GITHUB_TOKEN }}
 

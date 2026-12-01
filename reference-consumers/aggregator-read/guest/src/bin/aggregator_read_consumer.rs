@@ -89,7 +89,7 @@ mod tests {
         let input = ReceiveInput {
             receiver: Actor::new(config_address(&program), program),
             from: Some(Actor::new(AccountId::new([0x61; 32]), program)),
-            is_authorized: false,
+            grants: std::collections::BTreeSet::new(),
             pre_state: Vec::new().into(),
             message: borsh::to_vec(&Message::Governed(AuthorityCall::EstablishAuthority))
                 .expect("encodes"),

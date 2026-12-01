@@ -84,12 +84,12 @@ jobs:
 
       # `r0vm`, for the indexer: at f6afdd28 it applies blocks only when it can
       # run an external `r0vm` (with `prove` too), and stops at the first block
-      # that runs a deployed program when it cannot. 3.0.5 is the risc0 LEZ's
-      # lockfile resolves.
+      # that runs a deployed program when it cannot. 3.1.0 is the risc0 LEZ's
+      # lockfile resolves (since v0.4.1).
       - name: Install r0vm
         uses: ./.github/actions/risc0-toolchain
         with:
-          version: 3.0.5
+          version: 3.1.0
           rust: 1.97.0
           token: ${{ secrets.GITHUB_TOKEN }}
 

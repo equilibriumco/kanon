@@ -12,7 +12,7 @@ license = "MIT OR Apache-2.0"
 [workspace]
 
 [dependencies]
-risc0-zkvm = { version = "=3.0.5", default-features = false, features = ["std"] }
+risc0-zkvm = { version = "=3.1.0", default-features = false, features = ["std"] }
 
 # The program's logic. This binary hands its handler to LEZ's
 # `actor_entrypoint!`, because the guest is what LEZ executes.
@@ -20,7 +20,7 @@ kanon-feeds-sample = { path = "..", version = "0.1.0" }
 
 # LEZ, spelled with the `rev` the root workspace uses: cargo only unifies the
 # two when the source and revision match character for character.
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "bafd07be0701398f9bc435f73ab05e9a7936c301" }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2" }
 
 [dev-dependencies]
 # Test-only, and it reaches no shipped build: the genesis test encodes an

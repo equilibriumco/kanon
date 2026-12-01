@@ -139,6 +139,8 @@ const ACCOUNT_VIEW: &str = "getAccountView";
 const NONCES: &str = "getAccountsNonces";
 /// The method that accepts a transaction into the mempool.
 const SEND: &str = "sendTransaction";
+/// The method that answers with the zone every signature on this chain binds to.
+const ZONE: &str = "getZoneId";
 
 /// The id every request carries, and the one every answer must carry back.
 ///
@@ -391,6 +393,39 @@ pub async fn send_transaction(
         })
 }
 
+/// The zone every signature on this chain is bound to.
+///
+/// Since LEZ v0.4.1 (#1168) each signature covers the zone it is made for, so a
+/// transaction signed for one chain is refused by another that shares its
+/// accounts. The zone is `sha256(channel id ‖ genesis hash)`: a chain recreated
+/// on the same channel is a new zone, and a signature made for the old one is
+/// refused. So it is asked for rather than configured -- a pinned value would
+/// go stale exactly when a devnet is reset, and fail as a refusal with no reason.
+///
+/// # Errors
+///
+/// [`RpcError`] when the sequencer could not be reached, or answered with
+/// something other than 32 bytes of hex.
+pub async fn zone_id(
+    client: &reqwest::Client,
+    sequencer_url: &str,
+    timeout: Duration,
+) -> Result<[u8; 32], RpcError> {
+    let result = call(client, sequencer_url, ZONE, serde_json::json!([]), timeout).await?;
+    zone_from(sequencer_url, &result)
+}
+
+/// A zone id out of a JSON-RPC result: 32 bytes as 64 hex digits.
+fn zone_from(url: &str, result: &serde_json::Value) -> Result<[u8; 32], RpcError> {
+    result
+        .as_str()
+        .and_then(crate::account_bytes)
+        .ok_or_else(|| RpcError::Malformed {
+            url: url.to_owned(),
+            detail: format!("{ZONE} returned {result}, not 32 bytes of hex"),
+        })
+}
+
 /// One JSON-RPC round trip, returning the `result` value.
 ///
 /// Every call this module makes goes through here so the envelope is validated
@@ -582,7 +617,7 @@ fn parse_answer(url: &str, body: &str) -> Result<serde_json::Value, RpcError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{account_from, balance_from, parse_answer, wire_account, RpcError};
+    use super::{account_from, balance_from, parse_answer, wire_account, zone_from, RpcError};
 
     const URL: &str = "https://testnet.lez.logos.co";
 
@@ -787,6 +822,26 @@ mod tests {
                 matches!(account_from(URL, &result), Err(RpcError::Malformed { .. })),
                 "{result}"
             );
+        }
+    }
+
+    #[test]
+    fn a_zone_is_32_bytes_of_hex_and_nothing_else() {
+        // Bytes 0 to 31 in order: an arbitrary zone, chosen so that each byte's
+        // place is checkable and nothing else is implied.
+        let hex = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+        let zone = zone_from("u", &serde_json::json!(hex)).expect("a zone");
+        assert_eq!(
+            zone,
+            std::array::from_fn(|i| u8::try_from(i).expect("below 32"))
+        );
+        for wrong in [
+            serde_json::json!(&hex[2..]),
+            serde_json::json!(format!("{hex}00")),
+            serde_json::json!(null),
+            serde_json::json!(vec![0_u8; 32]),
+        ] {
+            assert!(zone_from("u", &wrong).is_err(), "{wrong} is not a zone");
         }
     }
 }

@@ -49,12 +49,14 @@ pub const CLOCK_ACCOUNT_ID: [u8; 32] = *b"/LEZ/ClockProgramAccount/0000000";
 ///
 /// On LEZ v0.3 an account holds one shard per program, so reading the clock
 /// off chain means asking for this program's shard of that account. It is a
-/// built-in program named `clock`: `SHA-256("/LEE-BuiltinProgram/v1/AccountId"
-/// || "clock")`, pinned here as bytes and held to upstream's own derivation by
-/// `tests/clock_conformance.rs`.
+/// system program named `clock`: since LEZ v0.4.1 (#946) a system program's id
+/// is the public PDA of the system upgrader (`[0xFD; 32]`) under the seed
+/// `SHA-256("/LEE/SystemUpgrader/v1/Name" || name)`, where before it was a
+/// hash of the name alone. Pinned here as bytes and held to upstream's own
+/// derivation by `tests/clock_conformance.rs`.
 pub const CLOCK_PROGRAM_ACCOUNT_ID: [u8; 32] = [
-    0x19, 0x58, 0xA0, 0xFC, 0x62, 0x32, 0xA7, 0xC7, 0xE6, 0xDE, 0xAE, 0x1A, 0xCD, 0x8D, 0x6C, 0x42,
-    0xA3, 0x2C, 0xBE, 0x00, 0x13, 0x15, 0xD5, 0x1C, 0x18, 0x2F, 0xEE, 0x45, 0xE0, 0xB0, 0x32, 0x9C,
+    0x66, 0x65, 0xF6, 0xCE, 0x0A, 0x53, 0x69, 0xCC, 0xE2, 0xCC, 0x5A, 0x6F, 0xD7, 0x1F, 0xB0, 0x8E,
+    0x4A, 0x44, 0x04, 0xD5, 0x84, 0x20, 0xB1, 0xF8, 0x2D, 0x69, 0x0F, 0xD3, 0x43, 0xF6, 0x61, 0x47,
 ];
 
 /// Width of the clock account's data: two little-endian `u64`s, borsh-encoded.

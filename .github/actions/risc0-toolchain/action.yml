@@ -3,7 +3,7 @@
 # `rzup install` makes what it installs the default, and the risc0 crates find
 # r0vm and the guest Rust through that default in `$RISC0_HOME/settings.toml`.
 # The jobs need two versions (the `cycles` guardrail measures at 3.0.6, the
-# product's guests build at 3.0.5), and the self-hosted runners share one home
+# product's guests build at 3.1.0), and the self-hosted runners share one home
 # directory. So a shared `~/.risc0` would let one job's install switch the
 # version another job is running with, and a cycle count would be measured
 # against the wrong prover without failing.
