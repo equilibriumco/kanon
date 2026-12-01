@@ -42,6 +42,9 @@ pub enum SubmitError {
     #[error("the instruction could not be encoded: {0}")]
     InstructionMalformed(String),
 
+    /// Not constructed since LEZ v0.4.1, where any 32 bytes are a secret (see
+    /// [`signing_account`]). Kept so that a key refused again later is not an
+    /// API change, and so its code stays the one `RELAYER.md` documents.
     #[error("the signing key is not a valid key")]
     KeyInvalid,
 

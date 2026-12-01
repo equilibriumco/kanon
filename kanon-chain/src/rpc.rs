@@ -827,10 +827,14 @@ mod tests {
 
     #[test]
     fn a_zone_is_32_bytes_of_hex_and_nothing_else() {
-        let hex = "6665f6ce0a5369cce2cc5a6fd71fb08e4a4404d58420b1f82d690fd343f66147";
+        // Bytes 0 to 31 in order: an arbitrary zone, chosen so that each byte's
+        // place is checkable and nothing else is implied.
+        let hex = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
         let zone = zone_from("u", &serde_json::json!(hex)).expect("a zone");
-        assert_eq!(zone[0], 0x66);
-        assert_eq!(zone[31], 0x47);
+        assert_eq!(
+            zone,
+            std::array::from_fn(|i| u8::try_from(i).expect("below 32"))
+        );
         for wrong in [
             serde_json::json!(&hex[2..]),
             serde_json::json!(format!("{hex}00")),

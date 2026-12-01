@@ -159,4 +159,6 @@ sha2 = { version = "0.10", default-features = false }
 # repository does not call; `client` alone carries the local executor, which is
 # all `methods/tests/cost.rs` needs.
 risc0-zkvm = { version = "=3.1.0", default-features = false, features = ["client"] }
+# Behind the zkVM on purpose: `risc0-build` has no 3.1 release, 3.0.7 is its
+# newest 3.x, and it is what LEZ v0.4.1 itself pins beside `risc0-zkvm` 3.1.0.
 risc0-build = "=3.0.7"
