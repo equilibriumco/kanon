@@ -129,3 +129,34 @@ test("every verdict the module documents has a presentation", () => {
   for (const code of codes)
     assert.ok(feeds.VERDICTS[code], `no presentation for ${code}`);
 });
+
+test("the feed list is whatever Connection names, not five fixed feeds", () => {
+  // iftech/qa-audits#74: a feed registered on the program but outside the
+  // F7 five must be readable and dry-runnable.
+  const list = feeds.parseFeeds("BTC, ARB  EURC/EUR,,BTC");
+  assert.deepEqual(JSON.parse(JSON.stringify(list)), [
+    { feed: "BTC", quote: "USD" },
+    { feed: "ARB", quote: "USD" },
+    { feed: "EURC", quote: "EUR" },
+  ]);
+  assert.equal(feeds.formatFeeds(list), "BTC, ARB, EURC/EUR");
+});
+
+test("an empty feed list reads the five testnet feeds", () => {
+  for (const text of ["", "  , ", null, undefined]) {
+    assert.deepEqual(Array.from(feeds.parseFeeds(text), (f) => f.feed), ["BTC", "ETH", "SOL", "XMR", "ZEC"]);
+  }
+  assert.equal(feeds.formatFeeds(feeds.parseFeeds(feeds.DEFAULT_FEEDS)), feeds.DEFAULT_FEEDS);
+});
+
+test("a row names the quote its feed was read under", () => {
+  const status = feeds.quoted(answers.unregistered, "EUR");
+  assert.equal(feeds.row(status).pair, answers.unregistered.feed + " / EUR");
+  // The status itself is the module's answer, left as it was.
+  assert.equal(answers.unregistered.quote, undefined);
+  assert.equal(feeds.row(answers.fresh).pair, "BTC / USD");
+});
+
+test("Connection starts on the deployed testnet program", () => {
+  assert.equal(feeds.DEFAULT_PROGRAM, "b0af31cbb9a97ec6ee829fcce6da0bac1de59a6f1d503635d43524c050748d43");
+});

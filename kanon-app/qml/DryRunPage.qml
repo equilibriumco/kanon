@@ -13,17 +13,36 @@ Item {
     id: page
     required property var dashboard
     property string feed: "BTC"
+    // The quote the verified price is read in: the one Connection's list gives
+    // the feed, else the one typed after a slash, else USD.
+    property string quote: Feeds.DEFAULT_QUOTE
 
     property bool running: false
     property var result: null     // Feeds.dryRun(...) of the last answer
     property int generation: 0
+
+    function quoteOf(feed) {
+        var list = dashboard.feedList;
+        for (var i = 0; i < list.length; i++)
+            if (list[i].feed === feed)
+                return list[i].quote;
+        return Feeds.DEFAULT_QUOTE;
+    }
 
     function run() {
         generation += 1;
         var mine = generation;
         running = true;
         result = null;
-        var chosen = feedBox.currentText;
+        var typed = feedField.text.trim();
+        if (typed === "") {
+            running = false;
+            result = { outcome: "unchecked", detail: qsTr("Name a feed id to dry-run, such as BTC.") };
+            return;
+        }
+        var entry = Feeds.parseFeeds(typed)[0];
+        var chosen = entry.feed;
+        quote = typed.indexOf("/") < 0 ? quoteOf(chosen) : entry.quote;
         dashboard.gateway = gatewayField.text.trim();
         dashboard.dataService = serviceField.text.trim();
         dashboard.call("dry_run",
@@ -64,11 +83,13 @@ Item {
 
             ColumnLayout {
                 LogosText { text: qsTr("Feed"); font.pixelSize: Theme.typography.secondaryText; color: Theme.palette.textSecondary }
-                LogosComboBox {
-                    id: feedBox
+                LogosTextField {
+                    id: feedField
+                    objectName: "feedField"
                     Layout.preferredWidth: 160
-                    model: Feeds.FEEDS.map(function (f) { return f.feed; })
-                    Component.onCompleted: currentIndex = Math.max(0, model.indexOf(page.feed))
+                    // Any registered feed id, not only the ones the overview
+                    // reads; "ID/QUOTE" names the quote of one it does not.
+                    text: page.feed
                 }
             }
             ColumnLayout {
@@ -107,8 +128,8 @@ Item {
             severity: LogosNotice.Success
             title: qsTr("Would verify")
             message: page.result && page.result.outcome === "verified"
-                     ? qsTr("A pull-mode program given this payload now would accept it: %1 USD, observed %2 UTC, %3 authorised signers counted.")
-                           .arg(page.result.price).arg(page.result.observed).arg(page.result.signers)
+                     ? qsTr("A pull-mode program given this payload now would accept it: %1 %2, observed %3 UTC, %4 authorised signers counted.")
+                           .arg(page.result.price).arg(page.quote).arg(page.result.observed).arg(page.result.signers)
                      : ""
         }
 
