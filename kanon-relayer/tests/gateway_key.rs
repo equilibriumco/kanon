@@ -91,23 +91,83 @@ async fn without_its_key_the_gateway_refuses_and_the_relayer_says_403() {
 }
 
 #[tokio::test]
-async fn the_race_sends_each_gateway_its_own_key() {
-    // Two gateways, two keys, as `RedStone` hands out: each must get its own, so
-    // the one whose key is wrong fails and the other wins.
-    let wrong = fake_gateway::requiring_key("some-other-key", "wrong").await;
-    let right = fake_gateway::requiring_key(KEY, "right").await;
-    let path = key_file("race.key", KEY, 0o600);
+async fn each_gateway_is_sent_its_own_key() {
+    // Two gateways, two keys, as `RedStone` hands out. Each accepts only its
+    // own, so a regression sending one entry's key to every gateway fails one
+    // of the two fetches. The first version of this test gave both entries the
+    // same file, which such a regression passed. @diogofriggo on #144.
+    let first = fake_gateway::requiring_key("first-key", "first").await;
+    let second = fake_gateway::requiring_key("second-key", "second").await;
+    let first_file = key_file("first.key", "first-key", 0o600);
+    let second_file = key_file("second.key", "second-key", 0o600);
     let text = config(&format!(
-        r#"{{ url = "{}", api_key_file = "{path}" }}, {{ url = "{}", api_key_file = "{path}" }}"#,
-        wrong.url, right.url
+        r#"{{ url = "{}", api_key_file = "{first_file}" }}, {{ url = "{}", api_key_file = "{second_file}" }}"#,
+        first.url, second.url
     ));
     let gateways = RelayerConfig::parse(&text).unwrap().gateways().unwrap();
 
+    for (gateway, body) in gateways.iter().zip(["first", "second"]) {
+        let answered = gateway::fetch_latest(&client(), gateway, "svc", TIMEOUT)
+            .await
+            .unwrap_or_else(|error| panic!("{} was refused its own key: {error}", gateway.url));
+        assert_eq!(answered, body);
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_names_the_key_file_as_well_as_the_url() {
+    // Two keys for one URL: the error has to say which was refused, by the
+    // file's path and never the key. @diogofriggo on #144.
+    let fake = fake_gateway::requiring_key(KEY, "{}").await;
+    let good = key_file("named-good.key", KEY, 0o600);
+    let revoked = key_file("named-revoked.key", "a-revoked-key", 0o600);
+    let text = config(&format!(
+        r#"{{ url = "{url}", api_key_file = "{good}" }}, {{ url = "{url}", api_key_file = "{revoked}" }}"#,
+        url = fake.url
+    ));
+    let gateways = RelayerConfig::parse(&text).unwrap().gateways().unwrap();
+
+    let error = gateway::fetch_latest(&client(), &gateways[1], "svc", TIMEOUT)
+        .await
+        .expect_err("a key the gateway does not accept");
+    let said = error.to_string();
+    assert!(said.contains(&revoked), "{said}");
+    assert!(
+        !said.contains("a-revoked-key"),
+        "the key itself was printed: {said}"
+    );
+
     let answered = gateway::fetch_first_success(&client(), &gateways, "svc", TIMEOUT)
         .await
-        .expect("the gateway with the matching key answers");
-    assert_eq!(answered.gateway, right.url);
-    assert_eq!(answered.body, "right");
+        .expect("the good key answers");
+    assert_eq!(answered.from, gateways[0]);
+    assert!(answered.gateway.contains(&good), "{}", answered.gateway);
+}
+
+#[test]
+fn gateway_urls_match_without_case_in_the_host_or_a_trailing_slash() {
+    // What the module's dry run uses to find a configured key for the URL the
+    // mini-app's form sends. @diogofriggo on #144.
+    for (a, b) in [
+        (
+            "https://oracle-gateway.a.redstone.finance",
+            "https://oracle-gateway.a.redstone.finance/",
+        ),
+        (
+            "HTTPS://Oracle-Gateway.A.Redstone.Finance",
+            "https://oracle-gateway.a.redstone.finance",
+        ),
+        ("https://gw.example/base/", "https://gw.example/base"),
+    ] {
+        assert!(gateway::same_url(a, b), "{a} and {b}");
+    }
+    for (a, b) in [
+        ("https://gw.example", "https://gw2.example"),
+        ("https://gw.example/Base", "https://gw.example/base"),
+        ("http://gw.example", "https://gw.example"),
+    ] {
+        assert!(!gateway::same_url(a, b), "{a} and {b}");
+    }
 }
 
 #[test]

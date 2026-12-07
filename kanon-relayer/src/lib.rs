@@ -422,16 +422,75 @@ pub const INCLUSION_ALLOWANCE_MS: u64 = 30_000;
 pub const ROUND_AGE_MS: u64 = 20_000;
 
 /// The daemon, holding what an operator configured.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Relayer {
     config: RelayerConfig,
+    /// Each gateway entry's last key that read cleanly, by its position in
+    /// the configuration, for a round whose re-read fails. See
+    /// [`Self::round_gateways`].
+    last_good: std::sync::Mutex<Vec<Option<gateway::Gateway>>>,
 }
 
 impl Relayer {
     /// Takes a validated configuration.
     #[must_use]
     pub const fn new(config: RelayerConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            last_good: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    /// This round's gateways, each key read from its file again so a rotated
+    /// key is picked up without a restart.
+    ///
+    /// A re-read that fails falls back to that entry's last good key, logged at
+    /// error level. Ordinary rotation passes through states that fail to read
+    /// -- a non-atomic rewrite, a new file created 0644 and chmod'ed after --
+    /// and failing the round over them made a rotation count toward stopping
+    /// the daemon. An entry with no good key yet is left out of the round, and
+    /// only the others are asked. @diogofriggo on #144.
+    ///
+    /// The second value says whether any entry was left out, so a round with
+    /// nothing left to ask can say the keys are why.
+    fn round_gateways(&self) -> (Vec<gateway::Gateway>, bool) {
+        let entries = &self.config.data_service.gateways;
+        let mut last_good = self
+            .last_good
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        last_good.resize(entries.len(), None);
+        let mut gateways = Vec::with_capacity(entries.len());
+        let mut left_out = false;
+        for (entry, last) in entries.iter().zip(last_good.iter_mut()) {
+            match entry.read() {
+                Ok(read) => {
+                    *last = Some(read.clone());
+                    gateways.push(read);
+                }
+                Err(error) => {
+                    if let Some(previous) = last.as_ref() {
+                        tracing::error!(
+                            gateway = %entry.url(),
+                            reason = "gateway_key_unusable",
+                            detail = %error,
+                            "a gateway's key file cannot be read now; using the key last read \
+                             from it until it can"
+                        );
+                        gateways.push(previous.clone());
+                    } else {
+                        tracing::error!(
+                            gateway = %entry.url(),
+                            reason = "gateway_key_unusable",
+                            detail = %error,
+                            "a gateway's key cannot be read, so it is not asked this round"
+                        );
+                        left_out = true;
+                    }
+                }
+            }
+        }
+        (gateways, left_out)
     }
 
     /// What the operator configured.
@@ -467,24 +526,21 @@ impl Relayer {
         // parallel fetch exists to provide. Copilot on #82.
         //
         // The keys are read here, every round, as the signing key is: a rotated
-        // key is picked up without a restart. A key file that has become
-        // unreadable is the operator's to fix, not weather, so it counts toward
-        // stopping the way a refused endpoint does.
-        let mut remaining = match self.config.gateways() {
-            Ok(gateways) => gateways,
-            Err(error) => {
-                tracing::error!(
-                    reason = "gateway_key_unusable",
-                    detail = %error,
-                    "a gateway's key cannot be read, so nothing can be fetched"
-                );
-                return RoundOutcome {
-                    fetch_failed: true,
-                    verdict: Verdict::EndpointRefused,
-                    ..RoundOutcome::default()
-                };
-            }
-        };
+        // key is picked up without a restart (`round_gateways`). Only when no
+        // gateway is left to ask because no key ever read does the round count
+        // toward stopping: that is the operator's to fix, not weather.
+        let (mut remaining, left_out) = self.round_gateways();
+        if remaining.is_empty() && left_out {
+            tracing::error!(
+                reason = "gateway_key_unusable",
+                "no gateway's key can be read, so nothing can be fetched"
+            );
+            return RoundOutcome {
+                fetch_failed: true,
+                verdict: Verdict::EndpointRefused,
+                ..RoundOutcome::default()
+            };
+        }
 
         // One deadline for the whole round rather than a fresh timeout per
         // attempt. Each disqualified gateway sends the loop round again, and
@@ -671,7 +727,7 @@ impl Relayer {
                             .iter()
                             .map(|(_, error)| reject::Reason::from(error)),
                     );
-                    remaining.retain(|gateway| gateway.url != answered.gateway);
+                    remaining.retain(|gateway| *gateway != answered.from);
                 }
                 Err(error) => {
                     tracing::warn!(
@@ -688,7 +744,7 @@ impl Relayer {
                     // response must not become permanent because a different
                     // gateway was independently broken. @diogofriggo on #82.
                     unparseable = true;
-                    remaining.retain(|gateway| gateway.url != answered.gateway);
+                    remaining.retain(|gateway| *gateway != answered.from);
                 }
             }
         };

@@ -35,10 +35,13 @@ pub use kanon_chain::ApiKey;
 /// `Debug` prints no part of the key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gateway {
-    /// The gateway's base URL, which every log line names it by.
+    /// The gateway's base URL.
     pub url: String,
     /// The `x-api-key` it is sent, if any.
     pub key: Option<ApiKey>,
+    /// The file the key was read from, which is not secret: it is how a log
+    /// line tells two keys for one URL apart.
+    pub key_file: Option<String>,
 }
 
 impl Gateway {
@@ -48,8 +51,39 @@ impl Gateway {
         Self {
             url: url.into(),
             key: None,
+            key_file: None,
         }
     }
+
+    /// What every log line and error names this gateway by: its URL, and for a
+    /// keyed one the key file too. `RedStone` hands out one URL with several
+    /// keys, and "which key was refused" is the question when one is revoked.
+    /// @diogofriggo on #144.
+    #[must_use]
+    pub fn name(&self) -> String {
+        match &self.key_file {
+            Some(file) => format!("{} (key {file})", self.url),
+            None => self.url.clone(),
+        }
+    }
+}
+
+/// Whether two gateway URLs name the same gateway: the scheme and host
+/// compared without case, and a trailing `/` ignored, as a configuration and
+/// a form field may write the same gateway differently. @diogofriggo on #144.
+#[must_use]
+pub fn same_url(a: &str, b: &str) -> bool {
+    fn normal(url: &str) -> String {
+        let url = url.trim().trim_end_matches('/');
+        let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
+        let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+        format!(
+            "{}://{}{path}",
+            scheme.to_ascii_lowercase(),
+            host.to_ascii_lowercase()
+        )
+    }
+    normal(a) == normal(b)
 }
 
 /// Why a fetch did not produce a body.
@@ -100,14 +134,14 @@ pub async fn fetch_latest(
         .send()
         .await
         .map_err(|source| FetchError::Transport {
-            gateway: gateway.url.clone(),
+            gateway: gateway.name(),
             source,
         })?;
 
     let status = response.status();
     if !status.is_success() {
         return Err(FetchError::Status {
-            gateway: gateway.url.clone(),
+            gateway: gateway.name(),
             status: status.as_u16(),
         });
     }
@@ -116,7 +150,7 @@ pub async fn fetch_latest(
         .text()
         .await
         .map_err(|source| FetchError::Transport {
-            gateway: gateway.url.clone(),
+            gateway: gateway.name(),
             source,
         })
 }
@@ -151,8 +185,13 @@ pub struct RoundFailed {
 /// Which gateway answered, and what it said.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answered {
-    /// The gateway that won, for the log line an operator reads.
+    /// The gateway that won, by [`Gateway::name`], for the log line an
+    /// operator reads.
     pub gateway: String,
+    /// The entry that won, so the caller can drop exactly that one when its
+    /// body proves useless. By URL alone, two keys for one gateway were dropped
+    /// together and the second key never tried. @diogofriggo on #144.
+    pub from: Gateway,
     /// Its response body, for [`parse_latest`].
     pub body: String,
 }
@@ -206,7 +245,8 @@ pub async fn fetch_first_success(
             let outcome = fetch_latest(&client, &gateway, &data_service, timeout)
                 .await
                 .map(|body| Answered {
-                    gateway: gateway.url.clone(),
+                    gateway: gateway.name(),
+                    from: gateway.clone(),
                     body,
                 });
             (gateway.url, outcome)

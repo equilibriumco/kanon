@@ -94,6 +94,26 @@ pub async fn requiring_key(key: &'static str, body: &'static str) -> FakeGateway
     .await
 }
 
+/// A gateway with a body per `x-api-key`, answering 403 to any other key or
+/// none, as `RedStone`'s does.
+pub async fn by_key(answers: &'static [(&'static str, &'static str)]) -> FakeGateway {
+    spawn_seeing(move |_, request| {
+        let sent = request.lines().find_map(|line| {
+            line.split_once(':')
+                .filter(|(name, _)| name.eq_ignore_ascii_case("x-api-key"))
+                .map(|(_, value)| value.trim().to_owned())
+        });
+        match answers
+            .iter()
+            .find(|(key, _)| Some(*key) == sent.as_deref())
+        {
+            Some((_, body)) => (200, (*body).to_owned(), Duration::ZERO),
+            None => (403, "Forbidden".to_owned(), Duration::ZERO),
+        }
+    })
+    .await
+}
+
 /// A listener whose answer is decided per request by `decide`.
 async fn spawn<F>(decide: F) -> FakeGateway
 where
