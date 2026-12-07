@@ -207,7 +207,9 @@ feature does both halves, as `examples/read-a-price` does:
 ```rust
 use kanon_sdk::payload;
 
-let body = http_get(&payload::latest_url(gateway, "redstone-primary-prod"))?;
+let key = kanon_chain::api_key_from_file(key_file)?;   // RedStone's gateways want one
+let request = client.get(payload::latest_url(gateway, "redstone-primary-prod"));
+let body = kanon_chain::authorise(request, Some(&key)).send().await?.text().await?;
 let served = payload::parse_latest(&body, |id| id == "BTC", |_| 8)?;
 let packages = served.kept.get("BTC").ok_or("no usable package for BTC")?;
 let bytes = payload::payload(packages);   // the instruction's payload
@@ -215,8 +217,9 @@ let bytes = payload::payload(packages);   // the instruction's payload
 
 Send the transaction promptly: its timestamp window is the payload's age
 inside the feed's `max_age_ms`, and one that lands outside it executes nothing
-(*Known issues*, 3). RedStone's gateways may require an API key, which is
-arranged with RedStone.
+(*Known issues*, 3). RedStone's gateways answer 403 without an API key, which
+RedStone issues; `KANON_GATEWAY_KEY_FILE` names it for `read-a-price` and the
+`kanon` commands.
 
 **Privacy caveat: the gateway sees the fetcher.** Fetching from a gateway at
 read time reveals the fetcher's IP address to the gateway's operator, along
