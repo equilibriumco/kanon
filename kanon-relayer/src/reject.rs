@@ -39,6 +39,16 @@ pub enum Reason {
     /// non-success status into one transient reason means a mistyped gateway is
     /// treated as weather and may never page anyone.
     GatewayRefused,
+    /// A gateway refused with a 4xx that may be the provider's rather than this
+    /// daemon's: a 403 from a bot challenge or a provider-wide block, a 404
+    /// during a path change. Retried at the back-off ceiling and logged as an
+    /// error, so it alerts without ending the run (R.4: a temporary upstream
+    /// error leaves the daemon able to push again once upstream recovers).
+    ///
+    /// Separated from [`Self::GatewayRefused`], which since gateways need a key
+    /// is the 401 alone: a missing or wrong key, which no wait clears.
+    /// iftech/qa-audits#70.
+    GatewayDenied,
     /// A gateway did not answer within the configured timeout.
     ///
     /// The timeout spans the whole request, connection included, so this does not
@@ -74,6 +84,7 @@ impl Reason {
             Self::GatewayUnreachable => "gateway_unreachable",
             Self::GatewayRejected => "gateway_rejected",
             Self::GatewayRefused => "gateway_refused",
+            Self::GatewayDenied => "gateway_denied",
             Self::GatewayTimeout => "gateway_timeout",
             Self::FetchInternal => "fetch_internal",
             Self::PackageSignatureMalformed => "package_signature_malformed",
@@ -92,7 +103,10 @@ impl Reason {
     #[must_use]
     pub const fn is_transient(self) -> bool {
         match self {
-            Self::GatewayUnreachable | Self::GatewayRejected | Self::GatewayTimeout => true,
+            Self::GatewayUnreachable
+            | Self::GatewayRejected
+            | Self::GatewayDenied
+            | Self::GatewayTimeout => true,
             Self::GatewayRefused
             | Self::FetchInternal
             | Self::PackageSignatureMalformed
@@ -156,9 +170,15 @@ const fn classify_status(status: u16) -> Reason {
     match status {
         // "not now" rather than "not ever": exactly what a back-off is for.
         408 | 429 => Reason::GatewayRejected,
-        // The rest of 4xx is this daemon asking for something that does not exist
-        // or is not allowed, which no amount of retrying changes.
-        400..=499 => Reason::GatewayRefused,
+        // Unauthenticated: the key is missing or wrong. RedStone's gateways
+        // answer it to a request without a valid `x-api-key`, and only the
+        // operator can fix that, so it is the refusal worth stopping for.
+        401 => Reason::GatewayRefused,
+        // The rest of 4xx may be this daemon's mistake or the provider's
+        // passing state -- a 403 from a bot challenge, a 404 mid-migration --
+        // and from here the two look alike. Backed off and alerted on rather
+        // than stopped, so the daemon is still there when the gateway recovers.
+        400..=499 => Reason::GatewayDenied,
         // A server having a bad day.
         500..=599 => Reason::GatewayRejected,
         // 1xx and 3xx reach here too, because `fetch_latest` raises `Status` on
@@ -215,13 +235,39 @@ pub fn log_rejections(gateway: &str, rejections: &[(String, PackageError)]) {
 pub fn log_fetch_failures(round: &RoundFailed) {
     for error in &round.failures {
         let reason = Reason::from(error);
-        tracing::warn!(
-            gateway = %error.gateway(),
-            reason = reason.code(),
-            transient = reason.is_transient(),
-            detail = %error,
-            "a gateway did not answer"
-        );
+        let unkeyed = matches!(error, FetchError::Status { keyed: false, .. });
+        if reason == Reason::GatewayDenied && unkeyed {
+            // The likeliest cause has a name: RedStone's gateways answer 403 to a
+            // request without a key. Retried all the same, since an open gateway
+            // behind a WAF answers the same, but the line says what to fix.
+            tracing::error!(
+                gateway = %error.gateway(),
+                reason = reason.code(),
+                transient = reason.is_transient(),
+                detail = %error,
+                "a gateway refused a request that carried no API key; RedStone's \
+                 gateways need one: give this gateway an api_key_file"
+            );
+        } else if reason == Reason::GatewayDenied {
+            // An error, not a warning: retried like weather, but somebody should
+            // look, because it may be the configuration rather than the provider.
+            tracing::error!(
+                gateway = %error.gateway(),
+                reason = reason.code(),
+                transient = reason.is_transient(),
+                detail = %error,
+                "a gateway refused the request; retrying at the back-off, but check \
+                 the URL and the key if it persists"
+            );
+        } else {
+            tracing::warn!(
+                gateway = %error.gateway(),
+                reason = reason.code(),
+                transient = reason.is_transient(),
+                detail = %error,
+                "a gateway did not answer"
+            );
+        }
     }
     if !round.failures.is_empty() {
         tracing::error!(

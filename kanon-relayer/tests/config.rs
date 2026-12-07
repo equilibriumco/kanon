@@ -450,3 +450,36 @@ fn the_worst_price_age_counts_the_rounds_age_and_whole_polls() {
     // A heartbeat shorter than the round's age is still one poll away at best.
     assert_eq!(with(10_000, Some(5_000)), 25_000);
 }
+
+#[test]
+fn a_data_service_that_names_none_is_redstone_primary_prod() {
+    // F8: "configurable `dataServiceId` (default `redstone-primary-prod`)". A
+    // configuration that gives only its gateways fetches the default.
+    let text = valid().replace("name = \"redstone-primary-prod\"\n", "");
+    assert!(!text.contains("name ="), "the name line is gone");
+    let config = RelayerConfig::parse(&text).expect("a data service without a name is valid");
+    assert_eq!(config.data_service.name, "redstone-primary-prod");
+    assert_eq!(kanon_relayer::DEFAULT_DATA_SERVICE, "redstone-primary-prod");
+}
+
+#[test]
+fn a_feeds_own_heartbeat_shorter_than_the_poll_is_refused() {
+    let text = valid().replace("deviation_bps = 50", "deviation_bps = 50\npoll_ms = 60000")
+        + "heartbeat_ms = 30000\n";
+    assert_eq!(
+        RelayerConfig::parse(&text),
+        Err(ConfigError::PollOutlastsHeartbeat {
+            poll_ms: 60_000,
+            heartbeat_ms: 30_000
+        })
+    );
+}
+
+#[test]
+fn a_feeds_own_deviation_is_held_to_the_same_range() {
+    let text = valid() + "deviation_bps = 10000\n";
+    assert_eq!(
+        RelayerConfig::parse(&text),
+        Err(ConfigError::DeviationOutOfRange(10_000))
+    );
+}

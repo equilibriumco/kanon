@@ -200,8 +200,11 @@ pub enum ConfigError {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DataService {
-    /// The `RedStone` data service, e.g. `redstone-primary-prod`. Named rather than
-    /// assumed because `FEEDS.md` records the roster as a property of the service.
+    /// The `RedStone` data service. Defaults to [`DEFAULT_DATA_SERVICE`], the
+    /// one F8 names and the one `FEEDS.md` records the roster for. Configurable
+    /// because the roster is a property of the service: a different service
+    /// needs its own roster registered, and the default covers only this one.
+    #[serde(default = "default_data_service")]
     pub name: String,
     /// Every gateway that serves `name`. Queried in parallel with first success
     /// taken (M4-03), so this is a redundancy list and not a fallback order.
@@ -275,6 +278,14 @@ impl GatewayEntry {
 }
 
 /// What `redstone-primary-prod` publishes at, and what `FEEDS.md` records.
+/// The data service a configuration that names none fetches: `RedStone`'s
+/// primary production service, F8's default.
+pub const DEFAULT_DATA_SERVICE: &str = "redstone-primary-prod";
+
+fn default_data_service() -> String {
+    DEFAULT_DATA_SERVICE.to_owned()
+}
+
 const fn default_decimals() -> u8 {
     8
 }
@@ -436,6 +447,17 @@ pub struct Feed {
     /// exponent, and the verifier's `FeedConfig` carries one each.
     #[serde(default)]
     pub decimals: Option<u8>,
+    /// This feed's heartbeat, when it differs from `[triggers]`'s.
+    ///
+    /// Per feed because F8 asks for triggers per feed: a feed registered with a
+    /// shorter window, or one consumers want fresher, needs publishing more
+    /// often than the rest. See [`RelayerConfig::heartbeat_ms_for`].
+    #[serde(default)]
+    pub heartbeat_ms: Option<u64>,
+    /// This feed's deviation threshold, when it differs from `[triggers]`'s. A
+    /// volatile feed may want a wider one, a stable one a narrower one.
+    #[serde(default)]
+    pub deviation_bps: Option<u32>,
 }
 
 /// An operator's whole configuration, validated.
@@ -571,7 +593,31 @@ impl RelayerConfig {
     pub fn poll_ms(&self) -> u64 {
         self.triggers
             .poll_ms
-            .unwrap_or_else(|| (self.triggers.heartbeat_ms / 4).max(1))
+            .unwrap_or_else(|| (self.shortest_heartbeat_ms() / 4).max(1))
+    }
+
+    /// The shortest heartbeat any feed runs on: `[triggers]`'s, or a feed's own
+    /// when it is shorter. One loop polls every feed, so a derived poll follows
+    /// the feed that needs looking at most often.
+    #[must_use]
+    pub fn shortest_heartbeat_ms(&self) -> u64 {
+        self.feeds
+            .iter()
+            .filter_map(|feed| feed.heartbeat_ms)
+            .fold(self.triggers.heartbeat_ms, u64::min)
+    }
+
+    /// `feed`'s heartbeat: its own when it sets one, `[triggers]`'s otherwise.
+    #[must_use]
+    pub fn heartbeat_ms_for(&self, feed: &Feed) -> u64 {
+        feed.heartbeat_ms.unwrap_or(self.triggers.heartbeat_ms)
+    }
+
+    /// `feed`'s deviation threshold: its own when it sets one, `[triggers]`'s
+    /// otherwise.
+    #[must_use]
+    pub fn deviation_bps_for(&self, feed: &Feed) -> u32 {
+        feed.deviation_bps.unwrap_or(self.triggers.deviation_bps)
     }
 
     /// The oldest a published price gets before its replacement is sent, when no
@@ -586,10 +632,18 @@ impl RelayerConfig {
     /// least one poll plus the round age. @diogofriggo on #120.
     #[must_use]
     pub fn worst_price_age_ms(&self, round_age_ms: u64) -> u64 {
+        self.worst_age_at(self.triggers.heartbeat_ms, round_age_ms)
+    }
+
+    /// As [`Self::worst_price_age_ms`], for `feed`'s own heartbeat.
+    #[must_use]
+    pub fn worst_price_age_ms_for(&self, feed: &Feed, round_age_ms: u64) -> u64 {
+        self.worst_age_at(self.heartbeat_ms_for(feed), round_age_ms)
+    }
+
+    fn worst_age_at(&self, heartbeat_ms: u64, round_age_ms: u64) -> u64 {
         let poll = self.poll_ms().max(1);
-        let polls = self
-            .triggers
-            .heartbeat_ms
+        let polls = heartbeat_ms
             .saturating_sub(round_age_ms)
             .div_ceil(poll)
             .max(1);
@@ -799,6 +853,24 @@ impl RelayerConfig {
             return Err(ConfigError::DeviationOutOfRange(
                 self.triggers.deviation_bps,
             ));
+        }
+        // A feed's own triggers are held to the rules `[triggers]`'s are. The
+        // poll is one for every feed, so it has to fit inside each heartbeat.
+        for feed in &self.feeds {
+            let heartbeat_ms = self.heartbeat_ms_for(feed);
+            if heartbeat_ms == 0 {
+                return Err(ConfigError::ZeroHeartbeat);
+            }
+            if self.poll_ms() > heartbeat_ms {
+                return Err(ConfigError::PollOutlastsHeartbeat {
+                    poll_ms: self.poll_ms(),
+                    heartbeat_ms,
+                });
+            }
+            let deviation_bps = self.deviation_bps_for(feed);
+            if deviation_bps == 0 || deviation_bps >= 10_000 {
+                return Err(ConfigError::DeviationOutOfRange(deviation_bps));
+            }
         }
 
         Ok(())

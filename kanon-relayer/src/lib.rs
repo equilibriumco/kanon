@@ -52,7 +52,7 @@ pub use kanon_chain::{account_bytes, RpcError};
 /// wrapper rather than the relayer inside it.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub use config::{ConfigError, GatewayEntry, KeyedGateway, RelayerConfig};
+pub use config::{ConfigError, GatewayEntry, KeyedGateway, RelayerConfig, DEFAULT_DATA_SERVICE};
 pub use gateway::{
     Answered, FetchError, Gateway, PackageError, Reconstructed, RoundFailed, SignedPackage,
 };
@@ -719,7 +719,6 @@ impl Relayer {
             // exists to refuse.
             return outcome;
         };
-        let triggers = triggers::Triggers::new(&self.config);
 
         // One nonce read for the whole round, incremented locally as submissions
         // are accepted. Read per feed, two feeds due in the same round collide:
@@ -797,7 +796,8 @@ impl Relayer {
                     continue;
                 }
             };
-            let decision = triggers.decide(published, candidate, now_ms);
+            let decision = triggers::Triggers::for_feed(&self.config, feed)
+                .decide(published, candidate, now_ms);
 
             if !decision.submits() {
                 tracing::info!(
@@ -831,7 +831,7 @@ impl Relayer {
                         .registration(client, program, &feed_id, round_deadline)
                         .await
                     {
-                        self.check_window(&feed.id, &registration);
+                        self.check_window(feed, &registration);
                     }
                     tracing::info!(
                         feed = %feed.id,
@@ -888,7 +888,7 @@ impl Relayer {
                 }
             };
 
-            self.check_window(&feed.id, &registration);
+            self.check_window(feed, &registration);
 
             // Only the roster's packages are sent. The program refuses a whole
             // payload over one stranger, and v0.3 charges for the refusal, so a
@@ -1228,18 +1228,18 @@ impl Relayer {
     /// age out between publications, and consumers refuse it as stale for part
     /// of every heartbeat while nothing else looks wrong. Said, not refused:
     /// submitting late is still better than not at all. @diogofriggo on #105.
-    fn check_window(&self, feed: &str, registration: &aggregator_program::FeedAccount) {
+    fn check_window(&self, feed: &config::Feed, registration: &aggregator_program::FeedAccount) {
         // The oldest the price gets before its replacement lands: the heartbeat
         // as the relayer can keep it, polling rather than watching, from a price
         // already a round's age old when it was published, plus the time the
         // replacement takes to land. Checked against the bare heartbeat, a poll
         // that does not divide it published stale every cycle with nothing
         // said; without the round's age, the check was optimistic by it.
-        let heartbeat_ms = self.config.triggers.heartbeat_ms;
-        let worst_age_ms = self.config.worst_price_age_ms(ROUND_AGE_MS);
+        let heartbeat_ms = self.config.heartbeat_ms_for(feed);
+        let worst_age_ms = self.config.worst_price_age_ms_for(feed, ROUND_AGE_MS);
         if worst_age_ms.saturating_add(INCLUSION_ALLOWANCE_MS) > registration.max_age_ms {
             tracing::warn!(
-                feed = %feed,
+                feed = %feed.id,
                 heartbeat_ms,
                 poll_ms = self.config.poll_ms(),
                 round_age_ms = ROUND_AGE_MS,
