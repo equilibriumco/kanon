@@ -158,6 +158,9 @@ fn gateway_urls_match_without_case_in_the_host_or_a_trailing_slash() {
             "https://oracle-gateway.a.redstone.finance",
         ),
         ("https://gw.example/base/", "https://gw.example/base"),
+        // A default port written out is the same gateway. @diogofriggo on #144.
+        ("https://gw.example:443", "https://gw.example"),
+        ("http://gw.example:80/base", "http://gw.example/base/"),
     ] {
         assert!(gateway::same_url(a, b), "{a} and {b}");
     }
@@ -165,6 +168,8 @@ fn gateway_urls_match_without_case_in_the_host_or_a_trailing_slash() {
         ("https://gw.example", "https://gw2.example"),
         ("https://gw.example/Base", "https://gw.example/base"),
         ("http://gw.example", "https://gw.example"),
+        ("https://gw.example:8443", "https://gw.example"),
+        ("http://gw.example:443", "http://gw.example"),
     ] {
         assert!(!gateway::same_url(a, b), "{a} and {b}");
     }

@@ -69,18 +69,29 @@ impl Gateway {
 }
 
 /// Whether two gateway URLs name the same gateway: the scheme and host
-/// compared without case, and a trailing `/` ignored, as a configuration and
-/// a form field may write the same gateway differently. @diogofriggo on #144.
+/// compared without case, a default port written out ignored, and a trailing
+/// `/` ignored, as a configuration and a form field may write the same gateway
+/// differently. The path stays case-sensitive. @diogofriggo on #144, twice.
 #[must_use]
 pub fn same_url(a: &str, b: &str) -> bool {
     fn normal(url: &str) -> String {
-        let url = url.trim().trim_end_matches('/');
-        let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
-        let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-        format!(
-            "{}://{}{path}",
-            scheme.to_ascii_lowercase(),
-            host.to_ascii_lowercase()
+        let url = url.trim();
+        // Parsed, so the host's case and a default port are the URL standard's
+        // business; anything that does not parse is compared as written.
+        reqwest::Url::parse(url).map_or_else(
+            |_| url.trim_end_matches('/').to_owned(),
+            |parsed| {
+                format!(
+                    "{}://{}:{}{}?{}",
+                    parsed.scheme(),
+                    parsed.host_str().unwrap_or_default(),
+                    parsed
+                        .port_or_known_default()
+                        .map_or_else(String::new, |port| port.to_string()),
+                    parsed.path().trim_end_matches('/'),
+                    parsed.query().unwrap_or_default()
+                )
+            },
         )
     }
     normal(a) == normal(b)
