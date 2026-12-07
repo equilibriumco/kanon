@@ -102,11 +102,18 @@ impl KanonRelayer {
     /// A relayer that stopped itself -- its gateways refused, or it could not run
     /// -- leaves its thread finished but not joined. Without this, `start` would
     /// refuse forever with "already running" for a relayer that is not.
+    ///
+    /// A loop that has reported itself stopped counts as ended too, though its
+    /// thread may still be dropping its runtime: the report comes first, so a
+    /// `start` sent on the `stopped` event could land in between and be refused
+    /// for a relayer that had already said it was gone. Joining such a thread
+    /// waits only for that drop.
     fn reap(&mut self) {
+        let ended = !self.shared().running;
         if self
             .running
             .as_ref()
-            .is_some_and(|running| running.thread.is_finished())
+            .is_some_and(|running| ended || running.thread.is_finished())
         {
             if let Some(running) = self.running.take() {
                 let _ = running.thread.join();
