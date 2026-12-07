@@ -121,7 +121,7 @@ fn main() -> ExitCode {
     // every gateway refused for a reason no retry can change, which `RELAYER.md`
     // correctly calls a configuration error -- and it was reported as
     // `FAILURE`, the code the same document tells a supervisor to restart on.
-    // The supervisor would walk it into the same 403, three rounds later,
+    // The supervisor would walk it into the same 403, a heartbeat later,
     // forever: the crash loop `REFUSALS_BEFORE_STOPPING` exists to avoid,
     // arrived at more slowly.
     //

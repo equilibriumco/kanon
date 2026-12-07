@@ -201,7 +201,7 @@ pub struct RunOutcome {
     /// generic failure. The two are not alike to a supervisor: a daemon that fell
     /// out of its loop should be restarted, and a daemon that concluded its
     /// gateway URLs are wrong should not -- restarting walks it into the same
-    /// refusal, three rounds later, forever. @diogofriggo on #83, where the
+    /// refusal, a heartbeat later, forever. @diogofriggo on #83, where the
     /// operator documentation described this condition as a configuration error
     /// while the process reported the restart-me code.
     pub endpoints_refused: bool,
@@ -253,6 +253,11 @@ fn address_hex(address: &[u8; 20]) -> String {
 fn remaining(deadline: tokio::time::Instant) -> Option<std::time::Duration> {
     let left = deadline.saturating_duration_since(tokio::time::Instant::now());
     (!left.is_zero()).then_some(left)
+}
+
+/// `duration` in whole milliseconds, for a log field.
+fn millis(duration: std::time::Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// What the round knows about the signer.
@@ -392,10 +397,12 @@ const CHAIN_PHASE_SHARE: u32 = 4;
 /// 403, and prices would stop -- the outcome the forever-retry was rejected for,
 /// arrived at from the other side. @diogofriggo on #82.
 ///
-/// Three rounds rather than a longer count because the back-off doubles between
-/// them: three spans a real interval rather than three attempts in quick
-/// succession, so a provider-wide blip has time to clear while a wrong URL still
-/// surfaces within a few minutes of a heartbeat.
+/// A count alone does not span any real time, though. The derived back-off
+/// starts at a fortieth of the poll and is capped at a quarter of it, so on a
+/// 60 s heartbeat three refused rounds take about a second, and a challenge on
+/// every gateway stopped the daemon almost at once. @diogofriggo on #145. So
+/// the refusals must also have lasted [`Relayer::refusal_window`], one
+/// heartbeat, before the daemon stops: see there.
 const REFUSALS_BEFORE_STOPPING: u32 = 3;
 
 /// What a submission is allowed for getting from due to in a block, against a
@@ -1397,6 +1404,23 @@ impl Relayer {
             .map_err(|error| PublishedError::Undecodable(error.to_string()))
     }
 
+    /// How long every gateway must keep refusing before the daemon stops: the
+    /// shortest heartbeat, as well as [`REFUSALS_BEFORE_STOPPING`] rounds.
+    ///
+    /// The heartbeat because it is the operator's own figure for how long a feed
+    /// may go without a submission. A challenge, a WAF rule or a path change that
+    /// clears inside it costs at most one late heartbeat, which retrying already
+    /// accepts, and the daemon is still running when it clears (R.4,
+    /// iftech/qa-audits#70). One that outlasts it has already made a feed late,
+    /// and a key the gateway will never accept surfaces within a heartbeat of
+    /// starting: a minute on the shipped example, fifteen on F7's. Not the poll,
+    /// which at a quarter of the heartbeat is shorter than a provider's challenge
+    /// is likely to be. @diogofriggo on #145.
+    #[must_use]
+    pub fn refusal_window(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.config.shortest_heartbeat_ms())
+    }
+
     /// Runs until `shutdown` resolves.
     ///
     /// The tick interval is the heartbeat, because the heartbeat is the longest a
@@ -1435,6 +1459,10 @@ impl Relayer {
     {
         let mut ticks = 0_u64;
         let mut refused_in_a_row = 0_u32;
+        // When the current run of refused rounds began, so the stop can wait for
+        // it to outlast `refusal_window` as well as `REFUSALS_BEFORE_STOPPING`.
+        let mut refused_since: Option<tokio::time::Instant> = None;
+        let refusal_window = self.refusal_window();
         let mut streak = retry::Streak::new();
         let backoff = retry::Backoff::new(&self.config);
         let mut jitter = retry::Jitter::from_process_entropy();
@@ -1579,24 +1607,34 @@ impl Relayer {
                         // both encoded which verdicts are worth stopping for, and
                         // nothing kept the two in agreement -- @diogofriggo on
                         // #82. There is one now, and it is the method.
-                        refused_in_a_row = if outcome.verdict.is_transient() {
-                            0
+                        if outcome.verdict.is_transient() {
+                            refused_in_a_row = 0;
+                            refused_since = None;
                         } else {
-                            refused_in_a_row.saturating_add(1)
-                        };
+                            refused_in_a_row = refused_in_a_row.saturating_add(1);
+                            refused_since.get_or_insert(fired_at);
+                        }
+                        let refused_for = refused_since.map_or(
+                            std::time::Duration::ZERO,
+                            |since| tokio::time::Instant::now().duration_since(since),
+                        );
 
                         // Decided before anything is logged, because the log is an
                         // interface. The previous order emitted a populated
                         // `retry_in_ms` and *then* stopped, so anything reading
                         // that field -- a dashboard, or a human at 3am -- was told
                         // about a retry that never happened. @diogofriggo on #82.
-                        if refused_in_a_row >= REFUSALS_BEFORE_STOPPING {
+                        if refused_in_a_row >= REFUSALS_BEFORE_STOPPING
+                            && refused_for >= refusal_window
+                        {
                             tracing::error!(
                                 tick = ticks,
                                 reason = "round_permanently_failing",
                                 refused_in_a_row,
+                                refused_for_ms = millis(refused_for),
                                 "every gateway refused for a reason no retry can clear, \
-                                 {REFUSALS_BEFORE_STOPPING} rounds running; stopping"
+                                 for at least a heartbeat and {REFUSALS_BEFORE_STOPPING} \
+                                 rounds running; stopping"
                             );
                             return RunOutcome {
                                 ticks,
@@ -1612,6 +1650,7 @@ impl Relayer {
                             failures,
                             verdict = outcome.verdict.code(),
                             refused_in_a_row,
+                            refused_for_ms = millis(refused_for),
                             assessed = outcome.assessed,
                             retry_in_ms = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
                             "the round produced nothing; backing off before the next attempt"
@@ -1621,6 +1660,7 @@ impl Relayer {
                         // R4's actual requirement: one good round and the daemon is
                         // back where it started. The streak was cleared above.
                         refused_in_a_row = 0;
+                        refused_since = None;
                         // Anchored to the deadline that fired, not to now. Adding
                         // the heartbeat to the *completion* folds every round's
                         // own duration into the interval, so a 200 ms round on a

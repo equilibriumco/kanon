@@ -775,8 +775,11 @@ async fn a_failure_no_retry_can_clear_stops_the_daemon() {
         "the run must say *why* it ended, so `main` can report a refusal as its \
          own exit code rather than as the restart-me one"
     );
+    // A heartbeat's worth of back-off and no more: 300 ms here, whose derived
+    // back-off (7 ms doubling to 75 ms) fits about eight rounds. The
+    // `!stopped_on_request` above is what says it did not retry forever.
     assert!(
-        refusing.served() < 8,
+        refusing.served() < 20,
         "it kept retrying a permanent failure: {} requests",
         refusing.served()
     );
@@ -929,5 +932,77 @@ async fn a_key_the_gateway_refuses_with_403_stops_the_daemon() {
         outcome.failures >= 3,
         "stopped after {} rounds",
         outcome.failures
+    );
+}
+
+/// A heartbeat long enough to hold many back-off rounds, with a back-off short
+/// enough to fit them: the shape the refusal window is about.
+fn fast_backoff_config(gateway: &str, heartbeat_ms: u64, sequencer: &str) -> RelayerConfig {
+    timed_config(
+        &[gateway.to_owned()],
+        heartbeat_ms,
+        Some((200, 10, 50)),
+        sequencer,
+    )
+}
+
+#[tokio::test]
+async fn a_403_that_lasts_more_than_three_rounds_but_less_than_a_heartbeat_is_outlasted() {
+    // With the derived back-off, three refused rounds take about a second (a
+    // 60 s heartbeat polls every 15 s and backs off from 375 ms to 3.75 s), so
+    // a WAF or Cloudflare challenge on every gateway stopped the daemon almost
+    // at once: R.4 undone from the 403 side. Ten refused rounds here, all well
+    // inside the heartbeat, and the daemon must still be there when the
+    // gateway answers again. @diogofriggo on #145.
+    let chain = fake_sequencer::at(1_800_000_000_000).await;
+    let blip = fake_gateway::refusing_then_recovering(10, 403, SERVED).await;
+    let relayer = Relayer::new(fast_backoff_config(&blip.url, 3_000, &chain.url));
+
+    let outcome = relayer
+        .run(async { tokio::time::sleep(Duration::from_millis(2_000)).await })
+        .await;
+
+    assert!(
+        blip.served() > 10,
+        "the gateway was asked {} times, so the recovery was never reached",
+        blip.served()
+    );
+    assert!(
+        outcome.stopped_on_request && !outcome.endpoints_refused,
+        "ten quick 403 rounds ended the run inside one heartbeat"
+    );
+    assert_eq!(
+        outcome.failures, 0,
+        "the streak should have cleared when the gateway came back"
+    );
+}
+
+#[tokio::test]
+async fn a_refusal_stops_the_daemon_only_once_it_has_lasted_a_heartbeat() {
+    // The other half: a key the gateway will never accept still stops the
+    // daemon, but not before every gateway has refused for a whole heartbeat,
+    // however many rounds the back-off fits into it.
+    let chain = fake_sequencer::at(1_800_000_000_000).await;
+    let refusing = fake_gateway::fixed(403, "Forbidden", Duration::ZERO).await;
+    let relayer = Relayer::new(fast_backoff_config(&refusing.url, 1_000, &chain.url));
+
+    let started = std::time::Instant::now();
+    let outcome = relayer
+        .run(async { tokio::time::sleep(Duration::from_secs(5)).await })
+        .await;
+    let lasted = started.elapsed();
+
+    assert!(
+        !outcome.stopped_on_request && outcome.endpoints_refused,
+        "a 403 on every round for longer than a heartbeat should end the run"
+    );
+    assert!(
+        lasted >= Duration::from_millis(1_000),
+        "stopped after {lasted:?}, inside the 1 s heartbeat"
+    );
+    assert!(
+        refusing.served() > 3,
+        "only {} rounds: the back-off should fit many into a heartbeat",
+        refusing.served()
     );
 }

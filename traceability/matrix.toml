@@ -578,8 +578,10 @@ verified_by = [
   "test:a_round_that_could_outlast_its_heartbeat_is_refused_even_when_each_half_fits",
   "test:when_every_gateway_fails_each_failure_is_reported",
   "test:after_an_outage_the_daemon_pushes_again",
+  "test:a_403_that_lasts_more_than_three_rounds_but_less_than_a_heartbeat_is_outlasted",
+  "test:a_refusal_stops_the_daemon_only_once_it_has_lasted_a_heartbeat",
 ]
-note = "The daemon's back-off is exponential, jittered downward by up to a quarter so a fleet does not retry in lockstep, and capped so the timeout and the ceiling together fit inside a round; a round that assessed a feed clears the streak. The daemon holds nothing worth saving: what is published is read back from the chain, and a restart starts with an immediate round and a fresh streak. `after_an_outage_the_daemon_pushes_again` takes a gateway down for two requests and back up, with a signer configured, and asserts a transaction reaches the sequencer afterwards and none while it was down. Only three consecutive rounds of endpoints refusing permanently end the run (exit 3); weather and unusable data never do."
+note = "The daemon's back-off is exponential, jittered downward by up to a quarter so a fleet does not retry in lockstep, and capped so the timeout and the ceiling together fit inside a round; a round that assessed a feed clears the streak. The daemon holds nothing worth saving: what is published is read back from the chain, and a restart starts with an immediate round and a fresh streak. `after_an_outage_the_daemon_pushes_again` takes a gateway down for two requests and back up, with a signer configured, and asserts a transaction reaches the sequencer afterwards and none while it was down. Only endpoints refusing permanently for at least a heartbeat and three consecutive rounds end the run (exit 3), so a challenge that clears inside a heartbeat is outlasted; weather and unusable data never do."
 
 # -------------------------------------------------------------------- Performance
 

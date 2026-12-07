@@ -69,7 +69,7 @@ shared an operator, a DNS zone and by all appearances a WAF -- and RedStone
 retired both at once in November 2026 (`FEEDS.md`, *Gateways*), which is the
 point made for us. A bot challenge, an expired certificate, a routing change or
 a revoked key reaches both at once. Treat them as one endpoint with two
-addresses when reasoning about availability; it is also why the daemon needs three consecutive
+addresses when reasoning about availability; it is also why the daemon needs a heartbeat of
 refusing rounds before it concludes the configuration is wrong rather than one
 (see `RELAYER.md`).
 
