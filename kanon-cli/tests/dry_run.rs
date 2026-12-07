@@ -746,3 +746,34 @@ fn a_consumers_roster_keeps_the_registered_scale() {
     let replaced = kanon(&args);
     assert_eq!(code(&replaced), 0, "stderr: {}", stderr(&replaced));
 }
+
+#[test]
+fn an_exported_gateway_that_is_not_utf8_is_refused_rather_than_ignored() {
+    // Read by hand, a non-UTF-8 value was treated as unset, where clap's `env`
+    // refused it: the run went on to "no payload" with the variable's real
+    // problem unsaid. @diogofriggo on #144.
+    use std::os::unix::ffi::OsStrExt as _;
+    let chain = chain_with(&ROSTER, 3, CAPTURED_AT_MS);
+    for name in ["KANON_GATEWAY", "KANON_GATEWAY_KEY_FILE"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_kanon"))
+            .env_clear()
+            .env(name, std::ffi::OsStr::from_bytes(b"https://gw\xff.example"))
+            .args([
+                "dry-run",
+                "BTC",
+                "--sequencer",
+                &chain.url,
+                "--program",
+                PROGRAM,
+            ])
+            .output()
+            .expect("the binary this test built runs");
+
+        assert_eq!(code(&output), 2, "stderr: {}", stderr(&output));
+        assert!(
+            stderr(&output).contains(name) && stderr(&output).contains("UTF-8"),
+            "{}",
+            stderr(&output)
+        );
+    }
+}
