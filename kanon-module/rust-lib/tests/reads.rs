@@ -743,3 +743,113 @@ fn the_dashboards_fixtures_are_what_the_module_answers() {
         ),
     );
 }
+
+/// Each request a recording gateway was sent: its path, and its `x-api-key`.
+type Asked = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
+/// A gateway that records each request's path and `x-api-key`, and answers
+/// 403 to all of them: what is asked is the observation, not the answer.
+fn recording_gateway() -> (String, Asked) {
+    use std::io::{Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let url = format!("http://{}", listener.local_addr().expect("an address"));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&seen);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut scratch = [0_u8; 4096];
+            let read = stream.read(&mut scratch).unwrap_or(0);
+            let head = String::from_utf8_lossy(&scratch[..read]).into_owned();
+            let path = head
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or_default()
+                .to_owned();
+            let key = head.lines().find_map(|line| {
+                line.split_once(':')
+                    .filter(|(name, _)| name.eq_ignore_ascii_case("x-api-key"))
+                    .map(|(_, value)| value.trim().to_owned())
+            });
+            log.lock().unwrap().push((path, key));
+            let _ = write!(
+                stream,
+                "HTTP/1.1 403 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+        }
+    });
+    (url, seen)
+}
+
+/// A gateway key file, its owner's alone.
+fn gateway_key_file(name: &str, key: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = std::env::temp_dir().join(format!("kanon-module-reads-key-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    let path = dir.join(name);
+    std::fs::write(&path, key).expect("the key file");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("its mode");
+    path
+}
+
+#[test]
+fn a_dry_run_sends_the_configured_key_and_reads_no_other_key_file() {
+    // Two things @diogofriggo found on #144. The form's URL has no trailing
+    // `/` where the configuration's does, and the key was not found, so the
+    // request went out without one. And every key file was read for every dry
+    // run, so one removed after `start` refused dry runs against any gateway.
+    let chain = sequencer(published_chain(SIGNED_AT + 5_000));
+    let (gateway, seen) = recording_gateway();
+    let used = gateway_key_file("dry-run-used.key", "the-configured-key");
+    let other = gateway_key_file("dry-run-other.key", "another-key");
+    // The relayer `start` runs is pointed at a port nothing listens on, so its
+    // own rounds never reach the recording gateway's data service.
+    let config = format!(
+        r#"
+[data_service]
+name = "redstone-primary-prod"
+gateways = [{{ url = "{gateway}/", api_key_file = "{}" }}, {{ url = "https://other.example", api_key_file = "{}" }}]
+
+[chain]
+sequencer_url = "{}"
+program_id = "{}"
+
+[triggers]
+heartbeat_ms = 60000
+deviation_bps = 50
+
+[[feed]]
+id = "ETH"
+"#,
+        used.display(),
+        other.display(),
+        chain.url,
+        program_hex(),
+    );
+    let started = call("start", &serde_json::json!([config]));
+    assert_eq!(started["success"], true, "{started}");
+    std::fs::remove_file(&other).expect("the other key file is removed");
+
+    let answer = call(
+        "dry_run",
+        &serde_json::json!([chain.url, program_hex(), FEED, gateway, "kanon-dry-run-svc"]),
+    );
+    let stopped = call("stop", &serde_json::json!([]));
+    assert_eq!(stopped["success"], true, "{stopped}");
+
+    let asked: Vec<_> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(path, _)| path.contains("kanon-dry-run-svc"))
+        .cloned()
+        .collect();
+    assert_eq!(
+        asked,
+        vec![(
+            "/data-packages/latest/kanon-dry-run-svc".to_owned(),
+            Some("the-configured-key".to_owned())
+        )],
+        "the dry run's request and the key it carried; it answered {answer}"
+    );
+}

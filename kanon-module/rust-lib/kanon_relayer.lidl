@@ -144,7 +144,10 @@ module kanon_relayer {
   ; without sending anything to the chain. `data_service` is the RedStone service,
   ; e.g. "redstone-primary-prod", and anything other than letters, digits and
   ; dashes is refused before a request is made. The gateway sees this machine's
-  ; address, as it would for a pull consumer fetching at read time.
+  ; address, as it would for a pull consumer fetching at read time. No key
+  ; crosses this call: if the configuration `start` last accepted names
+  ; `gateway` with an `api_key_file`, that key is sent as `x-api-key`, and
+  ; otherwise none is, which RedStone's gateways refuse with 403.
   method dry_run(sequencer_url: tstr, program_id: tstr, feed: tstr, gateway: tstr, data_service: tstr) -> DryRun
 
   ; A round completed. `tick` counts from one per run. `failed` is whether the

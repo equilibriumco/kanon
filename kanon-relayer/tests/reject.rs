@@ -209,9 +209,14 @@ async fn a_gateway_that_goes_quiet_reads_as_a_timeout_and_not_as_unreachable() {
     });
 
     let client = reqwest::Client::builder().build().expect("a client");
-    let error = gateway::fetch_latest(&client, &url, "svc", std::time::Duration::from_millis(150))
-        .await
-        .expect_err("a gateway that never answers is not a success");
+    let error = gateway::fetch_latest(
+        &client,
+        &gateway::Gateway::open(url.clone()),
+        "svc",
+        std::time::Duration::from_millis(150),
+    )
+    .await
+    .expect_err("a gateway that never answers is not a success");
 
     assert_eq!(Reason::from(&error), Reason::GatewayTimeout);
     assert!(Reason::from(&error).is_transient());
@@ -229,9 +234,14 @@ async fn a_gateway_that_is_not_listening_reads_as_unreachable() {
     };
 
     let client = reqwest::Client::builder().build().expect("a client");
-    let error = gateway::fetch_latest(&client, &dead, "svc", std::time::Duration::from_secs(2))
-        .await
-        .expect_err("nothing is listening");
+    let error = gateway::fetch_latest(
+        &client,
+        &gateway::Gateway::open(dead.clone()),
+        "svc",
+        std::time::Duration::from_secs(2),
+    )
+    .await
+    .expect_err("nothing is listening");
 
     assert_eq!(Reason::from(&error), Reason::GatewayUnreachable);
 }

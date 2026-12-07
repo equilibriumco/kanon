@@ -4,6 +4,9 @@
 //! read-a-price <sequencer-url> <program-id-hex> <feed> <gateway-url>
 //! ```
 //!
+//! `RedStone`'s gateways ask for an API key: set `KANON_GATEWAY_KEY_FILE` to a
+//! file holding it (`chmod 600`), and it is sent as `x-api-key`.
+//!
 //! Push mode reads what the aggregator published: one account, decoded and
 //! checked, no signature verified here. Pull mode verifies what the gateway
 //! serves now, against the same registration, without the aggregator. Both
@@ -90,15 +93,21 @@ async fn main() -> Result<(), String> {
     );
 
     // Pull: what the gateway serves now, verified here against the same feed.
-    let body = client
-        .get(payload::latest_url(gateway, DATA_SERVICE))
-        .timeout(TIMEOUT)
-        .send()
-        .await
-        .map_err(fail)?
-        .text()
-        .await
-        .map_err(fail)?;
+    let key = std::env::var("KANON_GATEWAY_KEY_FILE")
+        .ok()
+        .map(|path| kanon_chain::api_key_from_file(&path).map_err(fail))
+        .transpose()?;
+    let body = kanon_chain::authorise(
+        client.get(payload::latest_url(gateway, DATA_SERVICE)),
+        key.as_ref(),
+    )
+    .timeout(TIMEOUT)
+    .send()
+    .await
+    .map_err(fail)?
+    .text()
+    .await
+    .map_err(fail)?;
     let served =
         payload::parse_latest(&body, |id| id == feed_name, |_| feed.decimals).map_err(fail)?;
     let packages = served

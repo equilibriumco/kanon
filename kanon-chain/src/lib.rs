@@ -19,9 +19,11 @@
 //! what `common` produces, in the one workspace where `common` exists.
 #![forbid(unsafe_code)]
 
+pub mod gateway_key;
 pub mod rpc;
 pub mod submit;
 
+pub use gateway_key::{api_key_from_file, authorise, ApiKey, ApiKeyFileError, API_KEY_HEADER};
 pub use rpc::{
     account_balance, account_data, account_nonces, account_view, client, send_transaction,
     wire_account, zone_id, RpcError,

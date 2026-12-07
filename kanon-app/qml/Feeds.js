@@ -17,7 +17,7 @@ var FEEDS = [
 // Where Connection starts: the testnet deployment (TESTNET.md).
 var DEFAULT_SEQUENCER = "https://testnet.lez.logos.co";
 var DEFAULT_PROGRAM = "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7";
-var DEFAULT_GATEWAY = "https://oracle-gateway-1.a.redstone.finance";
+var DEFAULT_GATEWAY = "https://oracle-gateway.a.redstone.finance";
 var DEFAULT_DATA_SERVICE = "redstone-primary-prod";
 
 // Severities, matching LogosNotice.Severity and LogosStatCard.Severity (less None).

@@ -20,6 +20,32 @@ if any of the five produced none or if no request was answered. A capture that
 cannot reach the gateway therefore fails rather than reporting five feeds it never
 observed.
 
+## Gateways
+
+The figures in this file were captured from RedStone's open gateways,
+`oracle-gateway-1.a.redstone.finance` and `-2.a`, which took no credentials. By
+2026-11-23 those names, and `oracle-gateway-2.b`, no longer resolved: RedStone
+retired the open gateways. Its SDK (`@redstone-finance/sdk` 1.0.0) fetches only
+from *authenticated* gateways, `oracle-gateway.a.redstone.finance` for
+`redstone-primary-prod`, which answer 403 to a request without an `x-api-key`
+header. RedStone's pull-model documentation says to request a key through a form,
+and that RedStone sends the gateway URL with it: two (gateway, key) pairs, the
+second a fallback, at one request a second per key. The last fetch from an open
+gateway recorded here is the M5-02 relayer run on 2026-10-20 (`TESTNET.md`).
+
+So every fetch in this repository can send a key. The relayer's configuration
+names a key file per gateway (`kanon-relayer/relayer.example.toml`); `kanon
+submit`, `dry-run` and `roster` take `--gateway-key-file`, or
+`KANON_GATEWAY_KEY_FILE`; the module's dry run sends the key its relayer
+configuration gives that gateway. A key file is its owner's alone, as a signing
+key is, and the key is never printed. The capture scripts below were written
+against the open gateways and fetch without a key, so rerunning one needs a key
+added to its request first.
+
+Whether the signer set below changed with the move is not yet checked: the first
+fetch with a key is what will tell, and `kanon roster` is the command that
+compares what a gateway serves with what a feed is registered against.
+
 ## The signer set
 
 The same five addresses sign all five feeds:

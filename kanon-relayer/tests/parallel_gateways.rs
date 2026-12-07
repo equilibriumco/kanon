@@ -16,6 +16,11 @@ use kanon_relayer::gateway;
 /// what happens before the timeout rather than the timeout itself.
 const TIMEOUT: Duration = Duration::from_secs(2);
 
+/// Gateways that ask for no key, from their URLs.
+fn open(urls: &[String]) -> Vec<gateway::Gateway> {
+    urls.iter().cloned().map(gateway::Gateway::open).collect()
+}
+
 fn client() -> reqwest::Client {
     reqwest::Client::builder()
         .build()
@@ -28,7 +33,7 @@ async fn the_first_gateway_to_answer_wins_whatever_its_position_in_the_list() {
     let quick = fake_gateway::fixed(200, "quick", Duration::from_millis(0)).await;
 
     // The slow one is listed first, so a sequential fetch would return "slow".
-    let gateways = vec![slow.url.clone(), quick.url.clone()];
+    let gateways = open(&[slow.url.clone(), quick.url.clone()]);
     let answered = gateway::fetch_first_success(&client(), &gateways, "svc", TIMEOUT)
         .await
         .expect("one of the two answers");
@@ -47,7 +52,7 @@ async fn a_gateway_that_fails_fast_does_not_beat_one_that_succeeds_slowly() {
     let broken = fake_gateway::fixed(503, "unavailable", Duration::from_millis(0)).await;
     let working = fake_gateway::fixed(200, "packages", Duration::from_millis(150)).await;
 
-    let gateways = vec![broken.url.clone(), working.url.clone()];
+    let gateways = open(&[broken.url.clone(), working.url.clone()]);
     let answered = gateway::fetch_first_success(&client(), &gateways, "svc", TIMEOUT)
         .await
         .expect("the working gateway answers");
@@ -69,7 +74,7 @@ async fn when_every_gateway_fails_each_failure_is_reported() {
         format!("http://{addr}")
     };
 
-    let gateways = vec![broken.url.clone(), dead.clone()];
+    let gateways = open(&[broken.url.clone(), dead.clone()]);
     let failures = gateway::fetch_first_success(&client(), &gateways, "svc", TIMEOUT)
         .await
         .expect_err("no gateway could answer");
@@ -100,7 +105,7 @@ async fn a_win_does_not_wait_for_the_losers() {
     let quick = fake_gateway::fixed(200, "quick", Duration::from_millis(0)).await;
     let glacial = fake_gateway::fixed(200, "glacial", Duration::from_secs(30)).await;
 
-    let gateways = vec![glacial.url.clone(), quick.url.clone()];
+    let gateways = open(&[glacial.url.clone(), quick.url.clone()]);
     let started = std::time::Instant::now();
     // A timeout far longer than the assertion window, deliberately. With the
     // suite's usual two-second timeout an implementation that merely let the
@@ -139,7 +144,7 @@ async fn a_gateway_that_accepts_and_never_answers_cannot_hold_the_round_open() {
     let started = std::time::Instant::now();
     let failures = gateway::fetch_first_success(
         &client(),
-        &[mute_one.clone(), mute_two.clone()],
+        &open(&[mute_one.clone(), mute_two.clone()]),
         "svc",
         Duration::from_millis(250),
     )

@@ -231,8 +231,9 @@ put in RedStone's wire format. The gateway's endpoint is
 feature builds the URL, parses the answer and assembles the bytes
 (`payload::latest_url`, `payload::parse_latest`, `payload::payload`), and
 `examples/read-a-price` does it end to end. Fetch just before sending: the
-payload's age counts against the window. RedStone's gateways may require an API
-key, arranged with RedStone.
+payload's age counts against the window. RedStone's gateways answer 403
+without an API key, sent as the `x-api-key` header; `kanon_chain::authorise`
+attaches one read from a key file (`FEEDS.md`, *Gateways*).
 
 **The gateway sees who fetches.** A fetch reveals the fetcher's IP address,
 the time, and the data service to the gateway's operator before anything

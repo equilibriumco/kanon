@@ -81,6 +81,10 @@ struct Running {
 pub struct KanonRelayer {
     running: Option<Running>,
     shared: Arc<Mutex<Shared>>,
+    /// The configuration `start` last accepted, for the gateway keys `dry_run`
+    /// sends: the contract's `dry_run` names a gateway by URL and carries no
+    /// key, so a gateway this configuration gives a key file is sent that key.
+    config: Option<RelayerConfig>,
 }
 
 impl KanonRelayer {
@@ -158,6 +162,10 @@ impl KanonRelayerModule for KanonRelayer {
 
     fn start(&mut self, config_toml: String) -> Result<serde_json::Value, String> {
         let config = RelayerConfig::parse(&config_toml).map_err(|error| error.to_string())?;
+        // The gateway key files are read now, as the daemon reads them at
+        // startup, so a missing or exposed one is `start`'s error rather than a
+        // run of refused rounds.
+        config.gateways().map_err(|error| error.to_string())?;
 
         self.reap();
         if self.running.is_some() {
@@ -171,6 +179,7 @@ impl KanonRelayerModule for KanonRelayer {
             .map_err(|error| format!("cannot start the async runtime: {error}"))?;
 
         logging();
+        self.config = Some(config.clone());
         *self.shared() = Shared {
             running: true,
             ..Shared::default()
@@ -283,7 +292,44 @@ impl KanonRelayerModule for KanonRelayer {
         gateway: String,
         data_service: String,
     ) -> DryRun {
-        reads::dry_run(&sequencer_url, &program_id, &feed, &gateway, &data_service)
+        // The key `start`'s configuration gives this gateway, if any. A gateway
+        // it does not name is fetched without one, which `RedStone`'s refuse.
+        //
+        // Only the matching entry's key file is read, and none when nothing
+        // matches: reading them all refused every dry run when any one file had
+        // gone missing or been rotated in at the wrong mode, even for a gateway
+        // needing no key. URLs match as `same_url` says, so the form's URL
+        // finds the configured one with or without a trailing `/`.
+        // @diogofriggo on #144.
+        // With several keys for one URL, the first that reads is used.
+        let mut first_error = None;
+        let mut target = None;
+        let matching =
+            self.config.iter().flat_map(|config| {
+                config.data_service.gateways.iter().filter(|configured| {
+                    kanon_relayer::gateway::same_url(configured.url(), &gateway)
+                })
+            });
+        for entry in matching {
+            match entry.read() {
+                Ok(configured) => {
+                    target = Some(configured);
+                    break;
+                }
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        let target = match (target, first_error) {
+            (Some(configured), _) => kanon_relayer::Gateway {
+                url: gateway,
+                ..configured
+            },
+            (None, Some(error)) => return reads::refused_dry_run(&feed, error.to_string()),
+            (None, None) => kanon_relayer::Gateway::open(gateway),
+        };
+        reads::dry_run(&sequencer_url, &program_id, &feed, &target, &data_service)
     }
 
     fn about_to_unload(&mut self) -> logos_rust_sdk::Shutdown {

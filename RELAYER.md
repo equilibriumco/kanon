@@ -160,7 +160,17 @@ forever — @diogofriggo caught that on #83.
 Only one thing ends the run on purpose: **three consecutive rounds in which every
 gateway refused for a reason no retry can change** — a 404, a 403, a redirect
 into a captive portal. That is a wrong URL or a revoked credential, and stopping
-is what surfaces it.
+is what surfaces it. RedStone's gateways answer 403 to a request without a
+valid API key (`FEEDS.md`, *Gateways*), so a missing or wrong key ends here too:
+each gateway in `gateways` takes `{ url, api_key_file }`, as
+`relayer.example.toml` shows, and the key is sent as `x-api-key`. A key file that
+cannot be read, or that anyone else can read, stops the daemon at startup with
+exit code 2. Each round reads the files again, so a rotated key is picked up
+without a restart; if one cannot be read later (mid-rotation, or removed), that
+gateway keeps the key last read from it and the round logs
+`gateway_key_unusable`. Only a round in which no gateway has a usable key fails
+for it and counts toward this stop. The same URL may be listed twice with two
+keys: each entry is tried on its own, and log lines name the key file.
 
 Three rather than one because the back-off doubles between them. The shipped
 example points at two gateways behind one provider, so a single bot-challenge 403
@@ -229,6 +239,7 @@ Off unless `[signer]` is configured. See **Submitting, and how to turn it on**.
 | `no_nonce_this_round` | A submission was due and the signer's nonce could not be read, so nothing was sent. | Check the sequencer. The round logs the read's own reason beside this. |
 | `no_zone_this_round` | A submission was due and the chain's zone (`getZoneId`) could not be read, so nothing was signed or sent. Every signature is bound to the zone, so no submission can go out until it is. | Check that `sequencer_url` is a LEZ v0.4.1 sequencer: an older one does not answer `getZoneId`. The round logs the read's own reason beside this. |
 | `signer_key_unusable` | The key file could not be read, or is readable by somebody other than its owner. | Rotate the key, then `chmod 600`. |
+| `gateway_key_unusable` | A gateway's `api_key_file` could not be read, is readable by somebody other than its owner, or holds no key. The gateway keeps the key last read from the file; one with none is not asked. Only when no gateway is left does the round fetch nothing, and three such rounds in a row stop the daemon. | Restore the file, or rotate the key if anyone else could read it, then `chmod 600`. |
 | `submission_key_invalid` | The key file's 32 bytes are not a key. Since LEZ v0.4.1 any 32 bytes are an account secret, so this is not expected; it stays so a refusal later is not a new code. | Generate a real key. |
 | `submission_instruction_malformed` | The instruction would not encode. | A bug here, not a configuration error. |
 | `submission_envelope_malformed` | The transaction would not encode. | As above. |

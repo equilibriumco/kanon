@@ -31,6 +31,27 @@ pub enum ConfigError {
     )]
     InsecureGateway(String),
 
+    #[error("gateway {0}: api_key_file is empty, so there is no key to send")]
+    GatewayKeyFileEmpty(String),
+
+    #[error(
+        "the gateway key file {path:?} could not be read: {detail}. The daemon reads it at \
+         startup and every round, so this fails now rather than as a refused fetch"
+    )]
+    GatewayKeyUnreadable { path: String, detail: String },
+
+    #[error(
+        "the gateway key file {0:?} is readable by somebody other than its owner. Whoever can \
+         read it can spend this relayer's rate limit: rotate the key, then `chmod 600`"
+    )]
+    GatewayKeyExposed(String),
+
+    #[error(
+        "the gateway key file {0:?} does not hold a key: one line of visible ASCII, at most \
+         1024 characters"
+    )]
+    GatewayKeyMalformed(String),
+
     #[error("no feeds: the relayer would start and have nothing to relay")]
     NoFeeds,
 
@@ -184,7 +205,10 @@ pub struct DataService {
     pub name: String,
     /// Every gateway that serves `name`. Queried in parallel with first success
     /// taken (M4-03), so this is a redundancy list and not a fallback order.
-    pub gateways: Vec<String>,
+    ///
+    /// Each is a URL, or `{ url, api_key_file }` for a gateway that asks for a
+    /// key -- which every one of `RedStone`'s has since November 2026.
+    pub gateways: Vec<GatewayEntry>,
     /// The scale the service publishes values at, unless a feed overrides it.
     ///
     /// Eight for `redstone-primary-prod`, which `FEEDS.md` records alongside the
@@ -210,6 +234,73 @@ pub struct DataService {
     /// See [`RelayerConfig::fetch_timeout`].
     #[serde(default)]
     pub timeout_ms: Option<u64>,
+}
+
+/// One configured gateway: a bare URL, or a URL with the file its key is in.
+///
+/// A bare URL stays valid because a local test gateway asks for no key, and
+/// because every configuration written before keys existed is one.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum GatewayEntry {
+    /// A gateway that asks for no key.
+    Url(String),
+    /// A gateway that is sent an `x-api-key`.
+    Keyed(KeyedGateway),
+}
+
+/// A gateway and the file holding the key it asks for.
+///
+/// The key is in a file rather than in this configuration, so the
+/// configuration can be shown, committed or pasted into an issue without
+/// leaking it, and the file is held to the signing key's rule: its owner's
+/// alone.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeyedGateway {
+    /// The gateway's base URL.
+    pub url: String,
+    /// The file holding its API key, one line.
+    pub api_key_file: String,
+}
+
+impl GatewayEntry {
+    /// The gateway's base URL.
+    #[must_use]
+    pub fn url(&self) -> &str {
+        match self {
+            Self::Url(url) | Self::Keyed(KeyedGateway { url, .. }) => url,
+        }
+    }
+
+    /// The gateway this entry names, with its key read from its file now.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] naming the file and what was wrong with it, never the
+    /// key.
+    pub fn read(&self) -> Result<crate::gateway::Gateway, ConfigError> {
+        match self {
+            Self::Url(url) => Ok(crate::gateway::Gateway::open(url.clone())),
+            Self::Keyed(keyed) => kanon_chain::api_key_from_file(&keyed.api_key_file)
+                .map(|key| crate::gateway::Gateway {
+                    url: keyed.url.clone(),
+                    key: Some(key),
+                    key_file: Some(keyed.api_key_file.clone()),
+                })
+                .map_err(|error| match error {
+                    kanon_chain::ApiKeyFileError::Unreadable { path, detail } => {
+                        ConfigError::GatewayKeyUnreadable { path, detail }
+                    }
+                    kanon_chain::ApiKeyFileError::Exposed(path) => {
+                        ConfigError::GatewayKeyExposed(path)
+                    }
+                    kanon_chain::ApiKeyFileError::Malformed(path) => {
+                        ConfigError::GatewayKeyMalformed(path)
+                    }
+                }),
+        }
+    }
 }
 
 /// What `redstone-primary-prod` publishes at, and what `FEEDS.md` records.
@@ -444,6 +535,25 @@ impl RelayerConfig {
             })
     }
 
+    /// The gateways to fetch from, each with its key read from its file.
+    ///
+    /// Read every round rather than held, as the signing key is: a rotated key
+    /// is picked up without a restart, and nothing long-lived carries it. The
+    /// daemon calls this once at startup too, so a missing or exposed file
+    /// stops it there.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] naming the file and what was wrong with it, never the
+    /// key.
+    pub fn gateways(&self) -> Result<Vec<crate::gateway::Gateway>, ConfigError> {
+        self.data_service
+            .gateways
+            .iter()
+            .map(GatewayEntry::read)
+            .collect()
+    }
+
     /// How long a whole round gets: the gateways *and* the chain reads after them.
     ///
     /// Not one gateway, which is what this said while the deadline it produces
@@ -537,8 +647,13 @@ impl RelayerConfig {
             return Err(ConfigError::NoGateways);
         }
         for gateway in &self.data_service.gateways {
-            if !is_transport_secure(gateway) {
-                return Err(ConfigError::InsecureGateway(gateway.clone()));
+            if !is_transport_secure(gateway.url()) {
+                return Err(ConfigError::InsecureGateway(gateway.url().to_owned()));
+            }
+            if let GatewayEntry::Keyed(keyed) = gateway {
+                if keyed.api_key_file.is_empty() {
+                    return Err(ConfigError::GatewayKeyFileEmpty(keyed.url.clone()));
+                }
             }
         }
 

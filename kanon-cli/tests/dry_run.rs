@@ -504,3 +504,67 @@ fn a_gateway_status_no_retry_can_clear_is_two_on_dry_run_as_well() {
         );
     }
 }
+
+#[test]
+fn an_exported_gateway_and_key_file_do_not_stop_a_payload_dry_run() {
+    // `doc-packets/cli.md` lists KANON_GATEWAY and KANON_GATEWAY_KEY_FILE to
+    // export, and clap counts an environment value as given: with
+    // `conflicts_with = "payload"` this exited 2 before checking anything. The
+    // gateway does not resolve and the key file does not exist, so this also
+    // holds that `--payload` uses neither. @diogofriggo on #144.
+    let path = payload_file("exported-key", 2);
+    let chain = chain_with(&ROSTER, 3, CAPTURED_AT_MS);
+
+    let output = Command::new(env!("CARGO_BIN_EXE_kanon"))
+        .env_clear()
+        .env("KANON_GATEWAY", "https://gateway.invalid")
+        .env("KANON_GATEWAY_KEY_FILE", "/nonexistent/redstone.key")
+        .args([
+            "dry-run",
+            "BTC",
+            "--payload",
+            path.to_str().expect("a utf-8 path"),
+            "--sequencer",
+            &chain.url,
+            "--program",
+            PROGRAM,
+        ])
+        .output()
+        .expect("the binary this test built runs");
+
+    assert_eq!(code(&output), 5, "stderr: {}", stderr(&output));
+    assert!(
+        stderr(&output).contains("chain code 602"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn an_exported_gateway_is_fetched_from_when_no_flag_names_one() {
+    // The other half of reading KANON_GATEWAY by hand: without `--payload` it
+    // is still where the fresh payload comes from.
+    let gateway = fake_gateway::serving(200, SERVED);
+    let chain = chain_with(&ROSTER, 3, CAPTURED_AT_MS);
+
+    let output = Command::new(env!("CARGO_BIN_EXE_kanon"))
+        .env_clear()
+        .env("KANON_GATEWAY", &gateway.url)
+        .args([
+            "dry-run",
+            "BTC",
+            "--sequencer",
+            &chain.url,
+            "--program",
+            PROGRAM,
+        ])
+        .output()
+        .expect("the binary this test built runs");
+
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    assert!(
+        stdout(&output).contains("verified   yes"),
+        "{}",
+        stdout(&output)
+    );
+}

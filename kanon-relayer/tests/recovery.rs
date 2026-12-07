@@ -54,6 +54,17 @@ fn timed_config(
         .map(|url| format!("{url:?}"))
         .collect::<Vec<_>>()
         .join(", ");
+    entries_config(&list, heartbeat_ms, retry, sequencer)
+}
+
+/// As [`timed_config`], with the `gateways` list given as TOML, for keyed
+/// entries.
+fn entries_config(
+    list: &str,
+    heartbeat_ms: u64,
+    retry: Option<(u64, u64, u64)>,
+    sequencer: &str,
+) -> RelayerConfig {
     let (timeout_line, retry_section) = match retry {
         Some((timeout_ms, base_ms, max_ms)) => (
             format!("timeout_ms = {timeout_ms}"),
@@ -785,5 +796,78 @@ async fn the_observer_sees_every_round_the_one_that_ends_the_run_included() {
     assert_eq!(
         last.2, outcome.failures,
         "the last round reported a failure count the run did not end with"
+    );
+}
+
+/// A gateway key file of this test's own, its owner's alone, holding `key`.
+fn gateway_key_file(name: &str, key: &str) -> String {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = std::env::temp_dir().join(format!("kanon-recovery-key-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    let path = dir.join(name);
+    std::fs::write(&path, key).expect("the key file");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("its mode");
+    path.to_str().expect("a UTF-8 path").to_owned()
+}
+
+#[tokio::test]
+async fn a_useless_body_for_one_key_still_tries_the_other_key_for_the_same_url() {
+    // `RedStone` hands out one URL with several keys, and the example config
+    // lists it twice. The round used to drop a disqualified gateway by URL, so
+    // a useless body for the first key dropped the second entry with it and
+    // the second key was never tried. @diogofriggo on #144.
+    let chain = fake_sequencer::at(1_800_000_000_000).await;
+    let gateway = fake_gateway::by_key(&[("key-one", "not json"), ("key-two", SERVED)]).await;
+    let one = gateway_key_file("same-url-one.key", "key-one");
+    let two = gateway_key_file("same-url-two.key", "key-two");
+    let list = format!(
+        r#"{{ url = "{url}", api_key_file = "{one}" }}, {{ url = "{url}", api_key_file = "{two}" }}"#,
+        url = gateway.url
+    );
+    let relayer = Relayer::new(entries_config(&list, 300, None, &chain.url));
+
+    let outcome = relayer
+        .run(async { tokio::time::sleep(Duration::from_millis(700)).await })
+        .await;
+
+    assert!(outcome.stopped_on_request);
+    assert_eq!(
+        outcome.failures, 0,
+        "the second key's answer was usable, so no round should have failed"
+    );
+}
+
+#[tokio::test]
+async fn a_key_file_that_stops_reading_mid_run_keeps_its_last_good_key() {
+    // Rotation passes through states that do not read: here the file is
+    // rewritten at 0644, as a `cp` before a `chmod` leaves it. The round keeps
+    // the key it last read rather than failing and counting toward a stop.
+    // @diogofriggo on #144.
+    use std::os::unix::fs::PermissionsExt as _;
+    let chain = fake_sequencer::at(1_800_000_000_000).await;
+    let gateway = fake_gateway::by_key(&[("rotated-key", SERVED)]).await;
+    let path = gateway_key_file("rotating.key", "rotated-key");
+    let list = format!(r#"{{ url = "{}", api_key_file = "{path}" }}"#, gateway.url);
+    let relayer = Relayer::new(entries_config(&list, 300, None, &chain.url));
+
+    let exposed = path.clone();
+    let outcome = relayer
+        .run(async move {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            std::fs::set_permissions(&exposed, std::fs::Permissions::from_mode(0o644))
+                .expect("its mode");
+            tokio::time::sleep(Duration::from_millis(800)).await;
+        })
+        .await;
+
+    assert!(outcome.stopped_on_request);
+    assert_eq!(
+        outcome.failures, 0,
+        "a round failed over the unreadable key file"
+    );
+    assert!(
+        gateway.served() >= 3,
+        "rounds after the file stopped reading must still have fetched: {}",
+        gateway.served()
     );
 }
