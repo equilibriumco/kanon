@@ -687,10 +687,11 @@ async fn unusable_packages_beside_a_refusing_endpoint_are_not_a_wrong_url_either
 async fn a_refusal_longer_than_the_stopping_streak_is_outlasted() {
     let chain = fake_sequencer::at(1_800_000_000_000).await;
     // The audit's repro, past the three rounds that would once have stopped the
-    // daemon: five rounds of a provider-wide 403, then the gateway answers
+    // daemon: five rounds of a 404 mid-migration, then the gateway answers
     // again. R.4 asks the daemon to push again once upstream recovers, so it has
-    // to still be running when that happens. iftech/qa-audits#70.
-    let blip = fake_gateway::refusing_then_recovering(5, 403, SERVED).await;
+    // to still be running when that happens. iftech/qa-audits#70. (A 403 is a
+    // key refusal and stops, below.)
+    let blip = fake_gateway::refusing_then_recovering(5, 404, SERVED).await;
     let relayer = Relayer::new(config(std::slice::from_ref(&blip.url), &chain.url));
 
     let outcome = relayer
@@ -709,7 +710,7 @@ async fn a_refusal_longer_than_the_stopping_streak_is_outlasted() {
     );
     assert!(
         !outcome.endpoints_refused,
-        "a 403 is not a permanent refusal"
+        "a 404 is not a permanent refusal"
     );
     assert_eq!(
         outcome.failures, 0,
@@ -903,5 +904,30 @@ async fn a_key_file_that_stops_reading_mid_run_keeps_its_last_good_key() {
         gateway.served() >= 3,
         "rounds after the file stopped reading must still have fetched: {}",
         gateway.served()
+    );
+}
+
+#[tokio::test]
+async fn a_key_the_gateway_refuses_with_403_stops_the_daemon() {
+    // RedStone answers 403, not 401, to no key and to a wrong one (checked
+    // against the live gateway, 2026-12-07). Retried as weather, a revoked key
+    // left the daemon running forever and publishing nothing. @diogofriggo on
+    // #145.
+    let chain = fake_sequencer::at(1_800_000_000_000).await;
+    let refusing = fake_gateway::fixed(403, "Forbidden", Duration::ZERO).await;
+    let relayer = Relayer::new(config(std::slice::from_ref(&refusing.url), &chain.url));
+
+    let outcome = relayer
+        .run(async { tokio::time::sleep(Duration::from_secs(5)).await })
+        .await;
+
+    assert!(
+        !outcome.stopped_on_request && outcome.endpoints_refused,
+        "a 403 on every round should end the run as a refusal"
+    );
+    assert!(
+        outcome.failures >= 3,
+        "stopped after {} rounds",
+        outcome.failures
     );
 }

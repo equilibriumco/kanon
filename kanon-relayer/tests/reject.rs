@@ -259,26 +259,37 @@ fn a_status_no_retry_can_fix_is_not_treated_as_weather() {
     // weather -- the back-off absorbs it quietly and it may never page anyone,
     // even though nothing will ever clear it.
     //
-    // Since RedStone's gateways need a key, that status is the 401 alone: a
-    // missing or wrong key. iftech/qa-audits#70.
-    let error = FetchError::Status {
-        gateway: "https://gw.example".to_owned(),
-        status: 401,
-        keyed: true,
-    };
-    let reason = Reason::from(&error);
-    assert_eq!(reason, Reason::GatewayRefused, "401 should be permanent");
-    assert!(!reason.is_transient(), "401 cannot be cleared by retrying");
+    // Since RedStone's gateways need a key, those statuses are 401 and 403: a
+    // missing or wrong key, which RedStone answers with 403 (iftech/qa-audits#70,
+    // @diogofriggo on #145).
+    for status in [401_u16, 403] {
+        for keyed in [true, false] {
+            let error = FetchError::Status {
+                gateway: "https://gw.example".to_owned(),
+                status,
+                keyed,
+            };
+            let reason = Reason::from(&error);
+            assert_eq!(
+                reason,
+                Reason::GatewayRefused,
+                "{status} should be permanent"
+            );
+            assert!(
+                !reason.is_transient(),
+                "{status} cannot be cleared by retrying"
+            );
+        }
+    }
 }
 
 #[test]
 fn a_refusal_that_may_be_the_providers_is_retried_not_stopped_on() {
     // R.4: a temporary upstream error leaves the daemon able to push again. A
-    // provider-wide 403 (a bot challenge) or a 404 mid-migration may be one, and
-    // from here it looks the same as a wrong URL, so it is retried at the
-    // back-off and logged as an error rather than ending the run.
-    // iftech/qa-audits#70.
-    for status in [400_u16, 403, 404, 410, 451] {
+    // 404 mid-migration may be one, and from here it looks the same as a wrong
+    // URL, so it is retried at the back-off and logged as an error rather than
+    // ending the run. iftech/qa-audits#70.
+    for status in [400_u16, 404, 410, 451] {
         let error = FetchError::Status {
             gateway: "https://gw.example".to_owned(),
             status,
