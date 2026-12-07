@@ -102,9 +102,15 @@ pub struct Args {
     pub threshold: Option<u8>,
 
     /// The scale the signers publish at, when verifying against `--signer`.
-    #[arg(long, requires = "signers", default_value_t = 8)]
-    pub decimals: u8,
+    /// The registration's when not given, else 8, which is what
+    /// `redstone-primary-prod` publishes at.
+    #[arg(long, requires = "signers")]
+    pub decimals: Option<u8>,
 }
+
+/// The scale `redstone-primary-prod` publishes at (`FEEDS.md`), for an
+/// unregistered feed verified against `--signer` with no `--decimals`.
+const DEFAULT_DECIMALS: u8 = 8;
 
 /// What a dry run verifies against: the registration, with whatever the
 /// consumer's own terms replace.
@@ -162,7 +168,14 @@ impl Terms {
             let set = crate::admin::signer_set(&args.signers)?;
             let threshold = args.threshold.ok_or_else(|| missing("threshold"))?;
             crate::admin::threshold_fits(threshold, set.len())?;
-            (set.iter().map(|s| s.0).collect(), threshold, args.decimals)
+            // The registration's scale unless replaced: a default of 8 used
+            // even for a feed registered at 6 put the price 100x off, or
+            // failed it as out of range. @diogofriggo on #145.
+            let decimals = args
+                .decimals
+                .or(registered.map(|feed| feed.decimals))
+                .unwrap_or(DEFAULT_DECIMALS);
+            (set.iter().map(|s| s.0).collect(), threshold, decimals)
         };
 
         Ok(Self {

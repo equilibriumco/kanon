@@ -309,7 +309,7 @@ exit 5
 | `--base`, `--quote` | the registration's | The pair the consumer expects, hex. When it is not the feed's, the answer is `AssetMismatch` (607). |
 | `--max-age-ms` | the registration's | The consumer's window. |
 | `--signer` (repeat), `--threshold` | the registration's | The consumer's own roster, in place of the registered one. |
-| `--decimals` | 8 | The scale, with `--signer`. |
+| `--decimals` | the registration's, else 8 | The scale, with `--signer`. |
 
 The scale a fetched payload is reconstructed at is read from the feed account,
 the same way `submit` reads it, and a fetched payload is the one `submit` would

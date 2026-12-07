@@ -173,7 +173,7 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
     )
     .map_err(|error| {
         let code = aggregator_program::SubmitError::Verify(error).code();
-        Failure::Rejected(format!("{error}, so nothing was sent"), code)
+        Failure::Rejected(format!("nothing was sent: {error}"), code)
     })?;
 
     // The registration read above sizes the gas and filters the roster; the

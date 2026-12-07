@@ -714,3 +714,35 @@ fn an_exported_gateway_is_fetched_from_when_no_flag_names_one() {
         stdout(&output)
     );
 }
+
+#[test]
+fn a_consumers_roster_keeps_the_registered_scale() {
+    // `--signer` replaces the roster, not the scale: a feed registered at 6
+    // still reconstructs at 6, and the capture's integers at 8 then give
+    // nothing usable (exit 3). With a default of 8 standing in for the
+    // registration's, this verified at the wrong scale. @diogofriggo on #145.
+    let gateway = fake_gateway::serving(200, SERVED);
+    let chain = chain_at(&ROSTER, 3, CAPTURED_AT_MS, 6);
+    let mut args = vec![
+        "dry-run",
+        "BTC",
+        "--gateway",
+        &gateway.url,
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+        "--threshold",
+        "3",
+    ];
+    for signer in ROSTER {
+        args.extend(["--signer", signer]);
+    }
+
+    let output = kanon(&args);
+    assert_eq!(code(&output), 3, "stdout: {}", stdout(&output));
+
+    args.extend(["--decimals", "8"]);
+    let replaced = kanon(&args);
+    assert_eq!(code(&replaced), 0, "stderr: {}", stderr(&replaced));
+}
