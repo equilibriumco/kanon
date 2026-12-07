@@ -123,7 +123,7 @@ pub async fn register(args: &RegisterArgs, endpoint: &Endpoint, json: bool) -> R
     // and the alternative is a transaction that costs a round trip to be told
     // `max_age_ms` is zero.
     feed.config().map_err(|error| {
-        Failure::Refused(format!("this feed would not verify anything: {error:?}"))
+        Failure::Refused(format!("this feed would not verify anything: {error}"))
     })?;
 
     // Read last, once every argument that can be judged without it has been.
@@ -367,7 +367,7 @@ pub(crate) fn account(flag: &str, hex: &str) -> Result<[u8; 32], Failure> {
 /// readings differ and only the operator knows which they meant: `--threshold 2`
 /// with one address given twice is either a typo or a belief that one signer can
 /// satisfy a quorum of two. Registering it would make the second true.
-fn signer_set(addresses: &[String]) -> Result<Vec<SignerAddress>, Failure> {
+pub(crate) fn signer_set(addresses: &[String]) -> Result<Vec<SignerAddress>, Failure> {
     let mut set: Vec<SignerAddress> = Vec::with_capacity(addresses.len());
     for address in addresses {
         let bytes = ethereum_address(address)?;
@@ -387,7 +387,7 @@ fn signer_set(addresses: &[String]) -> Result<Vec<SignerAddress>, Failure> {
 /// A feed whose threshold exceeds its roster accepts no price at all, and it
 /// fails as "not enough signatures" on every submission afterwards -- which
 /// sends an operator looking at the gateway.
-fn threshold_fits(threshold: u8, signers: usize) -> Result<(), Failure> {
+pub(crate) fn threshold_fits(threshold: u8, signers: usize) -> Result<(), Failure> {
     if threshold == 0 {
         return Err(Failure::Refused(
             "--threshold 0 would accept a price no signer vouched for".to_owned(),

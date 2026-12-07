@@ -139,14 +139,46 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
         )));
     }
     let packages = &on_roster.kept;
+    let payload = kanon_sdk::payload::payload(packages);
+
+    // Verified here first, against the registration and the chain's clock, as
+    // `dry-run` does. The chain refuses a package past the feed's window before
+    // the program runs, and refuses a payload that does not verify after, and
+    // both are charged; worse, an accepted send is only queued, so this command
+    // would report "submitted" for what the chain then drops. A stale package
+    // is the case the audit found (iftech/qa-audits#73): it is refused here
+    // with its cause and the chain's code, and nothing is sent.
+    let clock_at = kanon_sdk::clock_actor();
+    let clock = crate::dry_run::clock(&client, sequencer, &clock_at).await?;
+    let signers: Vec<verifier_core::SignerAddress> = registered
+        .signers
+        .iter()
+        .copied()
+        .map(verifier_core::SignerAddress)
+        .collect();
+    let feed = kanon_sdk::Feed {
+        feed_id: &registered.feed_id,
+        assets: verifier_core::AssetPair::new(registered.base_asset, registered.quote_asset),
+        decimals: registered.decimals,
+        max_age_ms: registered.max_age_ms,
+        signers: &signers,
+        threshold: registered.threshold,
+    };
+    kanon_sdk::pull::verify(
+        &payload,
+        &feed,
+        &args.data_service,
+        clock_at.account_id.value(),
+        &clock,
+    )
+    .map_err(|error| {
+        let code = aggregator_program::SubmitError::Verify(error).code();
+        Failure::Rejected(format!("{error}, so nothing was sent"), code)
+    })?;
 
     // The registration read above sizes the gas and filters the roster; the
     // program verifies against the one it holds.
-    let call = kanon_sdk::call::submit_price(
-        &program,
-        &registered.feed_id,
-        kanon_sdk::payload::payload(packages),
-    );
+    let call = kanon_sdk::call::submit_price(&program, &registered.feed_id, payload);
     let gas_limit = endpoint
         .gas_limit
         .unwrap_or_else(|| kanon_sdk::call::submission_gas(registered.signers.len()));

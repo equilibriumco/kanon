@@ -134,6 +134,13 @@ from 0x…`); a signer named there is a roster that has drifted from RedStone's
 (`RUNBOOK.md`, *Rotate a feed's signer set*). If what is left is short of the
 threshold, nothing is sent and the exit is 1: the next round may serve enough.
 
+**What is sent is verified first**, as `dry-run` verifies it: against the
+registration and the chain's clock. A package past the feed's window, or a
+payload that would not verify for any other reason, is refused with its cause
+and the chain's code, exit 5, and nothing is sent. The chain would refuse it
+too, and charge for the refusal, while this command, which sees only that the
+send was queued, would have reported it submitted.
+
 This is the relayer's round, once, by hand: one gateway, one request, no retry,
 no heartbeat and no deviation. It is for a feed that has just been registered and
 has nothing on its account yet, a chain being brought up, or an operator checking
@@ -289,7 +296,7 @@ and when it would not:
 
 ```
 $ kanon dry-run BTC --payload ./captured.bin ; echo "exit $?"
-kanon: the payload did not verify: ThresholdNotMet { met: 2, required: 3 } (chain code 602)
+kanon: the payload did not verify: only 2 of the 3 required authorised signers signed; fetch again or from another gateway, and check the roster if it persists (chain code 602)
 exit 5
 ```
 
@@ -299,6 +306,10 @@ exit 5
 | `--payload` | — | Check a payload already on disk instead. |
 | `--data-service` | `redstone-primary-prod` | The service the gateway serves. |
 | `--gateway-key-file` (`KANON_GATEWAY_KEY_FILE`) | — | A file holding the gateway's API key, its owner's alone (`chmod 600`). RedStone's gateways answer 403 without one (`FEEDS.md`, *Gateways*); the key is sent as `x-api-key` and never printed. |
+| `--base`, `--quote` | the registration's | The pair the consumer expects, hex. When it is not the feed's, the answer is `AssetMismatch` (607). |
+| `--max-age-ms` | the registration's | The consumer's window. |
+| `--signer` (repeat), `--threshold` | the registration's | The consumer's own roster, in place of the registered one. |
+| `--decimals` | 8 | The scale, with `--signer`. |
 
 The scale a fetched payload is reconstructed at is read from the feed account,
 the same way `submit` reads it, and a fetched payload is the one `submit` would
@@ -317,12 +328,24 @@ the clock, 3xx the configuration, 4xx the decoder, 5xx the signature primitives,
 number and a bad signature with the primitives', exactly as a rejected submission
 would.
 
-Two things this does **not** take as arguments, on purpose:
+**The feed's configuration is the registration's, unless the consumer's own
+terms are given.** By default the signer set, the threshold, `maxAge` and the
+pair are read from the feed account as registered, which answers whether a
+payload would be accepted by the aggregator. A pull consumer needs no
+registration and holds its own (F9), so the flags above put its terms in their
+place: `--base`/`--quote` for the pair its records name, `--max-age-ms` for its
+window, `--signer`/`--threshold`/`--decimals` for its roster. A feed that is not
+registered needs all of them; without a roster it is exit 3, not a verification
+failure blamed on the payload.
 
-- **The feed's configuration** — the signer set, the threshold and `maxAge` are
-  read from the feed account as registered. A dry run against a configuration
-  nobody is enforcing answers a question nobody asked. A feed that is not
-  registered is exit 3, not a verification failure blamed on the payload.
+```
+$ kanon dry-run BTC --payload ./captured.bin --base <hex> --quote <hex> \
+    --max-age-ms 120000 --signer 0x51ce… --signer 0x8bb8… --signer 0x9c5a… \
+    --signer 0xdd68… --signer 0xdeb2… --threshold 3
+```
+
+One thing this does **not** take as an argument, on purpose:
+
 - **The time** — the clock account is read from the chain, not taken from this
   machine. `pull-lib` refuses to verify without a trustworthy clock because
   verifying without one means accepting a package of any age, and a dry run
@@ -423,7 +446,7 @@ learn two schemes.
 | 2 | the arguments, the key, or what the endpoint answered were wrong; retrying will not help |
 | 3 | the chain answered and there is nothing there |
 | 4 | a bug in `kanon`: it produced an answer it could not render |
-| 5 | `kanon dry-run` only: the payload did not verify |
+| 5 | `kanon dry-run`, or `kanon submit` before sending: the payload did not verify |
 | 6 | `kanon roster` only: the gateway serves signers the roster does not hold, or a roster signer is silent |
 | 7 | `kanon freshness` only: a feed is stale, going stale, or never published |
 
@@ -466,7 +489,7 @@ A rejected dry run carries the chain's code as a field of its own:
 ```
 $ kanon dry-run BTC --payload ./captured.bin --json
 {
-  "error": "the payload did not verify: ThresholdNotMet { met: 2, required: 3 } (chain code 602)",
+  "error": "the payload did not verify: only 2 of the 3 required authorised signers signed; fetch again or from another gateway, and check the roster if it persists (chain code 602)",
   "code": 5,
   "chain_code": 602
 }

@@ -280,10 +280,16 @@ fn a_payload_short_of_the_threshold_exits_five_with_the_chains_own_code() {
     assert_eq!(code(&output), 5, "stdout: {}", stdout(&output));
     let said = stderr(&output);
     assert!(said.contains("chain code 602"), "{said}");
-    assert!(said.contains("ThresholdNotMet"), "{said}");
+    // A sentence, not the variant's Debug form: the counts and what to do.
+    // iftech/qa-audits#67.
     assert!(
-        said.contains("met: 2") && said.contains("required: 3"),
+        said.contains("only 2 of the 3 required"),
         "the counts are what an operator acts on: {said}"
+    );
+    assert!(said.contains("check the roster"), "{said}");
+    assert!(
+        !said.contains("ThresholdNotMet"),
+        "the Debug form leaked: {said}"
     );
 }
 
@@ -503,4 +509,144 @@ fn a_gateway_status_no_retry_can_clear_is_two_on_dry_run_as_well() {
             stderr(&output)
         );
     }
+}
+
+/// A sequencer serving the clock and no feed: a pull consumer's chain, where
+/// nothing is registered with the aggregator.
+fn chain_with_no_feed(now_ms: u64) -> fake_sequencer::FakeSequencer {
+    let clock_account = kanon_sdk::clock_actor().account_id;
+    fake_sequencer::serving(Answer::PerAccount(vec![(
+        fake_sequencer::wire(clock_account.value()),
+        fake_sequencer::clock_data(now_ms),
+    )]))
+}
+
+const BASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const QUOTE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+/// The consumer's own terms, on top of the common arguments.
+fn consumer_terms<'a>(base: &'a str, max_age_ms: &'a str) -> Vec<&'a str> {
+    let mut args = vec!["--base", base, "--quote", QUOTE, "--max-age-ms", max_age_ms];
+    for signer in ROSTER {
+        args.extend(["--signer", signer]);
+    }
+    args.extend(["--threshold", "3"]);
+    args
+}
+
+#[test]
+fn a_pull_consumers_own_terms_verify_a_feed_nobody_registered() {
+    // U3: the dry run takes the tuple a pull consumer uses. F9 lets that consumer
+    // work with no registration, so the roster, window and pair come from it.
+    // iftech/qa-audits#72.
+    let path = payload_file("consumer-terms", 5);
+    let chain = chain_with_no_feed(CAPTURED_AT_MS);
+    let mut args = vec![
+        "dry-run",
+        "BTC",
+        "--payload",
+        path.to_str().expect("a utf-8 path"),
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ];
+    args.extend(consumer_terms(BASE, "180000"));
+
+    let output = kanon(&args);
+
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    assert!(
+        stdout(&output).contains("verified   yes"),
+        "{}",
+        stdout(&output)
+    );
+    assert!(
+        stdout(&output).contains("5 of 5 authorised, threshold 3"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn a_pair_the_registration_does_not_price_is_the_chains_asset_mismatch() {
+    // The feed is registered for aa../bb..; a consumer expecting another base
+    // gets 607, which the dry run could not reach while it took the pair from
+    // the registration it compares against. iftech/qa-audits#72.
+    let path = payload_file("wrong-pair", 5);
+    let chain = chain_with(&ROSTER, 3, CAPTURED_AT_MS);
+    let wrong_base = "cc".repeat(32);
+
+    let output = kanon(&[
+        "dry-run",
+        "BTC",
+        "--payload",
+        path.to_str().expect("a utf-8 path"),
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+        "--base",
+        &wrong_base,
+    ]);
+
+    assert_eq!(code(&output), 5, "stdout: {}", stdout(&output));
+    let said = stderr(&output);
+    assert!(
+        said.contains("chain code 607"),
+        "AssetMismatch is 607: {said}"
+    );
+    assert!(said.contains("check the pair"), "{said}");
+}
+
+#[test]
+fn the_consumers_window_replaces_the_registered_one() {
+    // A package a minute old passes the registered three minutes and fails a
+    // consumer's thirty seconds.
+    let path = payload_file("short-window", 5);
+    let chain = chain_with(&ROSTER, 3, CAPTURED_AT_MS + 60_000);
+    let common = [
+        "dry-run",
+        "BTC",
+        "--payload",
+        path.to_str().expect("a utf-8 path"),
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ];
+
+    assert_eq!(code(&kanon(&common)), 0, "inside the registered window");
+    let mut tighter = common.to_vec();
+    tighter.extend(["--max-age-ms", "30000"]);
+    let output = kanon(&tighter);
+    assert_eq!(code(&output), 5, "stdout: {}", stdout(&output));
+    assert!(
+        stderr(&output).contains("chain code 605"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn an_unregistered_feed_without_terms_still_exits_three() {
+    // `--base` alone is not a roster: with no registration and no `--signer`,
+    // there is nothing to verify against, and that is exit 3 as before.
+    let path = payload_file("pair-only", 5);
+    let chain = chain_with_no_feed(CAPTURED_AT_MS);
+
+    let output = kanon(&[
+        "dry-run",
+        "BTC",
+        "--payload",
+        path.to_str().expect("a utf-8 path"),
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+        "--base",
+        BASE,
+    ]);
+
+    assert_eq!(code(&output), 3, "stderr: {}", stderr(&output));
 }
