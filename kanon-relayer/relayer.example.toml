@@ -17,7 +17,7 @@
 # The RedStone data service. Named rather than assumed: `FEEDS.md` records that
 # one roster of five signers covers all five feeds, and that this is a property
 # of the service rather than of these feeds.
-name = "redstone-primary-prod"
+name = "redstone-primary-prod"   # the default; may be left out
 
 # The scale this service publishes at, for feeds that do not say otherwise.
 # Optional; eight if omitted, which is what redstone-primary-prod uses and what
@@ -218,6 +218,10 @@ deviation_bps = 50
 [[feed]]
 id = "BTC"
 # decimals = 8   # only when this feed differs from the service default
+# A feed may also set its own triggers, falling back to [triggers] for any it
+# leaves out: a feed registered with a shorter window needs a shorter heartbeat.
+# heartbeat_ms = 120000
+# deviation_bps = 25
 
 [[feed]]
 id = "ETH"
