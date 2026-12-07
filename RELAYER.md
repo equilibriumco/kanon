@@ -81,23 +81,58 @@ Two environment variables, both optional:
 | `KANON_RELAYER_LOG` | `tracing` filter, e.g. `info,kanon_relayer::gateway=debug`. Default `info`. |
 | `KANON_RELAYER_LOG_JSON` | set to anything for one JSON object per line instead of text. |
 
+## Or run it as a Logos module
+
+The same relayer runs inside a Logos Core host as the `kanon_relayer` module
+(`kanon-module/`), driven by `logosctl` rather than as its own process. The
+configuration is the same TOML, passed as a string.
+
+```sh
+nix build ./kanon-module#lgx                       # the package; result/ holds the .lgx
+logosctl daemon start --detach                     # a headless Logos Core host
+logosctl package install --file "$(find result/ -name '*.lgx')" -y
+logosctl module load kanon_relayer
+
+logosctl call kanon_relayer validate_config "str:$(cat relayer.toml)" --json
+logosctl call kanon_relayer start "str:$(cat relayer.toml)" --json
+logosctl call kanon_relayer status --json          # running, ticks, last verdict
+logosctl call kanon_relayer stop --json            # status then says stopped: requested
+
+logosctl module unload kanon_relayer               # stops a running relayer first
+logosctl daemon stop
+```
+
+A local build is unsigned, so the daemon installs it only with
+`signature_policy: none` in `<config dir>/daemon/config.yaml`, written before
+the daemon starts.
+
+`status` is the module's monitor: `running`, the rounds completed as `ticks`,
+the last round's verdict, and, once it has ended, `stopped` with the reason
+(`requested`, or the reason it stopped itself, as under *When it stops by
+itself*). A second `start` while one runs is refused. The logs are the
+daemon's own lines, as below, written to the host's stderr.
+`kanon-module/host-check.sh` runs the same steps against the built
+package, and `nix run ./kanon-module#host-check` runs it; the module's
+interface is `kanon-module/rust-lib/kanon_relayer.lidl`.
+
 ## What healthy looks like
 
-Against the two live gateways with F7's five feeds, captured from the release
-build:
+With F7's five feeds and a signer configured, the lines a healthy run logs:
 
 ```
-INFO relayer started data_service=redstone-primary-prod gateways=2 feeds=5 heartbeat_ms=60000 deviation_bps=50
-INFO reconstructed a round; deciding needs the feed and price accounts feed=BTC packages=5 decimals=8
-INFO reconstructed a round; deciding needs the feed and price accounts feed=ETH packages=5 decimals=8
+INFO relayer started data_service=redstone-primary-prod gateways=2 feeds=5 heartbeat_ms=840000 deviation_bps=50
+INFO holding feed=BTC decision=hold
+INFO submission accepted into the mempool; whether it executed is the next round's read feed=ETH decision=heartbeat packages=5 nonce=12 hash=...
 ...
 ```
 
-One `relayer started` line, then one line per configured feed per round. A round
+One `relayer started` line, then one line per configured feed per round: `holding`
+when nothing is due, a submission line when a heartbeat or deviation fires.
+Without `[signer]`, a due feed logs `no_signer_configured` instead. A round
 took **0.30 s to 0.46 s** end to end over three samples, most of it the 1.8 MB
 each gateway serves.
 
-Silence between rounds is correct: the loop sleeps until the next heartbeat.
+Silence between rounds is correct: the loop sleeps until the next poll.
 
 ## Exit codes
 
