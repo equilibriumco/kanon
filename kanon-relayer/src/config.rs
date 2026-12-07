@@ -740,6 +740,16 @@ impl RelayerConfig {
         if self.triggers.heartbeat_ms == 0 {
             return Err(ConfigError::ZeroHeartbeat);
         }
+        // Before anything that reads the poll: a derived poll is a quarter of the
+        // shortest heartbeat, so a feed's own zero made it 1 ms and a rule about
+        // the poll refused the file first, without naming the feed. @diogofriggo
+        // on #145.
+        if let Some(feed) = self.feeds.iter().find(|feed| feed.heartbeat_ms == Some(0)) {
+            return Err(ConfigError::InFeed {
+                feed: feed.id.clone(),
+                error: Box::new(ConfigError::ZeroHeartbeat),
+            });
+        }
         if self.poll_ms() == 0 {
             return Err(ConfigError::ZeroPoll);
         }
@@ -881,10 +891,8 @@ impl RelayerConfig {
                 feed: feed.id.clone(),
                 error: Box::new(error),
             };
+            // Not zero: checked above, before the poll was derived from it.
             let heartbeat_ms = self.heartbeat_ms_for(feed);
-            if heartbeat_ms == 0 {
-                return Err(in_feed(ConfigError::ZeroHeartbeat));
-            }
             if self.poll_ms() > heartbeat_ms {
                 return Err(in_feed(ConfigError::PollOutlastsHeartbeat {
                     poll_ms: self.poll_ms(),

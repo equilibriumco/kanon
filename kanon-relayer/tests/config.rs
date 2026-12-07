@@ -499,3 +499,18 @@ fn a_feeds_own_deviation_is_held_to_the_same_range() {
         "{refused}"
     );
 }
+
+#[test]
+fn a_feeds_own_zero_heartbeat_is_named_even_when_the_poll_is_derived() {
+    // A derived poll is a quarter of the shortest heartbeat, so a feed's own
+    // `heartbeat_ms = 0` made it 1 ms, and a global rule about the poll refused
+    // the file first without naming the feed. @diogofriggo on #145.
+    let text = valid() + "heartbeat_ms = 0\n";
+    assert_eq!(
+        RelayerConfig::parse(&text),
+        Err(ConfigError::InFeed {
+            feed: "ETH".to_owned(),
+            error: Box::new(ConfigError::ZeroHeartbeat)
+        })
+    );
+}
