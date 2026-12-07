@@ -285,6 +285,17 @@ impl GatewayEntry {
         }
     }
 
+    /// The entry as log lines name it: the URL, and the key file for a keyed
+    /// one, as [`crate::gateway::Gateway::name`] does, so two keys for one URL
+    /// are told apart. @diogofriggo on #144.
+    #[must_use]
+    pub fn name(&self) -> String {
+        match self {
+            Self::Url(url) => url.clone(),
+            Self::Keyed(keyed) => format!("{} (key {})", keyed.url, keyed.api_key_file),
+        }
+    }
+
     /// The gateway this entry names, with its key read from its file now.
     ///
     /// # Errors

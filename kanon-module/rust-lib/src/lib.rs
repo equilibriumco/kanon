@@ -81,10 +81,11 @@ struct Running {
 pub struct KanonRelayer {
     running: Option<Running>,
     shared: Arc<Mutex<Shared>>,
-    /// The configuration `start` last accepted, for the gateway keys `dry_run`
-    /// sends: the contract's `dry_run` names a gateway by URL and carries no
-    /// key, so a gateway this configuration gives a key file is sent that key.
-    config: Option<RelayerConfig>,
+    /// The relayer `start` last launched, kept after it stops, for the gateway
+    /// keys `dry_run` sends: the contract's `dry_run` names a gateway by URL and
+    /// carries no key, so a gateway its configuration gives a key file is sent
+    /// the key the relayer's next round would send. @diogofriggo on #144.
+    relayer: Option<Arc<Relayer>>,
 }
 
 impl KanonRelayer {
@@ -171,8 +172,8 @@ impl KanonRelayerModule for KanonRelayer {
         let config = RelayerConfig::parse(&config_toml).map_err(|error| error.to_string())?;
         // The gateway key files are read now, as the daemon reads them at
         // startup, so a missing or exposed one is `start`'s error rather than a
-        // run of refused rounds.
-        config.gateways().map_err(|error| error.to_string())?;
+        // run of refused rounds. What was read seeds the rounds' last good keys.
+        let gateways = config.gateways().map_err(|error| error.to_string())?;
 
         self.reap();
         if self.running.is_some() {
@@ -186,7 +187,8 @@ impl KanonRelayerModule for KanonRelayer {
             .map_err(|error| format!("cannot start the async runtime: {error}"))?;
 
         logging();
-        self.config = Some(config.clone());
+        let relayer = Arc::new(Relayer::new(config).with_keys(gateways));
+        self.relayer = Some(Arc::clone(&relayer));
         *self.shared() = Shared {
             running: true,
             ..Shared::default()
@@ -197,7 +199,6 @@ impl KanonRelayerModule for KanonRelayer {
         let thread = std::thread::Builder::new()
             .name("kanon-relayer".to_owned())
             .spawn(move || {
-                let relayer = Relayer::new(config);
                 let observed = Arc::clone(&shared);
                 let outcome = runtime.block_on(relayer.run_observed(
                     // A dropped sender means the module is going away, which is a
@@ -299,44 +300,49 @@ impl KanonRelayerModule for KanonRelayer {
         gateway: String,
         data_service: String,
     ) -> DryRun {
-        // The key `start`'s configuration gives this gateway, if any. A gateway
-        // it does not name is fetched without one, which `RedStone`'s refuse.
+        // The keys `start`'s configuration gives this gateway, if any, as the
+        // relayer's next round would send them: re-read, or the last good one
+        // while a rotation is in progress, and never one from an exposed file.
+        // A gateway it does not name is fetched without one, which `RedStone`'s
+        // refuse. URLs match as `same_url` says, so the form's URL finds the
+        // configured one with or without a trailing `/` or a default port.
         //
-        // Only the matching entry's key file is read, and none when nothing
-        // matches: reading them all refused every dry run when any one file had
-        // gone missing or been rotated in at the wrong mode, even for a gateway
-        // needing no key. URLs match as `same_url` says, so the form's URL
-        // finds the configured one with or without a trailing `/`.
-        // @diogofriggo on #144.
-        // With several keys for one URL, the first that reads is used.
+        // Every key for the URL is a candidate, tried in order until one is
+        // answered, as the round tries every entry: the dry run used only the
+        // first key that read, so a revoked key listed before a valid one made
+        // it fail where live rounds succeed. @diogofriggo on #144.
         let mut first_error = None;
-        let mut target = None;
-        let matching =
-            self.config.iter().flat_map(|config| {
-                config.data_service.gateways.iter().filter(|configured| {
-                    kanon_relayer::gateway::same_url(configured.url(), &gateway)
-                })
-            });
-        for entry in matching {
-            match entry.read() {
-                Ok(configured) => {
-                    target = Some(configured);
-                    break;
+        let mut candidates = Vec::new();
+        if let Some(relayer) = &self.relayer {
+            let entries = &relayer.config().data_service.gateways;
+            for (entry, key) in entries.iter().zip(relayer.keys_now()) {
+                if !kanon_relayer::gateway::same_url(entry.url(), &gateway) {
+                    continue;
                 }
-                Err(error) => {
-                    first_error.get_or_insert(error);
+                match key {
+                    Ok(configured) => candidates.push(kanon_relayer::Gateway {
+                        url: gateway.clone(),
+                        ..configured
+                    }),
+                    Err(error) => {
+                        first_error.get_or_insert(error);
+                    }
                 }
             }
         }
-        let target = match (target, first_error) {
-            (Some(configured), _) => kanon_relayer::Gateway {
-                url: gateway,
-                ..configured
-            },
-            (None, Some(error)) => return reads::refused_dry_run(&feed, error.to_string()),
-            (None, None) => kanon_relayer::Gateway::open(gateway),
-        };
-        reads::dry_run(&sequencer_url, &program_id, &feed, &target, &data_service)
+        if candidates.is_empty() {
+            match first_error {
+                Some(error) => return reads::refused_dry_run(&feed, error.to_string()),
+                None => candidates.push(kanon_relayer::Gateway::open(gateway)),
+            }
+        }
+        reads::dry_run(
+            &sequencer_url,
+            &program_id,
+            &feed,
+            &candidates,
+            &data_service,
+        )
     }
 
     fn about_to_unload(&mut self) -> logos_rust_sdk::Shutdown {

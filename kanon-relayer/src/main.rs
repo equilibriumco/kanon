@@ -68,11 +68,15 @@ fn main() -> ExitCode {
 
     // The gateway keys are read at startup too, not only each round, so a
     // missing or exposed key file stops the daemon here with the file named,
-    // rather than as a run of refused rounds.
-    if let Err(error) = config.gateways() {
-        tracing::error!(path = %path, %error, "a gateway key was refused");
-        return ExitCode::from(2);
-    }
+    // rather than as a run of refused rounds. What was read seeds the rounds'
+    // last good keys (`Relayer::with_keys`).
+    let gateways = match config.gateways() {
+        Ok(gateways) => gateways,
+        Err(error) => {
+            tracing::error!(path = %path, %error, "a gateway key was refused");
+            return ExitCode::from(2);
+        }
+    };
 
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
@@ -88,6 +92,7 @@ fn main() -> ExitCode {
     let observed = std::sync::Arc::clone(&listening);
     let outcome = runtime.block_on(async move {
         Relayer::new(config)
+            .with_keys(gateways)
             .run(async move {
                 let requested = shutdown_signal().await;
                 observed.store(requested, std::sync::atomic::Ordering::SeqCst);

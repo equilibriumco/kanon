@@ -432,10 +432,19 @@ pub const ROUND_AGE_MS: u64 = 20_000;
 #[derive(Debug)]
 pub struct Relayer {
     config: RelayerConfig,
-    /// Each gateway entry's last key that read cleanly, by its position in
+    /// Each gateway entry's key as the rounds have read it, by its position in
     /// the configuration, for a round whose re-read fails. See
     /// [`Self::round_gateways`].
-    last_good: std::sync::Mutex<Vec<Option<gateway::Gateway>>>,
+    keys: std::sync::Mutex<Vec<KeyRead>>,
+}
+
+/// One gateway entry's key, as the rounds have read it.
+#[derive(Debug, Clone, Default)]
+struct KeyRead {
+    /// The gateway as last read cleanly, key included.
+    good: Option<gateway::Gateway>,
+    /// When re-reads started failing, if they have; cleared by a clean read.
+    failing_since: Option<tokio::time::Instant>,
 }
 
 impl Relayer {
@@ -444,7 +453,27 @@ impl Relayer {
     pub const fn new(config: RelayerConfig) -> Self {
         Self {
             config,
-            last_good: std::sync::Mutex::new(Vec::new()),
+            keys: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Starts from the gateways `config.gateways()` read at startup, so the
+    /// first round has a last good key to fall back on if a rotation lands
+    /// just before it. Without this the startup read was validation only, and
+    /// a file caught mid-rewrite on the first round left its entry out.
+    /// @diogofriggo on #144.
+    #[must_use]
+    pub fn with_keys(self, gateways: Vec<gateway::Gateway>) -> Self {
+        let keys = gateways
+            .into_iter()
+            .map(|gateway| KeyRead {
+                good: Some(gateway),
+                failing_since: None,
+            })
+            .collect();
+        Self {
+            keys: std::sync::Mutex::new(keys),
+            ..self
         }
     }
 
@@ -453,51 +482,97 @@ impl Relayer {
     ///
     /// A re-read that fails falls back to that entry's last good key, logged at
     /// error level. Ordinary rotation passes through states that fail to read
-    /// -- a non-atomic rewrite, a new file created 0644 and chmod'ed after --
-    /// and failing the round over them made a rotation count toward stopping
-    /// the daemon. An entry with no good key yet is left out of the round, and
-    /// only the others are asked. @diogofriggo on #144.
+    /// -- a non-atomic rewrite, a file removed and written again -- and failing
+    /// the round over them made a rotation count toward stopping the daemon.
+    /// @diogofriggo on #144.
     ///
-    /// The second value says whether any entry was left out, so a round with
+    /// Two limits, both from @diogofriggo's second pass on #144:
+    ///
+    /// - **Not for an exposed file.** A key file anyone else can read may have
+    ///   been read by them, so the key is forgotten rather than sent again, and
+    ///   the entry is left out until the file is fixed: `RELAYER.md` tells the
+    ///   operator to rotate it.
+    /// - **For a heartbeat at most** ([`Self::refusal_window`]). A key file
+    ///   deleted to retire its key must stop being sent; one still unreadable a
+    ///   heartbeat later is not a rotation in progress.
+    ///
+    /// An entry with no key to use is left out of the round, and only the others
+    /// are asked. The second value says whether any entry was, so a round with
     /// nothing left to ask can say the keys are why.
     fn round_gateways(&self) -> (Vec<gateway::Gateway>, bool) {
+        let mut left_out = false;
+        let gateways = self
+            .keys_now()
+            .into_iter()
+            .filter_map(|key| {
+                left_out |= key.is_err();
+                key.ok()
+            })
+            .collect();
+        (gateways, left_out)
+    }
+
+    /// Each configured gateway entry, in order, as a round would use it now:
+    /// its key read again, or the last good one as [`Self::round_gateways`]
+    /// allows, or why it has none. Failures are logged as a round logs them.
+    ///
+    /// Public so the Logos Core module's dry run sends the keys the next round
+    /// would, rather than reading the files by its own rules. @diogofriggo on
+    /// #144.
+    ///
+    /// # Errors
+    ///
+    /// Each entry's own: a [`ConfigError`] naming its key file, never the key.
+    pub fn keys_now(&self) -> Vec<Result<gateway::Gateway, ConfigError>> {
         let entries = &self.config.data_service.gateways;
-        let mut last_good = self
-            .last_good
+        let window = self.refusal_window();
+        let mut keys = self
+            .keys
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        last_good.resize(entries.len(), None);
-        let mut gateways = Vec::with_capacity(entries.len());
-        let mut left_out = false;
-        for (entry, last) in entries.iter().zip(last_good.iter_mut()) {
-            match entry.read() {
+        keys.resize(entries.len(), KeyRead::default());
+        entries
+            .iter()
+            .zip(keys.iter_mut())
+            .map(|(entry, key)| match entry.read() {
                 Ok(read) => {
-                    *last = Some(read.clone());
-                    gateways.push(read);
+                    *key = KeyRead {
+                        good: Some(read.clone()),
+                        failing_since: None,
+                    };
+                    Ok(read)
                 }
                 Err(error) => {
-                    if let Some(previous) = last.as_ref() {
+                    let since = *key
+                        .failing_since
+                        .get_or_insert_with(tokio::time::Instant::now);
+                    if matches!(error, ConfigError::GatewayKeyExposed(_)) {
+                        key.good = None;
+                    }
+                    let fallback = key.good.as_ref().filter(|_| since.elapsed() < window);
+                    if let Some(previous) = fallback {
                         tracing::error!(
-                            gateway = %entry.url(),
+                            gateway = %entry.name(),
                             reason = "gateway_key_unusable",
                             detail = %error,
+                            unusable_for_ms = millis(since.elapsed()),
                             "a gateway's key file cannot be read now; using the key last read \
-                             from it until it can"
+                             from it for up to a heartbeat"
                         );
-                        gateways.push(previous.clone());
+                        Ok(previous.clone())
                     } else {
                         tracing::error!(
-                            gateway = %entry.url(),
+                            gateway = %entry.name(),
                             reason = "gateway_key_unusable",
                             detail = %error,
-                            "a gateway's key cannot be read, so it is not asked this round"
+                            unusable_for_ms = millis(since.elapsed()),
+                            "a gateway's key cannot be used, so it is not asked this round"
                         );
-                        left_out = true;
+                        Err(error)
                     }
                 }
-            }
-        }
-        (gateways, left_out)
+            })
+            .collect()
     }
 
     /// What the operator configured.

@@ -97,6 +97,15 @@ pub async fn requiring_key(key: &'static str, body: &'static str) -> FakeGateway
 /// A gateway with a body per `x-api-key`, answering 403 to any other key or
 /// none, as `RedStone`'s does.
 pub async fn by_key(answers: &'static [(&'static str, &'static str)]) -> FakeGateway {
+    by_key_after(answers, &[]).await
+}
+
+/// As [`by_key`], with each key in `slow` answered only after its delay, so a
+/// test can fix which key's answer arrives first.
+pub async fn by_key_after(
+    answers: &'static [(&'static str, &'static str)],
+    slow: &'static [(&'static str, Duration)],
+) -> FakeGateway {
     spawn_seeing(move |_, request| {
         let sent = request.lines().find_map(|line| {
             line.split_once(':')
@@ -107,7 +116,13 @@ pub async fn by_key(answers: &'static [(&'static str, &'static str)]) -> FakeGat
             .iter()
             .find(|(key, _)| Some(*key) == sent.as_deref())
         {
-            Some((_, body)) => (200, (*body).to_owned(), Duration::ZERO),
+            Some((key, body)) => {
+                let delay = slow
+                    .iter()
+                    .find(|(slow_key, _)| slow_key == key)
+                    .map_or(Duration::ZERO, |(_, delay)| *delay);
+                (200, (*body).to_owned(), delay)
+            }
             None => (403, "Forbidden".to_owned(), Duration::ZERO),
         }
     })
