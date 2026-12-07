@@ -34,13 +34,17 @@ Item {
         var mine = generation;
         running = true;
         result = null;
+        // Strict, unlike Connection's list: "," or "/EUR" names no feed, and
+        // falling back to the default list dry-ran BTC unasked.
+        // @diogofriggo on #145.
         var typed = feedField.text.trim();
-        if (typed === "") {
+        var entries = Feeds.feedEntries(typed);
+        if (entries.length === 0) {
             running = false;
             result = { outcome: "unchecked", detail: qsTr("Name a feed id to dry-run, such as BTC.") };
             return;
         }
-        var entry = Feeds.parseFeeds(typed)[0];
+        var entry = entries[0];
         var chosen = entry.feed;
         quote = typed.indexOf("/") < 0 ? quoteOf(chosen) : entry.quote;
         dashboard.gateway = gatewayField.text.trim();

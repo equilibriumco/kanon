@@ -160,3 +160,13 @@ test("a row names the quote its feed was read under", () => {
 test("Connection starts on the deployed testnet program", () => {
   assert.equal(feeds.DEFAULT_PROGRAM, "b0af31cbb9a97ec6ee829fcce6da0bac1de59a6f1d503635d43524c050748d43");
 });
+
+test("a dry run's feed field that names no feed is not the default list", () => {
+  // "," or "/EUR" names nothing; Connection's list falls back to the five, the
+  // dry run must not. @diogofriggo on #145.
+  for (const text of ["", ",", "/EUR", " , /USD "]) {
+    assert.equal(feeds.feedEntries(text).length, 0, JSON.stringify(text));
+    assert.equal(feeds.parseFeeds(text).length, 5, JSON.stringify(text));
+  }
+  assert.equal(feeds.feedEntries("ARB")[0].feed, "ARB");
+});

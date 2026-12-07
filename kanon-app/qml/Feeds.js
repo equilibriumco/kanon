@@ -11,10 +11,10 @@
 var DEFAULT_QUOTE = "USD";
 var DEFAULT_FEEDS = "BTC, ETH, SOL, XMR, ZEC";
 
-// A feed list as typed in Connection: ids separated by commas or white space,
-// each optionally with its quote ("EURC/EUR"), USD when left out. Empty entries
-// and repeats are dropped; a list with nothing in it is the default list.
-function parseFeeds(text) {
+// A feed list as typed: ids separated by commas or white space, each
+// optionally with its quote ("EURC/EUR"), USD when left out. Empty entries,
+// entries with no id ("/EUR") and repeats are dropped, so this may be empty.
+function feedEntries(text) {
     var seen = {};
     var feeds = [];
     String(text === undefined || text === null ? "" : text).split(/[\s,]+/).forEach(function (entry) {
@@ -28,7 +28,14 @@ function parseFeeds(text) {
         seen[feed] = true;
         feeds.push({ feed: feed, quote: quote !== "" ? quote : DEFAULT_QUOTE });
     });
-    return feeds.length > 0 ? feeds : parseFeeds(DEFAULT_FEEDS);
+    return feeds;
+}
+
+// Connection's list: as `feedEntries`, and the default list when it names
+// nothing, since an overview of no feeds is never what was meant.
+function parseFeeds(text) {
+    var feeds = feedEntries(text);
+    return feeds.length > 0 ? feeds : feedEntries(DEFAULT_FEEDS);
 }
 
 // The list written back, the form Connection shows and Settings keeps.
