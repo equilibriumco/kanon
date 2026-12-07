@@ -197,7 +197,7 @@ pub fn handle(input: &ReceiveInput, genesis: &[u8; 32]) -> Result<Response, Refu
             if input.from.is_some() {
                 return Err(RouteError::NotFromTheTransaction.into());
             }
-            if !input.is_authorized {
+            if !input.is_authorized() {
                 return Err(AuthorityError::NotSigned.into());
             }
             Ok(Response::keep_state().send(
@@ -216,7 +216,7 @@ pub fn handle(input: &ReceiveInput, genesis: &[u8; 32]) -> Result<Response, Refu
             if input.from.is_some() {
                 return Err(RouteError::NotFromTheTransaction.into());
             }
-            if !input.is_authorized {
+            if !input.is_authorized() {
                 return Err(OpenError::OwnerDidNotSign.into());
             }
             let order = OrderAccount {

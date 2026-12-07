@@ -257,6 +257,7 @@ fn sync(to: Actor, message: &Message) -> SyncMessage {
         to,
         message: encode(message),
         pda_seeds: BTreeSet::new(),
+        grants: BTreeSet::new(),
     }
 }
 
@@ -333,7 +334,7 @@ fn authority_root(input: &ReceiveInput, call: AuthorityCall) -> Result<Response,
     if input.from.is_some() {
         return Err(RouteError::NotFromTheTransaction.into());
     }
-    if !input.is_authorized {
+    if !input.is_authorized() {
         return Err(AuthorityError::NotSigned.into());
     }
     let program = input.receiver.program_account_id;
@@ -443,7 +444,12 @@ mod tests {
         ReceiveInput {
             receiver: to,
             from,
-            is_authorized: from.is_none(),
+            // A signature grants only the root call (LEZ #1144).
+            grants: if from.is_none() {
+                [to].into()
+            } else {
+                BTreeSet::new()
+            },
             pre_state: Vec::new().into(),
             message,
         }

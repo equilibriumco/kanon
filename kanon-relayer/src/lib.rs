@@ -270,15 +270,57 @@ enum Signing {
     Unknown,
     /// No `[signer]` section. The default, and not a fault.
     NotConfigured,
-    /// A signer is configured and could not be made ready.
-    Unavailable,
-    /// The key, and the next nonce to sign with.
+    /// A signer is configured and could not be made ready, and which read
+    /// stopped it: the per-feed line names it, because it is the line
+    /// `RELAYER.md` sends the operator to. @diogofriggo on #141.
+    Unavailable(Unready),
+    /// The key, the next nonce to sign with, and the zone to sign for.
     ///
-    /// Both carried so neither is redone per feed: the key was read and the
+    /// All carried so none is redone per feed: the key was read and the
     /// account derived once already, and re-reading the file per due feed is a
     /// `stat`, a read and a hex decode for an answer that cannot have changed
-    /// mid-round.
-    Ready { key: [u8; 32], nonce: u128 },
+    /// mid-round. The zone is asked for once a round rather than once at
+    /// startup, so a chain recreated under a running daemon is signed for as it
+    /// now is rather than refused without a reason (`kanon_chain::zone_id`).
+    Ready {
+        key: [u8; 32],
+        nonce: u128,
+        zone: [u8; 32],
+    },
+}
+
+/// Which part of a signer could not be established this round.
+///
+/// Separate codes because they point at different faults: an unreadable key or
+/// nonce is the operator's file or the signer's account, a missing zone is a
+/// sequencer that does not answer `getZoneId` -- one older than LEZ v0.4.1, or
+/// not the chain configured -- and would stop every submission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unready {
+    /// The key, its account or its nonce.
+    Nonce,
+    /// The zone every signature is bound to.
+    Zone,
+}
+
+impl Unready {
+    fn code(self) -> &'static str {
+        match self {
+            Self::Nonce => "no_nonce_this_round",
+            Self::Zone => "no_zone_this_round",
+        }
+    }
+
+    fn message(self) -> &'static str {
+        match self {
+            Self::Nonce => {
+                "a submission is due and the signer's nonce is unknown, so nothing was sent"
+            }
+            Self::Zone => {
+                "a submission is due and the chain's zone is unknown, so nothing was signed or sent"
+            }
+        }
+    }
 }
 
 /// Why a feed's published price could not be established.
@@ -320,6 +362,8 @@ struct Due<'a> {
     /// The signing key, read once for the round rather than once per feed.
     key: [u8; 32],
     nonce: u128,
+    /// The chain's zone, which the signature is bound to.
+    zone: [u8; 32],
 }
 
 /// The fraction of a round's budget the chain phase is guaranteed.
@@ -754,8 +798,8 @@ impl Relayer {
             // operator's: "no signer" is the configured default and "no nonce" is
             // a sequencer they should go and look at. Collapsing them reported a
             // fault for the ordinary case, which a test caught.
-            let (key, next) = match signing {
-                Signing::Ready { key, nonce } => (key, nonce),
+            let (key, next, zone) = match signing {
+                Signing::Ready { key, nonce, zone } => (key, nonce, zone),
                 Signing::NotConfigured => {
                     // No submission follows, but a heartbeat that outlasts
                     // the feed's window is worth saying before submission is
@@ -777,13 +821,13 @@ impl Relayer {
                     );
                     continue;
                 }
-                Signing::Unavailable => {
+                Signing::Unavailable(unready) => {
                     tracing::warn!(
                         feed = %feed.id,
                         decision = decision.code(),
-                        reason = "no_nonce_this_round",
-                        "a submission is due and the signer's nonce is unknown, so nothing \
-                         was sent"
+                        reason = unready.code(),
+                        "{}",
+                        unready.message()
                     );
                     continue;
                 }
@@ -871,6 +915,7 @@ impl Relayer {
                 decision,
                 key,
                 nonce: next,
+                zone,
             };
             if self.submit(client, program, &due, round_deadline).await {
                 // Only a transaction the sequencer took consumes one. A refused
@@ -880,6 +925,7 @@ impl Relayer {
                 signing = Signing::Ready {
                     key,
                     nonce: next.saturating_add(1),
+                    zone,
                 };
             }
         }
@@ -944,7 +990,7 @@ impl Relayer {
     ///
     /// Called once per round, on the first feed that turns out to be due -- not
     /// at the top of the round, because most rounds have nothing due and this
-    /// costs a file read, a secp256k1 derivation and a sequencer round trip.
+    /// costs a file read, a key derivation and two sequencer round trips.
     /// See the call site for why one nonce per round is a correctness matter and
     /// not only a saved round trip.
     ///
@@ -965,15 +1011,36 @@ impl Relayer {
                     detail = %error,
                     "the signing key cannot be read, so nothing can be submitted"
                 );
-                return Signing::Unavailable;
+                return Signing::Unavailable(Unready::Nonce);
             }
         };
         let Ok(signer) = submit::signing_account(&key) else {
             tracing::error!(
                 reason = "submission_key_invalid",
-                "the signing key is not a secp256k1 scalar"
+                "the signing key is not a valid key"
             );
-            return Signing::Unavailable;
+            return Signing::Unavailable(Unready::Nonce);
+        };
+
+        let zone = match chain::zone_id(
+            client,
+            &self.config.chain.sequencer_url,
+            match remaining(deadline) {
+                Some(left) => left,
+                None => return Signing::Unavailable(Unready::Zone),
+            },
+        )
+        .await
+        {
+            Ok(zone) => zone,
+            Err(error) => {
+                tracing::warn!(
+                    reason = error.code(),
+                    detail = %error,
+                    "the chain's zone could not be read, so nothing is submitted this round"
+                );
+                return Signing::Unavailable(Unready::Zone);
+            }
         };
 
         match chain::account_nonces(
@@ -982,7 +1049,7 @@ impl Relayer {
             std::slice::from_ref(&signer),
             match remaining(deadline) {
                 Some(left) => left,
-                None => return Signing::Unavailable,
+                None => return Signing::Unavailable(Unready::Nonce),
             },
         )
         .await
@@ -990,14 +1057,16 @@ impl Relayer {
             Ok(nonces) => nonces
                 .first()
                 .copied()
-                .map_or(Signing::Unavailable, |nonce| Signing::Ready { key, nonce }),
+                .map_or(Signing::Unavailable(Unready::Nonce), |nonce| {
+                    Signing::Ready { key, nonce, zone }
+                }),
             Err(error) => {
                 tracing::warn!(
                     reason = error.code(),
                     detail = %error,
                     "the signer's nonce could not be read, so nothing is submitted this round"
                 );
-                Signing::Unavailable
+                Signing::Unavailable(Unready::Nonce)
             }
         }
     }
@@ -1028,6 +1097,7 @@ impl Relayer {
             decision,
             key,
             nonce,
+            zone,
         } = due;
         let (decision, nonce) = (*decision, *nonce);
 
@@ -1041,6 +1111,7 @@ impl Relayer {
             lee_core::account::Nonce(nonce),
             key,
             submit::Fees::for_gas(self.config.chain.gas_limit(registration.signers.len())),
+            zone,
         ) {
             Ok(transaction) => transaction,
             Err(error) => {

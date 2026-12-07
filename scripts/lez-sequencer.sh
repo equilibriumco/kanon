@@ -962,9 +962,11 @@ cmd_start() {
   local waited=0
   refresh_log
   # v0.2 logs "RPC server started"; v0.3 logs "Starting RPC Server on <addr>",
-  # after which the listener is up. Waiting for only the first made a healthy
-  # v0.3 sequencer look stuck until the timeout stopped it.
-  until grep -Eq "RPC server started|Starting RPC Server on" "$STATE_DIR/sequencer.log" 2>/dev/null; do
+  # after which the listener is up; v0.4.1 logs "Starting RPC server" with the
+  # address as a field. Waiting for only the first made a healthy v0.3
+  # sequencer look stuck until the timeout stopped it, and v0.4.1's lowercase
+  # did the same.
+  until grep -Eq "RPC server started|Starting RPC Server on|Starting RPC server" "$STATE_DIR/sequencer.log" 2>/dev/null; do
     if ! sequencer_alive; then
       log "sequencer exited during startup; last lines:"
       refresh_log

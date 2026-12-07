@@ -230,7 +230,7 @@ fn published_price(stored: &FeedAccount, payload: &[u8]) -> Vec<u8> {
         &ReceiveInput {
             receiver: feed,
             from: None,
-            is_authorized: false,
+            grants: std::collections::BTreeSet::new(),
             pre_state: borsh::to_vec(stored).expect("encodes").into(),
             message: borsh::to_vec(&Message::SubmitPrice {
                 payload: payload.to_vec(),
@@ -249,7 +249,7 @@ fn published_price(stored: &FeedAccount, payload: &[u8]) -> Vec<u8> {
         &ReceiveInput {
             receiver: price,
             from: Some(feed),
-            is_authorized: false,
+            grants: std::collections::BTreeSet::new(),
             pre_state: Vec::new().into(),
             message: publication.message,
         },
