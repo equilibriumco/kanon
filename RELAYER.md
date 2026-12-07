@@ -158,11 +158,10 @@ forever — @diogofriggo caught that on #83.
 ## When it stops by itself
 
 Only one thing ends the run on purpose: **three consecutive rounds in which every
-gateway refused for a reason no retry can change** — a 404, a 403, a redirect
-into a captive portal. That is a wrong URL or a revoked credential, and stopping
-is what surfaces it. RedStone's gateways answer 403 to a request without a
-valid API key (`FEEDS.md`, *Gateways*), so a missing or wrong key ends here too:
-each gateway in `gateways` takes `{ url, api_key_file }`, as
+gateway refused for a reason no retry can change** — a 401 or a 403, which is a
+key missing or not accepted (RedStone's gateways answer 403 to both), or a
+redirect into a captive portal. Stopping is what
+surfaces it. Each gateway in `gateways` takes `{ url, api_key_file }`, as
 `relayer.example.toml` shows, and the key is sent as `x-api-key`. A key file that
 cannot be read, or that anyone else can read, stops the daemon at startup with
 exit code 2. Each round reads the files again, so a rotated key is picked up
@@ -172,11 +171,22 @@ gateway keeps the key last read from it and the round logs
 for it and counts toward this stop. The same URL may be listed twice with two
 keys: each entry is tried on its own, and log lines name the key file.
 
-Three rather than one because the back-off doubles between them. The shipped
-example points at two gateways behind one provider, so a single bot-challenge 403
-reaches both at once; on the first round that is indistinguishable from a
-misconfiguration, and exiting there would mean the supervisor restarts into the
-same 403 and prices stop.
+Three rather than one because the back-off doubles between them, and a single
+round is indistinguishable from a blip.
+
+When a gateway that was sent no key answers 403, the line says so and names the
+fix: give it an `api_key_file`. A WAF's bot-challenge 403 is caught by the same
+rule; the three-round streak, with the back-off doubling between rounds, is what
+keeps a blip from stopping the daemon.
+
+**Any other refusing 4xx is retried, as an error.** A 404 or a 451 can be this
+daemon's mistake or the provider's passing state: a path mid-migration, a block
+for one region. The shipped example points at two gateways behind one provider,
+so one such answer reaches both at once, and a daemon that exited on it would be
+gone when the gateways recovered (R.4). So each such round logs `gateway_denied`
+at error level, which is what to alert on, and backs off; once a gateway answers
+again, the next round publishes. A mistyped URL also lands here and is retried
+until someone acts on that error line.
 
 **Unusable data never stops it.** A package no candidate verifies, or a value the
 scaler cannot read, is a property of what the service published this minute — the
@@ -268,7 +278,8 @@ Off unless `[signer]` is configured. See **Submitting, and how to turn it on**.
 | `gateway_unreachable` | The connection could not be established. |
 | `gateway_timeout` | The gateway accepted the connection and then went quiet. |
 | `gateway_rejected` | A status that means "later": 408 or 429. |
-| `gateway_refused` | A status that does not: most 4xx, and 1xx/3xx. |
+| `gateway_refused` | A status that does not: 401 and 403 (a key missing or not accepted), and 1xx/3xx. Three rounds of it stop the daemon. |
+| `gateway_denied` | Any other 4xx, such as 404. Retried at the back-off and logged as an error; check the URL if it persists. |
 | `fetch_internal` | The fetch task itself did not run to completion. A bug here, not there. |
 
 ### A package the gateway served

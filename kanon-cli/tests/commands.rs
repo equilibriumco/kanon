@@ -234,11 +234,69 @@ fn nonce_read_before_send(methods: &[String]) {
     );
 }
 
+/// When every package in the capture was signed.
+const CAPTURED_AT_MS: u64 = 1_789_384_820_000;
+
+/// A sequencer serving the feed as registered and the chain's clock reading
+/// `now_ms`, which `submit` reads to refuse a stale package before sending.
+fn submit_chain(feed: Vec<u8>, now_ms: u64) -> fake_sequencer::FakeSequencer {
+    let program = kanon_chain::submit::program_id(PROGRAM).expect("the published id is hex");
+    let feed_id = kanon_chain::padded_feed_id("BTC").expect("a short feed id");
+    let feed_account = kanon_sdk::feed_account_id(&program, &feed_id);
+    let clock_account = kanon_sdk::clock_actor().account_id;
+    fake_sequencer::serving(Answer::PerAccount(vec![
+        (fake_sequencer::wire(feed_account.value()), feed),
+        (
+            fake_sequencer::wire(clock_account.value()),
+            fake_sequencer::clock_data(now_ms),
+        ),
+    ]))
+}
+
+#[test]
+fn submit_refuses_a_stale_package_and_sends_nothing() {
+    // The audit's repro: a 180,000 ms window and a clock an hour after the
+    // capture. The chain would refuse it and charge for the refusal, and an
+    // accepted send is only queued, so `submit` used to print "submitted" and
+    // exit 0. It is the stale-package code now, and no transaction.
+    // iftech/qa-audits#73.
+    let path = key_file("submit-stale", KEY, 0o600);
+    let gateway = fake_gateway::serving(200, SERVED);
+    let chain = submit_chain(registered_feed(8), CAPTURED_AT_MS + 3_600_000);
+
+    let output = kanon(&[
+        "submit",
+        "BTC",
+        "--gateway",
+        &gateway.url,
+        "--key-file",
+        path.to_str().expect("a utf-8 path"),
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+    ]);
+
+    assert_eq!(code(&output), 5, "stdout: {}", stdout(&output));
+    let said = stderr(&output);
+    assert!(said.contains("older than the feed's maxAge"), "{said}");
+    assert!(said.contains("nothing was sent"), "{said}");
+    assert!(said.contains("chain code 605"), "{said}");
+    assert!(
+        !chain
+            .methods()
+            .iter()
+            .any(|method| method == "sendTransaction"),
+        "a stale package was sent: {:?}",
+        chain.methods()
+    );
+}
+
 #[test]
 fn submit_pushes_the_payload_the_gateway_served() {
     let path = key_file("submit", KEY, 0o600);
     let gateway = fake_gateway::serving(200, SERVED);
-    let chain = fake_sequencer::serving(Answer::Data(registered_feed(8)));
+    let chain = submit_chain(registered_feed(8), CAPTURED_AT_MS);
 
     let output = kanon(&[
         "submit",

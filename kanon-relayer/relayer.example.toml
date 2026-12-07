@@ -17,7 +17,7 @@
 # The RedStone data service. Named rather than assumed: `FEEDS.md` records that
 # one roster of five signers covers all five feeds, and that this is a property
 # of the service rather than of these feeds.
-name = "redstone-primary-prod"
+name = "redstone-primary-prod"   # the default; may be left out
 
 # The scale this service publishes at, for feeds that do not say otherwise.
 # Optional; eight if omitted, which is what redstone-primary-prod uses and what
@@ -87,13 +87,10 @@ sequencer_url = "https://testnet.lez.logos.co"
 # The deployed aggregator's program account, as `TESTNET.md` publishes it:
 # since LEZ v0.3, the account its program header lives in. Not derived from a build:
 # the daemon submits to what is deployed, which is not necessarily what this
-# checkout would compile.
-#
-# **Replace this value.** It is the v0.2 testnet rehearsal's id, which names
-# nothing on a v0.3 or 0.4 chain. M5's 0.4 deployment is on a local sequencer
-# (`TESTNET.md`), so there is no public one to point at until a 0.4 testnet.
-# Use the header account `wallet program-loader deploy` printed, in hex.
-program_id = "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7"
+# checkout would compile. This is M5's deployment on the public LEZ v0.4.1
+# testnet; for your own, use the header account `wallet program-loader deploy`
+# printed, in hex.
+program_id = "b0af31cbb9a97ec6ee829fcce6da0bac1de59a6f1d503635d43524c050748d43"
 
 # The most cycles a submission may run, for every feed. LEZ charges gas
 # as cycles and refuses a transaction without a limit. Leave it unset: each
@@ -218,6 +215,10 @@ deviation_bps = 50
 [[feed]]
 id = "BTC"
 # decimals = 8   # only when this feed differs from the service default
+# A feed may also set its own triggers, falling back to [triggers] for any it
+# leaves out: a feed registered with a shorter window needs a shorter heartbeat.
+# heartbeat_ms = 120000
+# deviation_bps = 25
 
 [[feed]]
 id = "ETH"

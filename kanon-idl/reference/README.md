@@ -38,11 +38,13 @@ validate.
 
 ### Why a vendored file *as well as* the dependency
 
-`kanon-idl` depends on `twap_oracle_core` and re-exports `OraclePriceAccount`, so the
-type is imported rather than restated — Usability 4 asks for "re-exported, not
-forked", and this honours it. Nothing in this repository redefines a field.
+Up to LEZ v0.2, `kanon-idl` depended on `twap_oracle_core` and re-exported
+`OraclePriceAccount`. Since LEZ v0.3 it defines the struct itself, field for field,
+because upstream had no 0.3 or 0.4 build; `IDL.md` records this as a deviation from
+Usability 4 ("re-exported, not forked") until the re-export is back. While the type
+is a copy, this file is the only thing tying it to upstream.
 
-So why keep the file? Because the *type* and the *published artefact* can drift apart
+Even with the re-export, the *type* and the *published artefact* can drift apart
 without the build noticing. The artefact is what other teams integrate against; if
 Logos changes the standard, the crate and the artefact move together upstream while
 the vendored copy goes stale, and this crate still compiles. `tests/price_account_conformance.rs`

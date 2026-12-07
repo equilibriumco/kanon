@@ -6,15 +6,20 @@ module over the `kanon_relayer` core module. It reimplements no part of verifica
 `kanon-sdk`'s reads and `kanon_sdk::pull::verify`, which is what a consumer
 program runs. It is read-only: no key, no transaction, no relayer running.
 
-- **Feeds.** The five F7 feeds, each with its price at the feed's decimals, when it
-  was observed, its age against `maxAge`, its quorum and the push-mode verdict a
-  consumer program would get. The page refreshes every 10 s.
+- **Feeds.** Each feed Connection names (the five F7 feeds unless told
+  otherwise), with its price at the feed's decimals, when it was observed, its
+  age against `maxAge`, its quorum and the push-mode verdict a consumer program
+  would get. The page refreshes every 10 s.
 - **Feed detail.** The published price and its exact Q64.64 value, the
   registration, and the signer set.
 - **Pull dry run.** Fetches a gateway's latest payload and verifies it the way a
-  pull-mode program would. The answer is one of three: *would verify*, *would be
-  refused* (with the aggregator's own code), or *could not check*.
-- **Connection.** One sequencer and aggregator at a time. The app remembers them.
+  pull-mode program would, for any feed id typed in, listed or not. The answer is
+  one of three: *would verify*, *would be refused* (with the aggregator's own
+  code), or *could not check*.
+- **Connection.** One sequencer and aggregator at a time, and the feeds to read
+  from it: ids separated by commas, each in USD unless written `ID/QUOTE`. The
+  chain has no call that lists its registrations, so a feed is shown once it is
+  named here. The app remembers all three.
 
 Every read is `kanon_relayer.feed_status` or `kanon_relayer.dry_run` (see
 `kanon-module/rust-lib/kanon_relayer.lidl`). The view has no network of its own.

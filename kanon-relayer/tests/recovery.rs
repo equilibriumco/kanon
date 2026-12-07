@@ -596,7 +596,7 @@ async fn the_round_that_stops_the_daemon_does_not_promise_a_retry_first() {
     // them lie: a populated `retry_in_ms`, and only then "stopping". Anything
     // reading that field -- a dashboard, or a human at 3am -- was told about a
     // retry that never happened. @diogofriggo on #82.
-    let refusing = fake_gateway::fixed(404, "no such service", Duration::ZERO).await;
+    let refusing = fake_gateway::fixed(401, "missing or invalid api key", Duration::ZERO).await;
     let relayer = Relayer::new(config(std::slice::from_ref(&refusing.url), &chain.url));
 
     let capture = capture::Capture::start();
@@ -684,6 +684,41 @@ async fn unusable_packages_beside_a_refusing_endpoint_are_not_a_wrong_url_either
 }
 
 #[tokio::test]
+async fn a_refusal_longer_than_the_stopping_streak_is_outlasted() {
+    let chain = fake_sequencer::at(1_800_000_000_000).await;
+    // The audit's repro, past the three rounds that would once have stopped the
+    // daemon: five rounds of a 404 mid-migration, then the gateway answers
+    // again. R.4 asks the daemon to push again once upstream recovers, so it has
+    // to still be running when that happens. iftech/qa-audits#70. (A 403 is a
+    // key refusal and stops, below.)
+    let blip = fake_gateway::refusing_then_recovering(5, 404, SERVED).await;
+    let relayer = Relayer::new(config(std::slice::from_ref(&blip.url), &chain.url));
+
+    let outcome = relayer
+        .run(async { tokio::time::sleep(Duration::from_secs(4)).await })
+        .await;
+
+    assert!(
+        blip.served() > 5,
+        "the gateway was asked {} times, so the recovery was never reached",
+        blip.served()
+    );
+    assert!(
+        outcome.stopped_on_request,
+        "five refused rounds ended the run, so the daemon was gone when the \
+         gateway recovered"
+    );
+    assert!(
+        !outcome.endpoints_refused,
+        "a 404 is not a permanent refusal"
+    );
+    assert_eq!(
+        outcome.failures, 0,
+        "the streak should have cleared when the gateway came back"
+    );
+}
+
+#[tokio::test]
 async fn one_provider_wide_refusal_does_not_end_the_run() {
     let chain = fake_sequencer::at(1_800_000_000_000).await;
     // The shipped example points at two gateways behind one provider -- same WAF,
@@ -719,12 +754,12 @@ async fn one_provider_wide_refusal_does_not_end_the_run() {
 #[tokio::test]
 async fn a_failure_no_retry_can_clear_stops_the_daemon() {
     let chain = fake_sequencer::at(1_800_000_000_000).await;
-    // A 404 is a wrong URL or a revoked credential: retrying it politely forever
+    // A 401 is a missing or wrong key: retrying it politely forever
     // generates traffic, never recovers, and never tells a supervisor anything.
     // Stopping is what surfaces it -- the exit is non-zero and an operator sees a
     // daemon that will not start, rather than one quietly publishing nothing.
     // Copilot on #82.
-    let refusing = fake_gateway::fixed(404, "no such service", Duration::ZERO).await;
+    let refusing = fake_gateway::fixed(401, "missing or invalid api key", Duration::ZERO).await;
     let relayer = Relayer::new(config(std::slice::from_ref(&refusing.url), &chain.url));
 
     let outcome = relayer
@@ -764,7 +799,7 @@ async fn the_observer_sees_every_round_the_one_that_ends_the_run_included() {
     // A refusing gateway drives exactly that path: three refused rounds, then the
     // run ends by itself.
     let chain = fake_sequencer::at(1_800_000_000_000).await;
-    let refusing = fake_gateway::fixed(404, "no such service", Duration::ZERO).await;
+    let refusing = fake_gateway::fixed(401, "missing or invalid api key", Duration::ZERO).await;
     let relayer = Relayer::new(config(std::slice::from_ref(&refusing.url), &chain.url));
 
     let mut seen: Vec<(u64, bool, u32)> = Vec::new();
@@ -869,5 +904,30 @@ async fn a_key_file_that_stops_reading_mid_run_keeps_its_last_good_key() {
         gateway.served() >= 3,
         "rounds after the file stopped reading must still have fetched: {}",
         gateway.served()
+    );
+}
+
+#[tokio::test]
+async fn a_key_the_gateway_refuses_with_403_stops_the_daemon() {
+    // RedStone answers 403, not 401, to no key and to a wrong one (checked
+    // against the live gateway, 2026-12-07). Retried as weather, a revoked key
+    // left the daemon running forever and publishing nothing. @diogofriggo on
+    // #145.
+    let chain = fake_sequencer::at(1_800_000_000_000).await;
+    let refusing = fake_gateway::fixed(403, "Forbidden", Duration::ZERO).await;
+    let relayer = Relayer::new(config(std::slice::from_ref(&refusing.url), &chain.url));
+
+    let outcome = relayer
+        .run(async { tokio::time::sleep(Duration::from_secs(5)).await })
+        .await;
+
+    assert!(
+        !outcome.stopped_on_request && outcome.endpoints_refused,
+        "a 403 on every round should end the run as a refusal"
+    );
+    assert!(
+        outcome.failures >= 3,
+        "stopped after {} rounds",
+        outcome.failures
     );
 }

@@ -284,7 +284,7 @@ delivered here.
 | `methods/` | the RISC Zero guest build for product code; `methods/guest/` is the guest workspace |
 | `pull-lib/` | public-mode pull: inline verification inside a consumer program |
 | `aggregator-program/` | push mode: the program that verifies and publishes |
-| `kanon-idl/` | the RFP-019 price account, re-exported from the crate that defines it, and the aggregator's IDL |
+| `kanon-idl/` | the RFP-019 price account (a conformance-tested copy until upstream's LEZ 0.4 crate is released; `IDL.md`), and the aggregator's IDL |
 | `kanon-idl-cli/` | `kanon-idl`: reads a program's IDL and builds its calls, decodes its state and events; and the tests that hold each IDL to its program |
 | `kanon-clock/` | reading LEZ's clock account off chain |
 | `kanon-sdk/` | the SDK over both modes |

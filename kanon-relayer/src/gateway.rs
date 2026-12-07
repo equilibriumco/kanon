@@ -96,8 +96,15 @@ pub enum FetchError {
         source: reqwest::Error,
     },
 
-    #[error("{gateway}: answered {status}")]
-    Status { gateway: String, status: u16 },
+    #[error("{gateway}: answered {status}{}", if *keyed { "" } else { " (sent no key)" })]
+    Status {
+        gateway: String,
+        status: u16,
+        /// Whether the request carried an `x-api-key`. `RedStone`'s gateways
+        /// answer 403 to one that does not, so a 403 without a key is a
+        /// configuration to fix, and the log says so.
+        keyed: bool,
+    },
 
     #[error("{gateway}: the fetch did not run to completion: {detail}")]
     TaskFailed { gateway: String, detail: String },
@@ -143,6 +150,7 @@ pub async fn fetch_latest(
         return Err(FetchError::Status {
             gateway: gateway.name(),
             status: status.as_u16(),
+            keyed: gateway.key.is_some(),
         });
     }
 

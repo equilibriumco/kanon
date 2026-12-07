@@ -4,19 +4,52 @@
 // against what the module actually answers (tests/fixtures/module-answers.json,
 // written by kanon-module's own tests). The QML only lays out what these return.
 
-// The five F7 feeds (FEEDS.md). The chain names assets by account id, not by
-// ticker, so the pair a person reads comes from here.
-var FEEDS = [
-    { feed: "BTC", quote: "USD" },
-    { feed: "ETH", quote: "USD" },
-    { feed: "SOL", quote: "USD" },
-    { feed: "XMR", quote: "USD" },
-    { feed: "ZEC", quote: "USD" }
-];
+// The feeds the dashboard reads unless Connection says otherwise: the five F7
+// feeds (FEEDS.md). The chain names assets by account id, not by ticker, and
+// the module has no call that lists registrations, so which feeds to read and
+// the quote a person reads each in come from here or from Connection.
+var DEFAULT_QUOTE = "USD";
+var DEFAULT_FEEDS = "BTC, ETH, SOL, XMR, ZEC";
+
+// A feed list as typed: ids separated by commas or white space, each
+// optionally with its quote ("EURC/EUR"), USD when left out. Empty entries,
+// entries with no id ("/EUR") and repeats are dropped, so this may be empty.
+function feedEntries(text) {
+    var seen = {};
+    var feeds = [];
+    String(text === undefined || text === null ? "" : text).split(/[\s,]+/).forEach(function (entry) {
+        if (entry === "")
+            return;
+        var slash = entry.indexOf("/");
+        var feed = slash < 0 ? entry : entry.slice(0, slash);
+        var quote = slash < 0 ? "" : entry.slice(slash + 1);
+        if (feed === "" || seen[feed])
+            return;
+        seen[feed] = true;
+        feeds.push({ feed: feed, quote: quote !== "" ? quote : DEFAULT_QUOTE });
+    });
+    return feeds;
+}
+
+// Connection's list: as `feedEntries`, and the default list when it names
+// nothing, since an overview of no feeds is never what was meant.
+function parseFeeds(text) {
+    var feeds = feedEntries(text);
+    return feeds.length > 0 ? feeds : feedEntries(DEFAULT_FEEDS);
+}
+
+// The list written back, the form Connection shows and Settings keeps.
+function formatFeeds(feeds) {
+    return feeds.map(function (f) {
+        return f.quote === DEFAULT_QUOTE ? f.feed : f.feed + "/" + f.quote;
+    }).join(", ");
+}
+
+var FEEDS = parseFeeds(DEFAULT_FEEDS);
 
 // Where Connection starts: the testnet deployment (TESTNET.md).
 var DEFAULT_SEQUENCER = "https://testnet.lez.logos.co";
-var DEFAULT_PROGRAM = "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7";
+var DEFAULT_PROGRAM = "b0af31cbb9a97ec6ee829fcce6da0bac1de59a6f1d503635d43524c050748d43";
 var DEFAULT_GATEWAY = "https://oracle-gateway.a.redstone.finance";
 var DEFAULT_DATA_SERVICE = "redstone-primary-prod";
 
@@ -26,11 +59,24 @@ var SUCCESS = "success";
 var WARNING = "warning";
 var ERROR = "error";
 
-function pair(feed) {
+// "BTC / USD". The quote is the one the dashboard read the feed under
+// (`status.quote`, set from the configured list), else the default list's.
+function pair(feed, quote) {
+    if (quote)
+        return feed + " / " + quote;
     for (var i = 0; i < FEEDS.length; i++)
         if (FEEDS[i].feed === feed)
             return feed + " / " + FEEDS[i].quote;
     return feed;
+}
+
+// A status with the quote the configured list gives its feed, for `row`.
+function quoted(status, quote) {
+    var copy = {};
+    for (var key in status)
+        copy[key] = status[key];
+    copy.quote = quote;
+    return copy;
 }
 
 // What the bridge hands a callModuleAsync callback, as an object. The bridge
@@ -173,7 +219,7 @@ function row(status) {
         ageFraction = Math.min(1, status.age_ms / status.max_age_ms);
     return {
         feed: status.feed,
-        pair: pair(status.feed),
+        pair: pair(status.feed, status.quote),
         price: hasPrice ? grouped(status.price) : "—",
         observed: typeof status.timestamp_ms === "number" ? utcTime(status.timestamp_ms) : "—",
         age: typeof status.age_ms === "number"

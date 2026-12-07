@@ -54,3 +54,9 @@ pub use value::{median, Value};
 /// `riscv32` cross-compile of product code is exercised continuously rather
 /// than first attempted once the verification path is complete.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+// Display for the error types, for host callers only: compiled into a guest it
+// changes the image id, which is the deployed program id. Appended last so no
+// line above moves.
+#[cfg(not(target_os = "zkvm"))]
+mod display;

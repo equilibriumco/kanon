@@ -56,6 +56,7 @@ fn assert_inventory_is_complete(reason: Reason) {
         Reason::GatewayUnreachable
         | Reason::GatewayRejected
         | Reason::GatewayRefused
+        | Reason::GatewayDenied
         | Reason::GatewayTimeout
         | Reason::FetchInternal
         | Reason::PackageSignatureMalformed
@@ -77,16 +78,17 @@ fn the_inventory_covers_every_variant() {
     }
     assert_eq!(
         EVERY_REASON.len(),
-        9,
+        10,
         "a variant was added without extending the inventory"
     );
 }
 
 /// Every variant, so the tests below cannot quietly miss one.
-const EVERY_REASON: [Reason; 9] = [
+const EVERY_REASON: [Reason; 10] = [
     Reason::GatewayUnreachable,
     Reason::GatewayRejected,
     Reason::GatewayRefused,
+    Reason::GatewayDenied,
     Reason::GatewayTimeout,
     Reason::FetchInternal,
     Reason::PackageSignatureMalformed,
@@ -106,6 +108,7 @@ fn the_codes_are_stable() {
             "gateway_unreachable",
             "gateway_rejected",
             "gateway_refused",
+            "gateway_denied",
             "gateway_timeout",
             "fetch_internal",
             "package_signature_malformed",
@@ -177,7 +180,10 @@ fn only_the_gateway_reasons_are_transient() {
     for reason in EVERY_REASON {
         let expected = matches!(
             reason,
-            Reason::GatewayUnreachable | Reason::GatewayRejected | Reason::GatewayTimeout
+            Reason::GatewayUnreachable
+                | Reason::GatewayRejected
+                | Reason::GatewayDenied
+                | Reason::GatewayTimeout
         );
         assert_eq!(
             reason.is_transient(),
@@ -252,21 +258,50 @@ fn a_status_no_retry_can_fix_is_not_treated_as_weather() {
     // means a mistyped gateway URL or a revoked credential is classified as
     // weather -- the back-off absorbs it quietly and it may never page anyone,
     // even though nothing will ever clear it.
-    for status in [400_u16, 401, 403, 404, 410, 451] {
+    //
+    // Since RedStone's gateways need a key, those statuses are 401 and 403: a
+    // missing or wrong key, which RedStone answers with 403 (iftech/qa-audits#70,
+    // @diogofriggo on #145).
+    for status in [401_u16, 403] {
+        for keyed in [true, false] {
+            let error = FetchError::Status {
+                gateway: "https://gw.example".to_owned(),
+                status,
+                keyed,
+            };
+            let reason = Reason::from(&error);
+            assert_eq!(
+                reason,
+                Reason::GatewayRefused,
+                "{status} should be permanent"
+            );
+            assert!(
+                !reason.is_transient(),
+                "{status} cannot be cleared by retrying"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_refusal_that_may_be_the_providers_is_retried_not_stopped_on() {
+    // R.4: a temporary upstream error leaves the daemon able to push again. A
+    // 404 mid-migration may be one, and from here it looks the same as a wrong
+    // URL, so it is retried at the back-off and logged as an error rather than
+    // ending the run. iftech/qa-audits#70.
+    for status in [400_u16, 404, 410, 451] {
         let error = FetchError::Status {
             gateway: "https://gw.example".to_owned(),
             status,
+            keyed: true,
         };
         let reason = Reason::from(&error);
         assert_eq!(
             reason,
-            Reason::GatewayRefused,
-            "{status} should be permanent"
+            Reason::GatewayDenied,
+            "{status} is denied, not refused"
         );
-        assert!(
-            !reason.is_transient(),
-            "{status} cannot be cleared by retrying"
-        );
+        assert!(reason.is_transient(), "{status} is retried");
     }
 }
 
@@ -279,6 +314,7 @@ fn a_status_that_means_later_rather_than_never_stays_transient() {
         let error = FetchError::Status {
             gateway: "https://gw.example".to_owned(),
             status,
+            keyed: true,
         };
         let reason = Reason::from(&error);
         assert_eq!(
@@ -296,6 +332,7 @@ fn server_errors_are_what_the_back_off_is_for() {
         let error = FetchError::Status {
             gateway: "https://gw.example".to_owned(),
             status,
+            keyed: true,
         };
         assert_eq!(Reason::from(&error), Reason::GatewayRejected);
         assert!(Reason::from(&error).is_transient());
@@ -311,6 +348,7 @@ fn a_gateway_failure_carries_its_gateway_in_a_field_of_its_own() {
     let error = FetchError::Status {
         gateway: "https://gw.example".to_owned(),
         status: 503,
+        keyed: true,
     };
     assert_eq!(error.gateway(), "https://gw.example");
 
@@ -331,6 +369,7 @@ fn a_redirect_or_an_informational_status_is_not_retried_forever() {
         let error = FetchError::Status {
             gateway: "https://gw.example".to_owned(),
             status,
+            keyed: true,
         };
         let reason = Reason::from(&error);
         assert!(

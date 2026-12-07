@@ -24,15 +24,19 @@ Rectangle {
         property string program: Feeds.DEFAULT_PROGRAM
         property string gateway: Feeds.DEFAULT_GATEWAY
         property string dataService: Feeds.DEFAULT_DATA_SERVICE
+        property string feeds: Feeds.DEFAULT_FEEDS
     }
     property alias sequencer: connection.sequencer
     property alias program: connection.program
     property alias gateway: connection.gateway
     property alias dataService: connection.dataService
+    property alias feeds: connection.feeds
+    // The feeds read each round, from Connection's list.
+    readonly property var feedList: Feeds.parseFeeds(feeds)
 
     // The latest FeedStatus per feed, and the round that produced them. A round
     // replaces them whole, so a row never mixes two reads.
-    property var statuses: Feeds.FEEDS.map(function (f) { return Feeds.unavailable(f.feed, "not read yet"); })
+    property var statuses: notRead(feedList)
     property double refreshedAt: 0
     // Which round is current. An answer from an earlier one (a round still in
     // flight when the connection changed) is dropped, not shown.
@@ -41,6 +45,10 @@ Rectangle {
     property double now: Date.now()
 
     readonly property var summary: Feeds.summary(statuses)
+
+    function notRead(list) {
+        return list.map(function (f) { return Feeds.quoted(Feeds.unavailable(f.feed, "not read yet"), f.quote); });
+    }
 
     function statusOf(feed) {
         for (var i = 0; i < statuses.length; i++)
@@ -75,14 +83,15 @@ Rectangle {
             return;
         generation += 1;
         var mine = generation;
-        var round = new Array(Feeds.FEEDS.length);
-        var left = Feeds.FEEDS.length;
+        var list = feedList;
+        var round = new Array(list.length);
+        var left = list.length;
         reading = true;
-        Feeds.FEEDS.forEach(function (f, i) {
+        list.forEach(function (f, i) {
             call("feed_status", [sequencer, program, f.feed], function (status) {
                 if (mine !== generation)
                     return;
-                round[i] = status.callError ? Feeds.unavailable(f.feed, status.callError) : status;
+                round[i] = Feeds.quoted(status.callError ? Feeds.unavailable(f.feed, status.callError) : status, f.quote);
                 left -= 1;
                 if (left === 0) {
                     statuses = round;
@@ -93,10 +102,11 @@ Rectangle {
         });
     }
 
-    function reconnect(newSequencer, newProgram) {
+    function reconnect(newSequencer, newProgram, newFeeds) {
         sequencer = newSequencer.trim();
         program = newProgram.trim();
-        statuses = Feeds.FEEDS.map(function (f) { return Feeds.unavailable(f.feed, "not read yet"); });
+        feeds = Feeds.formatFeeds(Feeds.parseFeeds(newFeeds));
+        statuses = notRead(feedList);
         refreshedAt = 0;
         refresh(true);
     }
@@ -135,7 +145,7 @@ Rectangle {
         stack.push(Qt.resolvedUrl("FeedDetailPage.qml"), { dashboard: root, feed: feed });
     }
     function showDryRun(feed) {
-        stack.push(Qt.resolvedUrl("DryRunPage.qml"), { dashboard: root, feed: feed || "BTC" });
+        stack.push(Qt.resolvedUrl("DryRunPage.qml"), { dashboard: root, feed: feed || feedList[0].feed });
     }
     function showConnection() {
         stack.push(Qt.resolvedUrl("ConnectionPage.qml"), { dashboard: root });
