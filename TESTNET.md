@@ -7,18 +7,66 @@ public testnet -- and is a demonstration, not a service. The code is unaudited
 (README, *Status and disclaimer*), none of these is a production deployment, and
 operating one is outside the scope of the work delivered here.
 
+## M5: LEZ v0.4.1, on the public testnet
+
+Recorded 2026-12-02 against `https://testnet.lez.logos.co`, which runs LEZ
+v0.4.1, the release the product lockfiles pin. This is the current deployment,
+and what satisfies **F7** and the M5 half of **S1**: the M5-01 deployment made
+on a public chain.
+
+`scripts/deploy-aggregator.sh deploy`, from `d2aae86`: the guest up through
+`program_loader`, the admin funded and established, and F7's five feeds
+registered against `FEEDS.md`'s roster -- five signers, threshold three, a
+900,000 ms window. Every step paid fees. The admin and header keys are M5-01's, held apart
+(ADR M5-00:01, decision 9) and not in this repository; the program is not
+frozen, so the header key can still replace it.
+
+| | |
+| --- | --- |
+| sequencer | `https://testnet.lez.logos.co`, LEZ v0.4.1 |
+| program (header account) | `b0af31cbb9a97ec6ee829fcce6da0bac1de59a6f1d503635d43524c050748d43` (base58 `CthhU991AWx3Yapv92Lw4TvQ87gtXeRBq5qa7JgfkC9p`) |
+| image id | `b5bf26beac8a4234c2e4cb2cbd375834d7bd5beaafe4eec0074e25918eba7d48` |
+| guest sha256 | `80891bb20d98c53309025fd2f983d802286fd21f67f0e9f1d41548a99f6e3cf9` |
+| admin | `5fdb5d61d6cf8a1b719da5e7d85791a124a6ee805df90ebc15c58f664c77110a` |
+| payer | `b5ce136db30caec8ba6deb2611d900e1a81623636500d52354274e32edeb9256` |
+
+| feed | price account |
+| --- | --- |
+| BTC | `dd1f53f48adc27aa79c253966f5c3256a7177b2aeb458c951ee88ee4b18e55ec` |
+| ETH | `d958898ef07d1c722bc7e82f977c9578292e0af8d8d111101783dcfd3fd7c17b` |
+| SOL | `68db32f121e642ebb4d7644979f8ef78cd6f901f424f416fb37c33ff1c139542` |
+| XMR | `1defd2438aeef565eb6b1d3df04c6144abdbb4fa108866e61c5f93110015e515` |
+| ZEC | `4cb575a18d7c1bea92fa1dd5abf52f1d0309f4e9551f224af70e3c9687a9b028` |
+
+**No prices are published yet.** RedStone's gateways now refuse requests
+without an API key, and the relayer runs once a key is arranged. Until then each
+price account is unwritten, which `kanon query` reports as such.
+
+### Checking it
+
+The image id is the guest built in the pinned container with
+`KANON_GENESIS_ADMIN` set to the admin above, so it is reproducible from
+`d2aae86`. Against the chain:
+
+```sh
+export KANON_SEQUENCER_URL=https://testnet.lez.logos.co
+export KANON_PROGRAM_ID=b0af31cbb9a97ec6ee829fcce6da0bac1de59a6f1d503635d43524c050748d43
+kanon program          # prints the image id above, and whether it is frozen
+kanon query BTC        # names the price account; exit 3 until a price is published
+```
+
 ## M5: LEZ 0.4, on a local sequencer
 
-M5 runs on LEZ 0.4. The deployment recorded below was made at `dev`
-`f6afdd28`, against a local standalone sequencer built from it
-(`scripts/lez-sequencer.sh`). The product lockfiles have since moved to the
-release `v0.4.1` (`34782113`), by way of `v0.4.0-rc3` (`bafd07be`); those
-moves changed the clock account, how accounts are derived from their keys, and
-the guests' LEZ and RISC Zero dependencies (ADR M5-00:02), and this deployment
-has not been repeated at either. The public testnet moved to v0.4 on
-2026-12-01, and the public deployment on it is the next step; it is not made
-yet. What is recorded here is the M5-01 deployment and the M5-02 relayer, run
-against the local chain on 2026-10-20 from `03f9906`.
+> **Superseded by the public deployment above.** It records the same steps,
+> and a relayer run, against a local chain.
+
+The deployment recorded below was made at `dev` `f6afdd28`, against a local
+standalone sequencer built from it (`scripts/lez-sequencer.sh`). The product
+lockfiles have since moved to the release `v0.4.1` (`34782113`), by way of
+`v0.4.0-rc3` (`bafd07be`); those moves changed the clock account, how accounts
+are derived from their keys, and the guests' LEZ and RISC Zero dependencies
+(ADR M5-00:02). What is recorded here is the M5-01 deployment and the M5-02
+relayer, run against the local chain on 2026-10-20 from `03f9906`.
 
 ### The deployment
 

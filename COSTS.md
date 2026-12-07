@@ -881,8 +881,8 @@ account rather than from the guest input stream pays something different for it.
 
 ## What the numbers say
 
-**Recovery is the whole cost.** At three signers it is 95.85% of an update, and
-the four other components together are 4.15%. No arrangement of the remaining
+**Recovery is the whole cost.** At three signers it is 95.97% of an update, and
+the four other components together are 4.03%. No arrangement of the remaining
 code matters next to it. If LEZ ever offers a secp256k1 precompile, that is the
 one lever worth pulling, and `VerifierBackend` exists so that pulling it is one
 new implementor and one type parameter
@@ -904,7 +904,7 @@ that does not change the decision.
 
 **Decoding is free, and so is the signer-set check.** Together they are 0.11% of
 an update. The wire format is a backwards walk over fixed-width fields with no
-allocation, and the membership check is a linear scan of at most 32 addresses.
+allocation, and the membership check is a linear scan of at most 12 addresses (`MAX_SIGNERS`).
 That scan is quadratic in the signer count — every package scans the whole set —
 which the numbers show and which is still not worth acting on: 970 cycles at five
 signers.

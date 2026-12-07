@@ -5,10 +5,11 @@ for both modes. The second is a manipulation analysis that covers signer
 compromise, replay of stale packages, and signer-set update delays. This document
 gives both.
 
-The analysis covers the verification core as built in M1, and the account write in
-`aggregator-program`. Two of its conclusions depend on decisions that M2 and M3
-have not made yet. These are the authorisation of `submit_price`, and the pull
-library, which is still a stub. The text says so at each place.
+The analysis covers the verification core as built in M1, the account write in
+`aggregator-program`, and the pull library (`pull-lib`) built in M3 over the same
+core. Two conclusions depended on decisions made after M1: M2-02 settled the
+authorisation of `submit_price` (permissionless, below), and M3 built the pull
+library on `verifier-core`, so it refuses what the push path refuses.
 
 ## The mechanisms the analysis rests on
 
@@ -356,8 +357,8 @@ packet, and not only here.
    is a live security exposure for the length of the lag.
 6. **Document the roster obligation for pull consumers.** Nobody can fix a pull
    consumer centrally.
-7. **Decide the authorisation of `submit_price` in M2-02, with its sourcing rule.**
-   Authorisation without a sourcing rule buys little.
+7. **`submit_price` is permissionless (M2-02, [ADR 32][adr32]).** The sourcing rule
+   is the relayer's, recommendation 4: authorisation without one buys little.
 
 ## What this document does not cover
 

@@ -100,8 +100,8 @@
 //! either way.
 //!
 //! Named here because this is where a consumer author meets it. The
-//! recommendation belongs to the SDK doc packet (S5) and the end-to-end README
-//! (S4), and neither is written yet.
+//! recommendation is in the SDK doc packet (`doc-packets/sdk.md`, S5) and the
+//! end-to-end README (`README.md`, step 7, S4).
 //!
 //! # 5. Verification is not authorisation
 //!
