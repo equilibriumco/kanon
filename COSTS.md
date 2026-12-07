@@ -882,7 +882,8 @@ account rather than from the guest input stream pays something different for it.
 ## What the numbers say
 
 **Recovery is the whole cost.** At three signers it is 95.97% of an update, and
-the four other components together are 4.03%. No arrangement of the remaining
+the four other components share the remaining 4.03% (their rows, each
+rounded, add up to 4.04%). No arrangement of the remaining
 code matters next to it. If LEZ ever offers a secp256k1 precompile, that is the
 one lever worth pulling, and `VerifierBackend` exists so that pulling it is one
 new implementor and one type parameter
