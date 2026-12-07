@@ -107,22 +107,27 @@ pub enum ApiKeyFileError {
 /// [`ApiKeyFileError`] naming the file and what was wrong with it, never the
 /// key.
 pub fn api_key_from_file(path: &str) -> Result<ApiKey, ApiKeyFileError> {
+    use std::io::Read as _;
+    let unreadable = |error: std::io::Error| ApiKeyFileError::Unreadable {
+        path: path.to_owned(),
+        detail: error.to_string(),
+    };
+    // Opened once, and the permissions checked on that handle: checking the
+    // path and then reading it again would let a rename-based rotation swap a
+    // world-readable file in between, and read it past the check. @diogofriggo
+    // on #144.
+    let mut file = std::fs::File::open(path).map_err(unreadable)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        let meta = std::fs::metadata(path).map_err(|error| ApiKeyFileError::Unreadable {
-            path: path.to_owned(),
-            detail: error.to_string(),
-        })?;
+        let meta = file.metadata().map_err(unreadable)?;
         if meta.permissions().mode() & 0o077 != 0 {
             return Err(ApiKeyFileError::Exposed(path.to_owned()));
         }
     }
 
-    let text = std::fs::read_to_string(path).map_err(|error| ApiKeyFileError::Unreadable {
-        path: path.to_owned(),
-        detail: error.to_string(),
-    })?;
+    let mut text = String::new();
+    file.read_to_string(&mut text).map_err(unreadable)?;
     ApiKey::parse(&text).ok_or_else(|| ApiKeyFileError::Malformed(path.to_owned()))
 }
 

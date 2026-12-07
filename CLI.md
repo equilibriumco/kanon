@@ -316,9 +316,11 @@ the same way `submit` reads it, and a fetched payload is the one `submit` would
 send: the roster's packages, each stranger named on stderr. A `--payload` file is
 checked as it is.
 
-Exactly one of `--gateway` and `--payload`. Use the first to ask "would a fresh
+One of `--gateway` and `--payload`. Use the first to ask "would a fresh
 payload be accepted right now", and the second to ask "why was *this* one
-rejected".
+rejected". Both given as flags is refused. With `--payload` nothing is fetched,
+so an exported `KANON_GATEWAY` and `KANON_GATEWAY_KEY_FILE` are left unused
+rather than refused.
 
 **The number in brackets is the chain's.** It comes from the aggregator's own
 `SubmitError::code`, not from a second table kept here — so a code means the same

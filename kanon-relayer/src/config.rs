@@ -275,6 +275,35 @@ impl GatewayEntry {
             Self::Url(url) | Self::Keyed(KeyedGateway { url, .. }) => url,
         }
     }
+
+    /// The gateway this entry names, with its key read from its file now.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] naming the file and what was wrong with it, never the
+    /// key.
+    pub fn read(&self) -> Result<crate::gateway::Gateway, ConfigError> {
+        match self {
+            Self::Url(url) => Ok(crate::gateway::Gateway::open(url.clone())),
+            Self::Keyed(keyed) => kanon_chain::api_key_from_file(&keyed.api_key_file)
+                .map(|key| crate::gateway::Gateway {
+                    url: keyed.url.clone(),
+                    key: Some(key),
+                    key_file: Some(keyed.api_key_file.clone()),
+                })
+                .map_err(|error| match error {
+                    kanon_chain::ApiKeyFileError::Unreadable { path, detail } => {
+                        ConfigError::GatewayKeyUnreadable { path, detail }
+                    }
+                    kanon_chain::ApiKeyFileError::Exposed(path) => {
+                        ConfigError::GatewayKeyExposed(path)
+                    }
+                    kanon_chain::ApiKeyFileError::Malformed(path) => {
+                        ConfigError::GatewayKeyMalformed(path)
+                    }
+                }),
+        }
+    }
 }
 
 /// What `redstone-primary-prod` publishes at, and what `FEEDS.md` records.
@@ -543,25 +572,7 @@ impl RelayerConfig {
         self.data_service
             .gateways
             .iter()
-            .map(|entry| match entry {
-                GatewayEntry::Url(url) => Ok(crate::gateway::Gateway::open(url.clone())),
-                GatewayEntry::Keyed(keyed) => kanon_chain::api_key_from_file(&keyed.api_key_file)
-                    .map(|key| crate::gateway::Gateway {
-                        url: keyed.url.clone(),
-                        key: Some(key),
-                    })
-                    .map_err(|error| match error {
-                        kanon_chain::ApiKeyFileError::Unreadable { path, detail } => {
-                            ConfigError::GatewayKeyUnreadable { path, detail }
-                        }
-                        kanon_chain::ApiKeyFileError::Exposed(path) => {
-                            ConfigError::GatewayKeyExposed(path)
-                        }
-                        kanon_chain::ApiKeyFileError::Malformed(path) => {
-                            ConfigError::GatewayKeyMalformed(path)
-                        }
-                    }),
-            })
+            .map(GatewayEntry::read)
             .collect()
     }
 

@@ -57,8 +57,9 @@ pub struct Args {
     /// The RedStone feed id, e.g. `BTC`.
     pub feed: String,
 
-    /// A RedStone DDL gateway to fetch a fresh payload from.
-    #[arg(long, env = "KANON_GATEWAY", conflicts_with = "payload")]
+    /// A RedStone DDL gateway to fetch a fresh payload from. `KANON_GATEWAY`
+    /// when not given.
+    #[arg(long, conflicts_with = "payload")]
     pub gateway: Option<String>,
 
     /// A file holding a payload to check instead of fetching one.
@@ -71,8 +72,9 @@ pub struct Args {
 
     /// A file holding the gateway's API key, which RedStone's gateways have asked
     /// for since November 2026. Its owner's alone (`chmod 600`); the key is sent
-    /// as `x-api-key` and never printed.
-    #[arg(long, env = "KANON_GATEWAY_KEY_FILE", conflicts_with = "payload")]
+    /// as `x-api-key` and never printed. `KANON_GATEWAY_KEY_FILE` when not
+    /// given.
+    #[arg(long, conflicts_with = "payload")]
     pub gateway_key_file: Option<String>,
 
     /// The base asset the consumer expects the feed to price, hex. Defaults to
@@ -338,13 +340,24 @@ async fn payload(args: &Args, terms: &Terms) -> Result<Vec<u8>, Failure> {
             .map_err(|error| Failure::Refused(format!("{}: {error}", path.display())));
     }
 
-    let Some(url) = &args.gateway else {
+    // The two environment variables are read here, past the `--payload`
+    // branch, rather than through clap's `env`: clap counts an environment
+    // value as given when it checks conflicts, so an exported KANON_GATEWAY or
+    // KANON_GATEWAY_KEY_FILE -- which `doc-packets/cli.md` lists to export --
+    // refused every `--payload` run. Both flags given explicitly are still a
+    // conflict. @diogofriggo on #144.
+    let gateway_flag = args.gateway.clone().or_else(|| from_env("KANON_GATEWAY"));
+    let key_file = args
+        .gateway_key_file
+        .clone()
+        .or_else(|| from_env("KANON_GATEWAY_KEY_FILE"));
+    let Some(url) = &gateway_flag else {
         return Err(Failure::Refused(
             "no payload: pass --gateway to fetch one, or --payload to check a file".to_owned(),
         ));
     };
     gateway::check(url)?;
-    let gateway_key = gateway::key(args.gateway_key_file.as_deref())?;
+    let gateway_key = gateway::key(key_file.as_deref())?;
 
     let body = gateway::fetch(url, gateway_key.as_ref(), &args.data_service).await?;
     let reconstructed = kanon_sdk::payload::parse_latest(&body, |id| id == args.feed, |_| decimals)
@@ -419,4 +432,10 @@ pub(crate) async fn clock(
                 "the clock account has no data, so no package's age can be judged".to_owned(),
             )
         })
+}
+
+/// An environment variable's value, unless it is unset or empty, as clap's
+/// `env` treats it.
+fn from_env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
 }

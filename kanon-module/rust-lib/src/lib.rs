@@ -294,26 +294,42 @@ impl KanonRelayerModule for KanonRelayer {
     ) -> DryRun {
         // The key `start`'s configuration gives this gateway, if any. A gateway
         // it does not name is fetched without one, which `RedStone`'s refuse.
-        let key = match self
-            .config
-            .as_ref()
-            .map(RelayerConfig::gateways)
-            .transpose()
-        {
-            Ok(gateways) => gateways
-                .into_iter()
-                .flatten()
-                .find(|configured| configured.url == gateway)
-                .and_then(|configured| configured.key),
-            Err(error) => return reads::refused_dry_run(&feed, error.to_string()),
+        //
+        // Only the matching entry's key file is read, and none when nothing
+        // matches: reading them all refused every dry run when any one file had
+        // gone missing or been rotated in at the wrong mode, even for a gateway
+        // needing no key. URLs match as `same_url` says, so the form's URL
+        // finds the configured one with or without a trailing `/`.
+        // @diogofriggo on #144.
+        // With several keys for one URL, the first that reads is used.
+        let mut first_error = None;
+        let mut target = None;
+        let matching =
+            self.config.iter().flat_map(|config| {
+                config.data_service.gateways.iter().filter(|configured| {
+                    kanon_relayer::gateway::same_url(configured.url(), &gateway)
+                })
+            });
+        for entry in matching {
+            match entry.read() {
+                Ok(configured) => {
+                    target = Some(configured);
+                    break;
+                }
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        let target = match (target, first_error) {
+            (Some(configured), _) => kanon_relayer::Gateway {
+                url: gateway,
+                ..configured
+            },
+            (None, Some(error)) => return reads::refused_dry_run(&feed, error.to_string()),
+            (None, None) => kanon_relayer::Gateway::open(gateway),
         };
-        reads::dry_run(
-            &sequencer_url,
-            &program_id,
-            &feed,
-            &kanon_relayer::Gateway { url: gateway, key },
-            &data_service,
-        )
+        reads::dry_run(&sequencer_url, &program_id, &feed, &target, &data_service)
     }
 
     fn about_to_unload(&mut self) -> logos_rust_sdk::Shutdown {
