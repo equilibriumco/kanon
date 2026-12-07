@@ -464,13 +464,17 @@ fn a_data_service_that_names_none_is_redstone_primary_prod() {
 
 #[test]
 fn a_feeds_own_heartbeat_shorter_than_the_poll_is_refused() {
+    // Appended lines belong to the last `[[feed]]`, ETH.
     let text = valid().replace("deviation_bps = 50", "deviation_bps = 50\npoll_ms = 60000")
         + "heartbeat_ms = 30000\n";
     assert_eq!(
         RelayerConfig::parse(&text),
-        Err(ConfigError::PollOutlastsHeartbeat {
-            poll_ms: 60_000,
-            heartbeat_ms: 30_000
+        Err(ConfigError::InFeed {
+            feed: "ETH".to_owned(),
+            error: Box::new(ConfigError::PollOutlastsHeartbeat {
+                poll_ms: 60_000,
+                heartbeat_ms: 30_000
+            })
         })
     );
 }
@@ -478,8 +482,20 @@ fn a_feeds_own_heartbeat_shorter_than_the_poll_is_refused() {
 #[test]
 fn a_feeds_own_deviation_is_held_to_the_same_range() {
     let text = valid() + "deviation_bps = 10000\n";
+    let refused = RelayerConfig::parse(&text).expect_err("10000 bps is out of range");
     assert_eq!(
-        RelayerConfig::parse(&text),
-        Err(ConfigError::DeviationOutOfRange(10_000))
+        refused,
+        ConfigError::InFeed {
+            feed: "ETH".to_owned(),
+            error: Box::new(ConfigError::DeviationOutOfRange(10_000))
+        }
+    );
+    // The message names the feed, so the operator knows it is ETH's own
+    // threshold and not `[triggers]`'s. @diogofriggo on #145.
+    assert!(
+        refused
+            .to_string()
+            .starts_with("feed ETH: deviation_bps is 10000"),
+        "{refused}"
     );
 }

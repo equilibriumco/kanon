@@ -194,6 +194,15 @@ pub enum ConfigError {
          100% can never be crossed, so the deviation trigger would never fire"
     )]
     DeviationOutOfRange(u32),
+
+    /// One of the errors above, in a feed's own triggers rather than in
+    /// `[triggers]`, so the message says which feed to fix. @diogofriggo on
+    /// #145.
+    #[error("feed {feed}: {error}")]
+    InFeed {
+        feed: String,
+        error: Box<ConfigError>,
+    },
 }
 
 /// Where the signed packages come from.
@@ -306,7 +315,6 @@ impl GatewayEntry {
     }
 }
 
-/// What `redstone-primary-prod` publishes at, and what `FEEDS.md` records.
 /// The data service a configuration that names none fetches: `RedStone`'s
 /// primary production service, F8's default.
 pub const DEFAULT_DATA_SERVICE: &str = "redstone-primary-prod";
@@ -315,6 +323,7 @@ fn default_data_service() -> String {
     DEFAULT_DATA_SERVICE.to_owned()
 }
 
+/// What `redstone-primary-prod` publishes at, and what `FEEDS.md` records.
 const fn default_decimals() -> u8 {
     8
 }
@@ -868,19 +877,23 @@ impl RelayerConfig {
         // A feed's own triggers are held to the rules `[triggers]`'s are. The
         // poll is one for every feed, so it has to fit inside each heartbeat.
         for feed in &self.feeds {
+            let in_feed = |error| ConfigError::InFeed {
+                feed: feed.id.clone(),
+                error: Box::new(error),
+            };
             let heartbeat_ms = self.heartbeat_ms_for(feed);
             if heartbeat_ms == 0 {
-                return Err(ConfigError::ZeroHeartbeat);
+                return Err(in_feed(ConfigError::ZeroHeartbeat));
             }
             if self.poll_ms() > heartbeat_ms {
-                return Err(ConfigError::PollOutlastsHeartbeat {
+                return Err(in_feed(ConfigError::PollOutlastsHeartbeat {
                     poll_ms: self.poll_ms(),
                     heartbeat_ms,
-                });
+                }));
             }
             let deviation_bps = self.deviation_bps_for(feed);
             if deviation_bps == 0 || deviation_bps >= 10_000 {
-                return Err(ConfigError::DeviationOutOfRange(deviation_bps));
+                return Err(in_feed(ConfigError::DeviationOutOfRange(deviation_bps)));
             }
         }
 
