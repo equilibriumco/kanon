@@ -59,9 +59,9 @@ binary, and the exit codes to `CLI.md`.
   - `https://github.com/equilibriumco/kanon` at `aedf72bf5ee6`.
   - `https://github.com/logos-blockchain/logos-execution-zone` at `v0.4.1`
     (`34782113`), for the sequencer and the wallet.
-- **Runtime target:** local (a standalone LEZ v0.4.1 sequencer). The public
-  testnet runs v0.4 since 2026-12-01 and Kanon is not deployed there yet; once
-  it is, step 2 is skipped and the program id comes from `TESTNET.md`.
+- **Runtime target:** local (a standalone LEZ v0.4.1 sequencer). Against the
+  public v0.4.1 testnet, where Kanon is deployed since 2026-12-02, step 2 is
+  skipped and the program id comes from `TESTNET.md`.
 - **Prerequisites:**
   - Linux x86_64. Docker with the compose and buildx plugins. Without Docker,
     `KANON_SEQUENCER_RUNTIME=host` runs the sequencer as a host process after
