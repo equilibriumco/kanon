@@ -36,16 +36,18 @@ function feedEntries(text) {
 // (Connection's) gives the feed, else USD. Decided from that one entry, so a
 // slash elsewhere in the text cannot change it. More than one entry is refused
 // rather than all but the first dropped, and so is none. @diogofriggo on #145.
-// Answers {feed, quote} or {error}.
+// Answers {feed, quote}, or {error} as a code -- "none", or "several" with the
+// entries in `named` -- for the page to phrase, since translation (qsTr) is
+// the page's. @diogofriggo on #146.
 function dryRunFeed(text, list) {
     var tokens = String(text === undefined || text === null ? "" : text)
         .split(/[\s,]+/).filter(function (token) { return token !== ""; });
     if (tokens.length > 1)
-        return { error: "Dry-run one feed at a time: " + tokens.join(", ") + " names " + tokens.length + "." };
+        return { error: "several", named: tokens };
     var slash = tokens.length === 1 ? tokens[0].indexOf("/") : -1;
     var feed = tokens.length === 0 ? "" : slash < 0 ? tokens[0] : tokens[0].slice(0, slash);
     if (feed === "")
-        return { error: "Name a feed id to dry-run, such as BTC." };
+        return { error: "none" };
     var quote = slash < 0 ? "" : tokens[0].slice(slash + 1);
     if (quote === "") {
         quote = DEFAULT_QUOTE;

@@ -32,7 +32,12 @@ Item {
         var pick = Feeds.dryRunFeed(feedField.text, dashboard.feedList);
         if (pick.error) {
             running = false;
-            result = { outcome: "unchecked", detail: pick.error };
+            result = {
+                outcome: "unchecked",
+                detail: pick.error === "several"
+                    ? qsTr("Dry-run one feed at a time: %1 names %2.").arg(pick.named.join(", ")).arg(pick.named.length)
+                    : qsTr("Name a feed id to dry-run, such as BTC.")
+            };
             return;
         }
         var chosen = pick.feed;

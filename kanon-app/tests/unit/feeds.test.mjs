@@ -187,4 +187,9 @@ test("a dry run takes one feed, and its quote from that entry or from Connection
   for (const text of ["", ",", "/EUR", "/EUR EURC", "ETH BTC/EUR", "BTC ETH", "BTC, BTC"]) {
     assert.equal(chosen(text), "error", JSON.stringify(text));
   }
+  // A code, not a sentence: the page phrases it, through qsTr.
+  // As JSON, since the script runs in its own context with its own Object.
+  const said = (text) => JSON.stringify(feeds.dryRunFeed(text, list));
+  assert.equal(said("/EUR"), JSON.stringify({ error: "none" }));
+  assert.equal(said("BTC ETH/EUR"), JSON.stringify({ error: "several", named: ["BTC", "ETH/EUR"] }));
 });
