@@ -292,16 +292,9 @@ async fn read_status(
     Ok(status)
 }
 
-/// What pull mode would make of a payload fetched now. See the contract's
-/// `dry_run`.
-pub fn dry_run(
-    sequencer_url: &str,
-    program_id: &str,
-    feed: &str,
-    gateway: &str,
-    data_service: &str,
-) -> DryRun {
-    let refused = |error: String| DryRun {
+/// A dry run that did not get as far as a verdict, saying why.
+pub fn refused_dry_run(feed: &str, error: String) -> DryRun {
+    DryRun {
         feed: feed.to_owned(),
         verified: false,
         price_q64: None,
@@ -310,14 +303,39 @@ pub fn dry_run(
         signers: None,
         code: None,
         error: Some(error),
-    };
+    }
+}
+
+/// What pull mode would make of a payload fetched now. See the contract's
+/// `dry_run`.
+///
+/// `gateways` are one gateway's candidate keys, in the configuration's order:
+/// each is tried until one is answered, as a round tries every entry.
+pub fn dry_run(
+    sequencer_url: &str,
+    program_id: &str,
+    feed: &str,
+    gateways: &[kanon_relayer::Gateway],
+    data_service: &str,
+) -> DryRun {
+    let refused = |error: String| refused_dry_run(feed, error);
+    // Public, so held here rather than trusted to the module's caller: with no
+    // key to try, the loop below would report its failures as an empty string.
+    // @diogofriggo on #146.
+    if gateways.is_empty() {
+        return refused("no gateway to fetch from".to_owned());
+    }
     let (program, feed_id) = match endpoint(sequencer_url, program_id, feed) {
         Ok(checked) => checked,
         Err(error) => return refused(error),
     };
-    if !kanon_chain::is_transport_secure(gateway) {
+    if let Some(gateway) = gateways
+        .iter()
+        .find(|gateway| !kanon_chain::is_transport_secure(&gateway.url))
+    {
         return refused(format!(
-            "{gateway} is plaintext and not loopback; a payload fetched over it could be anyone's"
+            "{} is plaintext and not loopback; a payload fetched over it could be anyone's",
+            gateway.url
         ));
     }
     // The id is spliced into the request's path, and any module the host has
@@ -334,7 +352,7 @@ pub fn dry_run(
         program,
         feed_id,
         feed,
-        gateway,
+        gateways,
         data_service,
     )) {
         Ok(Ok(result)) => result,
@@ -347,7 +365,7 @@ async fn run_dry(
     program: ProgramId,
     feed_id: [u8; 32],
     feed: &str,
-    gateway: &str,
+    gateways: &[kanon_relayer::Gateway],
     data_service: &str,
 ) -> Result<DryRun, String> {
     let client = kanon_chain::client().map_err(|error| error.to_string())?;
@@ -369,9 +387,20 @@ async fn run_dry(
         RegistrationError::Undecodable => "the feed account does not decode as a feed".to_owned(),
     })?;
 
-    let body = kanon_relayer::gateway::fetch_latest(&client, gateway, data_service, TIMEOUT)
-        .await
-        .map_err(|error| error.to_string())?;
+    // Each key in turn until one is answered; every refusal is reported if
+    // none is, since each names its key file.
+    let mut failures = Vec::new();
+    let mut fetched = None;
+    for gateway in gateways {
+        match kanon_relayer::gateway::fetch_latest(&client, gateway, data_service, TIMEOUT).await {
+            Ok(body) => {
+                fetched = Some(body);
+                break;
+            }
+            Err(error) => failures.push(error.to_string()),
+        }
+    }
+    let body = fetched.ok_or_else(|| failures.join("; "))?;
     let reconstructed =
         kanon_relayer::gateway::parse_latest(&body, |id| id == feed, |_| registered.decimals)
             .map_err(|error| {

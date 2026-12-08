@@ -11,7 +11,7 @@
 //! every tick or a price that never updates, and neither shows up as a crash.
 //! Everything here is decided from three numbers the caller supplies.
 
-use crate::RelayerConfig;
+use crate::{config::Feed, RelayerConfig};
 
 /// A price in the representation the chain stores.
 ///
@@ -118,6 +118,16 @@ impl Triggers {
         Self {
             heartbeat_ms: config.triggers.heartbeat_ms,
             deviation_bps: config.triggers.deviation_bps,
+        }
+    }
+
+    /// `feed`'s thresholds: its own where it sets them, `[triggers]`'s where it
+    /// does not (F8, triggers per feed).
+    #[must_use]
+    pub fn for_feed(config: &RelayerConfig, feed: &Feed) -> Self {
+        Self {
+            heartbeat_ms: config.heartbeat_ms_for(feed),
+            deviation_bps: config.deviation_bps_for(feed),
         }
     }
 

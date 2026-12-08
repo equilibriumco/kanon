@@ -10,7 +10,7 @@
 //! function it calls and not how it holds a payload or reads an answer — which is
 //! what U1 asks for.
 
-use pull_lib::{verify_price, InProgramBackend, PullConfig, VerifyError};
+use pull_lib::{verify_price, AssetPair, InProgramBackend, PullConfig, VerifyError};
 
 use crate::feed::{Feed, Price};
 
@@ -35,6 +35,37 @@ pub fn verify(
     clock_account_id: &[u8; 32],
     clock_data: &[u8],
 ) -> Result<Price, VerifyError> {
+    verify_expecting(
+        payload,
+        feed,
+        &feed.assets,
+        data_service_id,
+        clock_account_id,
+        clock_data,
+    )
+}
+
+/// As [`verify`], against the pair the caller expects rather than the feed's
+/// own.
+///
+/// A package names a feed and nothing else, so the pair is a comparison between
+/// what the feed is configured to price and what the caller believes it prices.
+/// [`verify`] takes both from the feed and so can never answer
+/// `AssetMismatch`; a consumer whose own records name the pair, as a pull
+/// consumer's order does, passes them here.
+///
+/// # Errors
+///
+/// As [`verify`], and [`VerifyError::AssetMismatch`] when `expected` is not
+/// `feed.assets`.
+pub fn verify_expecting(
+    payload: &[u8],
+    feed: &Feed<'_>,
+    expected: &AssetPair,
+    data_service_id: &str,
+    clock_account_id: &[u8; 32],
+    clock_data: &[u8],
+) -> Result<Price, VerifyError> {
     let config = PullConfig {
         data_service_id,
         feed: feed.config()?,
@@ -43,7 +74,7 @@ pub fn verify(
     verify_price(
         payload,
         &config,
-        &feed.assets,
+        expected,
         clock_account_id,
         clock_data,
         &InProgramBackend::new(),

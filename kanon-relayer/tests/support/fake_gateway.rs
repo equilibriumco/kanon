@@ -76,10 +76,72 @@ pub async fn refusing_then_recovering(
     .await
 }
 
+/// Answers 200 with `body` to a request carrying `x-api-key: <key>`, and 403
+/// to any other, as `RedStone`'s authenticated gateways do.
+pub async fn requiring_key(key: &'static str, body: &'static str) -> FakeGateway {
+    spawn_seeing(move |_, request| {
+        let sent = request.lines().any(|line| {
+            line.split_once(':').is_some_and(|(name, value)| {
+                name.eq_ignore_ascii_case("x-api-key") && value.trim() == key
+            })
+        });
+        if sent {
+            (200, body.to_owned(), Duration::ZERO)
+        } else {
+            (403, "Forbidden".to_owned(), Duration::ZERO)
+        }
+    })
+    .await
+}
+
+/// A gateway with a body per `x-api-key`, answering 403 to any other key or
+/// none, as `RedStone`'s does.
+pub async fn by_key(answers: &'static [(&'static str, &'static str)]) -> FakeGateway {
+    by_key_after(answers, &[]).await
+}
+
+/// As [`by_key`], with each key in `slow` answered only after its delay, so a
+/// test can fix which key's answer arrives first.
+pub async fn by_key_after(
+    answers: &'static [(&'static str, &'static str)],
+    slow: &'static [(&'static str, Duration)],
+) -> FakeGateway {
+    spawn_seeing(move |_, request| {
+        let sent = request.lines().find_map(|line| {
+            line.split_once(':')
+                .filter(|(name, _)| name.eq_ignore_ascii_case("x-api-key"))
+                .map(|(_, value)| value.trim().to_owned())
+        });
+        match answers
+            .iter()
+            .find(|(key, _)| Some(*key) == sent.as_deref())
+        {
+            Some((key, body)) => {
+                let delay = slow
+                    .iter()
+                    .find(|(slow_key, _)| slow_key == key)
+                    .map_or(Duration::ZERO, |(_, delay)| *delay);
+                (200, (*body).to_owned(), delay)
+            }
+            None => (403, "Forbidden".to_owned(), Duration::ZERO),
+        }
+    })
+    .await
+}
+
 /// A listener whose answer is decided per request by `decide`.
 async fn spawn<F>(decide: F) -> FakeGateway
 where
     F: Fn(usize) -> (u16, String, Duration) + Send + Sync + 'static,
+{
+    spawn_seeing(move |served, _| decide(served)).await
+}
+
+/// A listener whose answer is decided per request by `decide`, which also sees
+/// the request's head.
+async fn spawn_seeing<F>(decide: F) -> FakeGateway
+where
+    F: Fn(usize, &str) -> (u16, String, Duration) + Send + Sync + 'static,
 {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -98,10 +160,11 @@ where
             let Ok((mut socket, _)) = listener.accept().await else {
                 return;
             };
-            let mut scratch = [0_u8; 1024];
-            let _ = socket.read(&mut scratch).await;
+            let mut scratch = [0_u8; 4096];
+            let read = socket.read(&mut scratch).await.unwrap_or(0);
+            let request = String::from_utf8_lossy(&scratch[..read]).into_owned();
             let seen = counter.fetch_add(1, Ordering::Relaxed);
-            let (status, body, delay) = decide(seen);
+            let (status, body, delay) = decide(seen, &request);
             tokio::time::sleep(delay).await;
             let reason = if status == 200 { "OK" } else { "Error" };
             let response = format!(

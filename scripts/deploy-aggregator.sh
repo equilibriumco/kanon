@@ -364,7 +364,7 @@ write_record() {
     printf '\nCheck any of it without trusting this file:\n\n'
     printf '```sh\nexport KANON_SEQUENCER_URL=%s KANON_PROGRAM_ID=%s\n' "$KANON_SEQUENCER_URL" "$PROGRAM_HEX"
     printf 'kanon query BTC        # exit 3 until a price is published\n'
-    printf 'kanon dry-run BTC --gateway https://oracle-gateway-1.a.redstone.finance\n```\n'
+    printf 'kanon dry-run BTC --gateway https://oracle-gateway.a.redstone.finance --gateway-key-file <your RedStone key file>\n```\n'
   } >"$KANON_WORK/deployment.md"
 }
 

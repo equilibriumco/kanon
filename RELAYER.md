@@ -81,23 +81,58 @@ Two environment variables, both optional:
 | `KANON_RELAYER_LOG` | `tracing` filter, e.g. `info,kanon_relayer::gateway=debug`. Default `info`. |
 | `KANON_RELAYER_LOG_JSON` | set to anything for one JSON object per line instead of text. |
 
+## Or run it as a Logos module
+
+The same relayer runs inside a Logos Core host as the `kanon_relayer` module
+(`kanon-module/`), driven by `logosctl` rather than as its own process. The
+configuration is the same TOML, passed as a string.
+
+```sh
+nix build ./kanon-module#lgx                       # the package; result/ holds the .lgx
+logosctl daemon start --detach                     # a headless Logos Core host
+logosctl package install --file "$(find result/ -name '*.lgx')" -y
+logosctl module load kanon_relayer
+
+logosctl call kanon_relayer validate_config "str:$(cat relayer.toml)" --json
+logosctl call kanon_relayer start "str:$(cat relayer.toml)" --json
+logosctl call kanon_relayer status --json          # running, ticks, last verdict
+logosctl call kanon_relayer stop --json            # status then says stopped: requested
+
+logosctl module unload kanon_relayer               # stops a running relayer first
+logosctl daemon stop
+```
+
+A local build is unsigned, so the daemon installs it only with
+`signature_policy: none` in `<config dir>/daemon/config.yaml`, written before
+the daemon starts.
+
+`status` is the module's monitor: `running`, the rounds completed as `ticks`,
+the last round's verdict, and, once it has ended, `stopped` with the reason
+(`requested`, or the reason it stopped itself, as under *When it stops by
+itself*). A second `start` while one runs is refused. The logs are the
+daemon's own lines, as below, written to the host's stderr.
+`kanon-module/host-check.sh` runs the same steps against the built
+package, and `nix run ./kanon-module#host-check` runs it; the module's
+interface is `kanon-module/rust-lib/kanon_relayer.lidl`.
+
 ## What healthy looks like
 
-Against the two live gateways with F7's five feeds, captured from the release
-build:
+With F7's five feeds and a signer configured, the lines a healthy run logs:
 
 ```
-INFO relayer started data_service=redstone-primary-prod gateways=2 feeds=5 heartbeat_ms=60000 deviation_bps=50
-INFO reconstructed a round; deciding needs the feed and price accounts feed=BTC packages=5 decimals=8
-INFO reconstructed a round; deciding needs the feed and price accounts feed=ETH packages=5 decimals=8
+INFO relayer started data_service=redstone-primary-prod gateways=2 feeds=5 heartbeat_ms=840000 deviation_bps=50
+INFO holding feed=BTC decision=hold
+INFO submission accepted into the mempool; whether it executed is the next round's read feed=ETH decision=heartbeat packages=5 nonce=12 hash=...
 ...
 ```
 
-One `relayer started` line, then one line per configured feed per round. A round
+One `relayer started` line, then one line per configured feed per round: `holding`
+when nothing is due, a submission line when a heartbeat or deviation fires.
+Without `[signer]`, a due feed logs `no_signer_configured` instead. A round
 took **0.30 s to 0.46 s** end to end over three samples, most of it the 1.8 MB
 each gateway serves.
 
-Silence between rounds is correct: the loop sleeps until the next heartbeat.
+Silence between rounds is correct: the loop sleeps until the next poll.
 
 ## Exit codes
 
@@ -106,7 +141,7 @@ Silence between rounds is correct: the loop sleeps until the next heartbeat.
 | 0 | An operator asked it to stop, and it stopped cleanly. | no |
 | 1 | It stopped without being asked, or could not register its signal handlers. | **yes** |
 | 2 | The configuration file was refused, or could not be read. | no |
-| 3 | Every gateway refused, for three consecutive rounds, for a reason no retry can change. | no |
+| 3 | Every gateway refused, for at least a heartbeat and three consecutive rounds, for a reason no retry can change. | no |
 
 **A supervisor should restart on 1 and on nothing else.** The daemon
 distinguishes these deliberately: a configuration error is not something a
@@ -122,16 +157,52 @@ forever — @diogofriggo caught that on #83.
 
 ## When it stops by itself
 
-Only one thing ends the run on purpose: **three consecutive rounds in which every
-gateway refused for a reason no retry can change** — a 404, a 403, a redirect
-into a captive portal. That is a wrong URL or a revoked credential, and stopping
-is what surfaces it.
+Only one thing ends the run on purpose: **every gateway refusing, for a reason
+no retry can change, for at least the shortest heartbeat and at least three
+consecutive rounds** — a 401 or a 403, which is a
+key missing or not accepted (RedStone's gateways answer 403 to both), or a
+redirect into a captive portal. Stopping is what
+surfaces it. Each gateway in `gateways` takes `{ url, api_key_file }`, as
+`relayer.example.toml` shows, and the key is sent as `x-api-key`. A key file that
+cannot be read, or that anyone else can read, stops the daemon at startup with
+exit code 2. Each round reads the files again, so a rotated key is picked up
+without a restart; if one cannot be read later (mid-rotation, or emptied by a
+rewrite), that gateway keeps the key last read from it for up to a poll,
+and never more than 30 s, and the round logs `gateway_key_unusable`. That is
+the round that caught the rewrite; by the next, a rotation is done. Past it the
+gateway is left out: a file removed to retire its key stops being sent within
+the poll (15 s on the shipped example, 30 s at most on any). A file that becomes
+readable by anyone else is never fallen back on: its key may have been read, so
+it is forgotten and the gateway left out at once. Only a round in which no
+gateway has a usable key fails for it and counts toward this stop. The same URL
+may be listed twice with two keys: each entry is tried on its own, by the
+rounds and by the Logos Core module's dry run alike, and log lines name the key
+file.
 
-Three rather than one because the back-off doubles between them. The shipped
-example points at two gateways behind one provider, so a single bot-challenge 403
-reaches both at once; on the first round that is indistinguishable from a
-misconfiguration, and exiting there would mean the supervisor restarts into the
-same 403 and prices stop.
+A heartbeat rather than a round count alone, because the back-off is short: on
+a 60 s heartbeat it starts at 375 ms and is capped at 3.75 s, so three rounds
+take about a second. A WAF's bot-challenge 403 is caught by the same rule as a
+refused key, and a challenge that clears within a heartbeat costs at most one
+late heartbeat while the daemon keeps running. A key the gateway will never
+accept stops it a heartbeat after starting: a minute on the shipped example.
+Each refused round before then logs `gateway_refused` at error level, and the
+back-off line carries `refused_for_ms`. A key file removed with no other
+gateway configured takes longer: the fallback first (a poll, 30 s at most),
+then a heartbeat of rounds with nothing left to ask, so about a heartbeat and
+the fallback before exit code 3 -- 75 s on the shipped example, 15.5 minutes
+on a fifteen-minute heartbeat.
+
+When a gateway that was sent no key answers 403, the line says so and names the
+fix: give it an `api_key_file`.
+
+**Any other refusing 4xx is retried, as an error.** A 404 or a 451 can be this
+daemon's mistake or the provider's passing state: a path mid-migration, a block
+for one region. The shipped example points at two gateways behind one provider,
+so one such answer reaches both at once, and a daemon that exited on it would be
+gone when the gateways recovered (R.4). So each such round logs `gateway_denied`
+at error level, which is what to alert on, and backs off; once a gateway answers
+again, the next round publishes. A mistyped URL also lands here and is retried
+until someone acts on that error line.
 
 **Unusable data never stops it.** A package no candidate verifies, or a value the
 scaler cannot read, is a property of what the service published this minute — the
@@ -161,7 +232,7 @@ fails the build.
 | `gateway_served_no_usable_feed` | A gateway parsed but carried nothing for any configured feed. | As above. |
 | `no_gateway_served_a_usable_body` | Every gateway failed or served something unreadable. | Check `verdict` on the same line before acting. |
 | `round_deadline_exhausted` | The gateway phase spent its share of the round -- three quarters of `timeout_ms` -- before any gateway served something usable; or the chain phase ran out of the remaining quarter before a submission could be sent. | Raise `timeout_ms`, or find out why the gateways are slow. The `untried` field on the same line says whether any gateway was left. |
-| `round_permanently_failing` | Three consecutive rounds of endpoint refusals. The daemon is stopping, with exit code 3. | Check the gateway URLs. This is the one that means "your configuration is wrong". |
+| `round_permanently_failing` | Endpoint refusals for at least a heartbeat (`refused_for_ms`) and three consecutive rounds. The daemon is stopping, with exit code 3. | Check the gateway URLs. This is the one that means "your configuration is wrong". |
 
 ### The decision, per feed
 
@@ -194,6 +265,7 @@ Off unless `[signer]` is configured. See **Submitting, and how to turn it on**.
 | `no_nonce_this_round` | A submission was due and the signer's nonce could not be read, so nothing was sent. | Check the sequencer. The round logs the read's own reason beside this. |
 | `no_zone_this_round` | A submission was due and the chain's zone (`getZoneId`) could not be read, so nothing was signed or sent. Every signature is bound to the zone, so no submission can go out until it is. | Check that `sequencer_url` is a LEZ v0.4.1 sequencer: an older one does not answer `getZoneId`. The round logs the read's own reason beside this. |
 | `signer_key_unusable` | The key file could not be read, or is readable by somebody other than its owner. | Rotate the key, then `chmod 600`. |
+| `gateway_key_unusable` | A gateway's `api_key_file` could not be read, is readable by somebody other than its owner, or holds no key. The gateway keeps the key last read from the file for up to a poll, 30 s at most (`unusable_for_ms` says how long so far), never for an exposed file; one with no key to use is not asked. Only when no gateway is left does the round fetch nothing, and a heartbeat of such rounds then stops the daemon: about a heartbeat and the fallback after the file went. | Restore the file, or rotate the key if anyone else could read it, then `chmod 600`. |
 | `submission_key_invalid` | The key file's 32 bytes are not a key. Since LEZ v0.4.1 any 32 bytes are an account secret, so this is not expected; it stays so a refusal later is not a new code. | Generate a real key. |
 | `submission_instruction_malformed` | The instruction would not encode. | A bug here, not a configuration error. |
 | `submission_envelope_malformed` | The transaction would not encode. | As above. |
@@ -213,7 +285,7 @@ Off unless `[signer]` is configured. See **Submitting, and how to turn it on**.
 | --- | --- | --- |
 | `weather` | Something that retrying may clear. | Back off and try again. |
 | `data_unusable` | This round's bytes cannot be used. | Back off and try again; the next round is new data. |
-| `endpoint_refused` | The endpoint refused for a reason no retry changes. | Three in a row ends the run. |
+| `endpoint_refused` | The endpoint refused for a reason no retry changes. | A heartbeat of them, three rounds at least, ends the run. |
 
 ### Fetching
 
@@ -222,7 +294,8 @@ Off unless `[signer]` is configured. See **Submitting, and how to turn it on**.
 | `gateway_unreachable` | The connection could not be established. |
 | `gateway_timeout` | The gateway accepted the connection and then went quiet. |
 | `gateway_rejected` | A status that means "later": 408 or 429. |
-| `gateway_refused` | A status that does not: most 4xx, and 1xx/3xx. |
+| `gateway_refused` | A status that does not: 401 and 403 (a key missing or not accepted), and 1xx/3xx. A heartbeat of it on every gateway stops the daemon. |
+| `gateway_denied` | Any other 4xx, such as 404. Retried at the back-off and logged as an error; check the URL if it persists. |
 | `fetch_internal` | The fetch task itself did not run to completion. A bug here, not there. |
 
 ### A package the gateway served

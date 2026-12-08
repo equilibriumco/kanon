@@ -38,6 +38,12 @@ pub struct Args {
     #[arg(long, default_value = gateway::DEFAULT_DATA_SERVICE)]
     pub data_service: String,
 
+    /// A file holding the gateway's API key, which RedStone's gateways have asked
+    /// for since November 2026. Its owner's alone (`chmod 600`); the key is sent
+    /// as `x-api-key` and never printed.
+    #[arg(long, env = "KANON_GATEWAY_KEY_FILE")]
+    pub gateway_key_file: Option<String>,
+
     #[command(flatten)]
     pub key: Key,
 }
@@ -61,6 +67,7 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
     })?;
 
     gateway::check(&args.gateway)?;
+    let gateway_key = gateway::key(args.gateway_key_file.as_deref())?;
     let key = args.key.read()?;
 
     // The scale comes from the feed account, not from a flag. `register` wrote it
@@ -76,7 +83,7 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
         chain::registered_feed(&client, sequencer, program, &feed_id, &args.feed).await?;
     let decimals = registered.decimals;
 
-    let body = gateway::fetch(&args.gateway, &args.data_service).await?;
+    let body = gateway::fetch(&args.gateway, gateway_key.as_ref(), &args.data_service).await?;
     let reconstructed = kanon_sdk::payload::parse_latest(&body, |id| id == args.feed, |_| decimals)
         .map_err(|error| {
             // Not `Chain`, which is exit 1 and promises a retry. A body that is
@@ -132,14 +139,46 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
         )));
     }
     let packages = &on_roster.kept;
+    let payload = kanon_sdk::payload::payload(packages);
+
+    // Verified here first, against the registration and the chain's clock, as
+    // `dry-run` does. The chain refuses a package past the feed's window before
+    // the program runs, and refuses a payload that does not verify after, and
+    // both are charged; worse, an accepted send is only queued, so this command
+    // would report "submitted" for what the chain then drops. A stale package
+    // is the case the audit found (iftech/qa-audits#73): it is refused here
+    // with its cause and the chain's code, and nothing is sent.
+    let clock_at = kanon_sdk::clock_actor();
+    let clock = crate::dry_run::clock(&client, sequencer, &clock_at).await?;
+    let signers: Vec<verifier_core::SignerAddress> = registered
+        .signers
+        .iter()
+        .copied()
+        .map(verifier_core::SignerAddress)
+        .collect();
+    let feed = kanon_sdk::Feed {
+        feed_id: &registered.feed_id,
+        assets: verifier_core::AssetPair::new(registered.base_asset, registered.quote_asset),
+        decimals: registered.decimals,
+        max_age_ms: registered.max_age_ms,
+        signers: &signers,
+        threshold: registered.threshold,
+    };
+    kanon_sdk::pull::verify(
+        &payload,
+        &feed,
+        &args.data_service,
+        clock_at.account_id.value(),
+        &clock,
+    )
+    .map_err(|error| {
+        let code = aggregator_program::SubmitError::Verify(error).code();
+        Failure::Rejected(format!("nothing was sent: {error}"), code)
+    })?;
 
     // The registration read above sizes the gas and filters the roster; the
     // program verifies against the one it holds.
-    let call = kanon_sdk::call::submit_price(
-        &program,
-        &registered.feed_id,
-        kanon_sdk::payload::payload(packages),
-    );
+    let call = kanon_sdk::call::submit_price(&program, &registered.feed_id, payload);
     let gas_limit = endpoint
         .gas_limit
         .unwrap_or_else(|| kanon_sdk::call::submission_gas(registered.signers.len()));

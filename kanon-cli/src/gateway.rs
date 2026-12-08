@@ -44,6 +44,19 @@ pub fn check(gateway: &str) -> Result<(), Failure> {
     )))
 }
 
+/// The gateway key from the file `path` names, when one was given.
+///
+/// # Errors
+///
+/// [`Failure::Refused`] naming the file and what was wrong with it, never the
+/// key: no retry fixes a missing or exposed key file.
+pub fn key(path: Option<&str>) -> Result<Option<kanon_chain::ApiKey>, Failure> {
+    path.map(|path| {
+        kanon_chain::api_key_from_file(path).map_err(|error| Failure::Refused(error.to_string()))
+    })
+    .transpose()
+}
+
 /// Which statuses a retry could clear, and which need a person.
 ///
 /// The exit code is the machine-readable half of this interface and `1` says
@@ -65,6 +78,10 @@ fn status_failure(url: &str, status: u16) -> Failure {
     let said = format!("{url}: answered {status}");
     match status {
         408 | 429 => Failure::Chain(said),
+        401 | 403 => Failure::Refused(format!(
+            "{said}. RedStone's gateways refuse a request without a valid API key: check \
+             --gateway-key-file, and that the key belongs to this gateway"
+        )),
         400..=499 => Failure::Refused(format!(
             "{said}. Check --gateway and --data-service; no retry changes a 4xx"
         )),
@@ -81,12 +98,15 @@ fn status_failure(url: &str, status: u16) -> Failure {
 ///
 /// [`Failure::Chain`] when the gateway would not answer, answered a non-success
 /// status, or sent more than a gateway response needs.
-pub async fn fetch(gateway: &str, data_service: &str) -> Result<String, Failure> {
+pub async fn fetch(
+    gateway: &str,
+    key: Option<&kanon_chain::ApiKey>,
+    data_service: &str,
+) -> Result<String, Failure> {
     let url = kanon_sdk::payload::latest_url(gateway, data_service);
     let client = kanon_chain::client().map_err(|error| Failure::Chain(error.to_string()))?;
 
-    let response = client
-        .get(&url)
+    let response = kanon_chain::authorise(client.get(&url), key)
         .timeout(TIMEOUT)
         .send()
         .await

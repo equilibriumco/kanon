@@ -46,7 +46,7 @@ the addresses for `TESTNET.md`.
 
 ```sh
 kanon program        # the image id, and whether it is frozen
-kanon dry-run BTC --gateway https://oracle-gateway-1.a.redstone.finance
+kanon dry-run BTC --gateway https://oracle-gateway.a.redstone.finance --gateway-key-file ~/.config/kanon/redstone.key
 ```
 
 `kanon program`'s image id must equal `AGGREGATOR_ID` from a container build of
@@ -75,8 +75,8 @@ updates it but an admin. Watch every feed against every gateway the relayer
 uses, on a schedule, and alert on exit 6:
 
 ```sh
-kanon roster BTC --gateway https://oracle-gateway-1.a.redstone.finance --rounds 3
-kanon roster BTC --gateway https://oracle-gateway-2.a.redstone.finance --rounds 3
+kanon roster BTC --gateway https://oracle-gateway.a.redstone.finance --gateway-key-file /etc/kanon/redstone-gateway-1.key --rounds 3
+kanon roster BTC --gateway https://oracle-gateway.a.redstone.finance --gateway-key-file /etc/kanon/redstone-gateway-2.key --rounds 3
 ```
 
 Every quarter of an hour is plenty: the roster turns over on a scale of years

@@ -66,6 +66,18 @@ fn main() -> ExitCode {
         }
     };
 
+    // The gateway keys are read at startup too, not only each round, so a
+    // missing or exposed key file stops the daemon here with the file named,
+    // rather than as a run of refused rounds. What was read seeds the rounds'
+    // last good keys (`Relayer::with_keys`).
+    let gateways = match config.gateways() {
+        Ok(gateways) => gateways,
+        Err(error) => {
+            tracing::error!(path = %path, %error, "a gateway key was refused");
+            return ExitCode::from(2);
+        }
+    };
+
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -80,6 +92,7 @@ fn main() -> ExitCode {
     let observed = std::sync::Arc::clone(&listening);
     let outcome = runtime.block_on(async move {
         Relayer::new(config)
+            .with_keys(gateways)
             .run(async move {
                 let requested = shutdown_signal().await;
                 observed.store(requested, std::sync::atomic::Ordering::SeqCst);
@@ -113,7 +126,7 @@ fn main() -> ExitCode {
     // every gateway refused for a reason no retry can change, which `RELAYER.md`
     // correctly calls a configuration error -- and it was reported as
     // `FAILURE`, the code the same document tells a supervisor to restart on.
-    // The supervisor would walk it into the same 403, three rounds later,
+    // The supervisor would walk it into the same 403, a heartbeat later,
     // forever: the crash loop `REFUSALS_BEFORE_STOPPING` exists to avoid,
     // arrived at more slowly.
     //

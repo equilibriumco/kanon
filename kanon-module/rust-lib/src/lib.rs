@@ -81,6 +81,11 @@ struct Running {
 pub struct KanonRelayer {
     running: Option<Running>,
     shared: Arc<Mutex<Shared>>,
+    /// The relayer `start` last launched, kept after it stops, for the gateway
+    /// keys `dry_run` sends: the contract's `dry_run` names a gateway by URL and
+    /// carries no key, so a gateway its configuration gives a key file is sent
+    /// the key the relayer's next round would send. @diogofriggo on #144.
+    relayer: Option<Arc<Relayer>>,
 }
 
 impl KanonRelayer {
@@ -98,11 +103,22 @@ impl KanonRelayer {
     /// A relayer that stopped itself -- its gateways refused, or it could not run
     /// -- leaves its thread finished but not joined. Without this, `start` would
     /// refuse forever with "already running" for a relayer that is not.
-    fn reap(&mut self) {
+    ///
+    /// With `reported`, a loop that has reported itself stopped counts as ended
+    /// too, though its thread may still be dropping its runtime: the report
+    /// comes first, so a `start` sent on the `stopped` event could land in
+    /// between and be refused for a relayer that had already said it was gone.
+    /// Joining such a thread waits for that drop, which waits for any blocking
+    /// work still in flight -- a DNS lookup, which reqwest does on the blocking
+    /// pool -- so only `start` asks for it. `status` is a liveness probe and
+    /// must not wait on the network: it joins only a thread already finished.
+    /// @diogofriggo on #146.
+    fn reap(&mut self, reported: bool) {
+        let ended = reported && !self.shared().running;
         if self
             .running
             .as_ref()
-            .is_some_and(|running| running.thread.is_finished())
+            .is_some_and(|running| ended || running.thread.is_finished())
         {
             if let Some(running) = self.running.take() {
                 let _ = running.thread.join();
@@ -158,8 +174,12 @@ impl KanonRelayerModule for KanonRelayer {
 
     fn start(&mut self, config_toml: String) -> Result<serde_json::Value, String> {
         let config = RelayerConfig::parse(&config_toml).map_err(|error| error.to_string())?;
+        // The gateway key files are read now, as the daemon reads them at
+        // startup, so a missing or exposed one is `start`'s error rather than a
+        // run of refused rounds. What was read seeds the rounds' last good keys.
+        let gateways = config.gateways().map_err(|error| error.to_string())?;
 
-        self.reap();
+        self.reap(true);
         if self.running.is_some() {
             return Err("a relayer is already running; stop it first".to_owned());
         }
@@ -171,6 +191,8 @@ impl KanonRelayerModule for KanonRelayer {
             .map_err(|error| format!("cannot start the async runtime: {error}"))?;
 
         logging();
+        let relayer = Arc::new(Relayer::new(config).with_keys(gateways));
+        self.relayer = Some(Arc::clone(&relayer));
         *self.shared() = Shared {
             running: true,
             ..Shared::default()
@@ -181,7 +203,6 @@ impl KanonRelayerModule for KanonRelayer {
         let thread = std::thread::Builder::new()
             .name("kanon-relayer".to_owned())
             .spawn(move || {
-                let relayer = Relayer::new(config);
                 let observed = Arc::clone(&shared);
                 let outcome = runtime.block_on(relayer.run_observed(
                     // A dropped sender means the module is going away, which is a
@@ -255,7 +276,7 @@ impl KanonRelayerModule for KanonRelayer {
     }
 
     fn status(&mut self) -> Status {
-        self.reap();
+        self.reap(false);
         let state = self.shared();
         Status {
             running: state.running,
@@ -283,7 +304,49 @@ impl KanonRelayerModule for KanonRelayer {
         gateway: String,
         data_service: String,
     ) -> DryRun {
-        reads::dry_run(&sequencer_url, &program_id, &feed, &gateway, &data_service)
+        // The keys `start`'s configuration gives this gateway, if any, as the
+        // relayer's next round would send them: re-read, or the last good one
+        // while a rotation is in progress, and never one from an exposed file.
+        // A gateway it does not name is fetched without one, which `RedStone`'s
+        // refuse. URLs match as `same_url` says, so the form's URL finds the
+        // configured one with or without a trailing `/` or a default port.
+        //
+        // Every key for the URL is a candidate, tried in order until one is
+        // answered, as the round tries every entry: the dry run used only the
+        // first key that read, so a revoked key listed before a valid one made
+        // it fail where live rounds succeed. @diogofriggo on #144.
+        let mut first_error = None;
+        let mut candidates = Vec::new();
+        if let Some(relayer) = &self.relayer {
+            let entries = &relayer.config().data_service.gateways;
+            for (entry, key) in entries.iter().zip(relayer.keys_preview()) {
+                if !kanon_relayer::gateway::same_url(entry.url(), &gateway) {
+                    continue;
+                }
+                match key {
+                    Ok(configured) => candidates.push(kanon_relayer::Gateway {
+                        url: gateway.clone(),
+                        ..configured
+                    }),
+                    Err(error) => {
+                        first_error.get_or_insert(error);
+                    }
+                }
+            }
+        }
+        if candidates.is_empty() {
+            match first_error {
+                Some(error) => return reads::refused_dry_run(&feed, error.to_string()),
+                None => candidates.push(kanon_relayer::Gateway::open(gateway)),
+            }
+        }
+        reads::dry_run(
+            &sequencer_url,
+            &program_id,
+            &feed,
+            &candidates,
+            &data_service,
+        )
     }
 
     fn about_to_unload(&mut self) -> logos_rust_sdk::Shutdown {

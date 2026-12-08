@@ -149,7 +149,8 @@ enum Failure {
     #[error("{0}")]
     Bug(String),
 
-    /// A dry run that ran and answered no, with the chain's own code for why.
+    /// A dry run that ran and answered no, or a submission refused before it was
+    /// sent for the same reason, with the chain's own code for why.
     #[error("the payload did not verify: {0} (chain code {1})")]
     Rejected(String, u32),
 

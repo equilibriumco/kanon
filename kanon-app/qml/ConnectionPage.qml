@@ -53,6 +53,21 @@ Item {
                 text: qsTr("64 hex digits. Every feed and price account is derived from it.")
             }
 
+            LogosText { text: qsTr("Feeds"); font.pixelSize: Theme.typography.secondaryText; color: Theme.palette.textSecondary }
+            LogosTextField {
+                id: feedsField
+                objectName: "feedsField"
+                Layout.fillWidth: true
+                text: page.dashboard.feeds
+            }
+            LogosText {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                font.pixelSize: Theme.typography.secondaryText
+                color: Theme.palette.textTertiary
+                text: qsTr("The feed ids to read, separated by commas, each in USD unless written ID/QUOTE. The chain cannot list its registrations, so a feed registered on this program is shown once it is named here. Left empty, the five testnet feeds.")
+            }
+
             RowLayout {
                 spacing: Theme.spacing.medium
                 LogosButton {
@@ -60,7 +75,7 @@ Item {
                     text: qsTr("Save and read")
                     variant: LogosButton.Variant.Primary
                     onClicked: {
-                        page.dashboard.reconnect(sequencerField.text, programField.text);
+                        page.dashboard.reconnect(sequencerField.text, programField.text, feedsField.text);
                         page.dashboard.back();
                     }
                 }

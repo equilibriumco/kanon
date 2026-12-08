@@ -31,6 +31,27 @@ pub enum ConfigError {
     )]
     InsecureGateway(String),
 
+    #[error("gateway {0}: api_key_file is empty, so there is no key to send")]
+    GatewayKeyFileEmpty(String),
+
+    #[error(
+        "the gateway key file {path:?} could not be read: {detail}. The daemon reads it at \
+         startup and every round, so this fails now rather than as a refused fetch"
+    )]
+    GatewayKeyUnreadable { path: String, detail: String },
+
+    #[error(
+        "the gateway key file {0:?} is readable by somebody other than its owner. Whoever can \
+         read it can spend this relayer's rate limit: rotate the key, then `chmod 600`"
+    )]
+    GatewayKeyExposed(String),
+
+    #[error(
+        "the gateway key file {0:?} does not hold a key: one line of visible ASCII, at most \
+         1024 characters"
+    )]
+    GatewayKeyMalformed(String),
+
     #[error("no feeds: the relayer would start and have nothing to relay")]
     NoFeeds,
 
@@ -173,18 +194,33 @@ pub enum ConfigError {
          100% can never be crossed, so the deviation trigger would never fire"
     )]
     DeviationOutOfRange(u32),
+
+    /// One of the errors above, in a feed's own triggers rather than in
+    /// `[triggers]`, so the message says which feed to fix. @diogofriggo on
+    /// #145.
+    #[error("feed {feed}: {error}")]
+    InFeed {
+        feed: String,
+        error: Box<ConfigError>,
+    },
 }
 
 /// Where the signed packages come from.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DataService {
-    /// The `RedStone` data service, e.g. `redstone-primary-prod`. Named rather than
-    /// assumed because `FEEDS.md` records the roster as a property of the service.
+    /// The `RedStone` data service. Defaults to [`DEFAULT_DATA_SERVICE`], the
+    /// one F8 names and the one `FEEDS.md` records the roster for. Configurable
+    /// because the roster is a property of the service: a different service
+    /// needs its own roster registered, and the default covers only this one.
+    #[serde(default = "default_data_service")]
     pub name: String,
     /// Every gateway that serves `name`. Queried in parallel with first success
     /// taken (M4-03), so this is a redundancy list and not a fallback order.
-    pub gateways: Vec<String>,
+    ///
+    /// Each is a URL, or `{ url, api_key_file }` for a gateway that asks for a
+    /// key -- which every one of `RedStone`'s has since November 2026.
+    pub gateways: Vec<GatewayEntry>,
     /// The scale the service publishes values at, unless a feed overrides it.
     ///
     /// Eight for `redstone-primary-prod`, which `FEEDS.md` records alongside the
@@ -210,6 +246,92 @@ pub struct DataService {
     /// See [`RelayerConfig::fetch_timeout`].
     #[serde(default)]
     pub timeout_ms: Option<u64>,
+}
+
+/// One configured gateway: a bare URL, or a URL with the file its key is in.
+///
+/// A bare URL stays valid because a local test gateway asks for no key, and
+/// because every configuration written before keys existed is one.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum GatewayEntry {
+    /// A gateway that asks for no key.
+    Url(String),
+    /// A gateway that is sent an `x-api-key`.
+    Keyed(KeyedGateway),
+}
+
+/// A gateway and the file holding the key it asks for.
+///
+/// The key is in a file rather than in this configuration, so the
+/// configuration can be shown, committed or pasted into an issue without
+/// leaking it, and the file is held to the signing key's rule: its owner's
+/// alone.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeyedGateway {
+    /// The gateway's base URL.
+    pub url: String,
+    /// The file holding its API key, one line.
+    pub api_key_file: String,
+}
+
+impl GatewayEntry {
+    /// The gateway's base URL.
+    #[must_use]
+    pub fn url(&self) -> &str {
+        match self {
+            Self::Url(url) | Self::Keyed(KeyedGateway { url, .. }) => url,
+        }
+    }
+
+    /// The entry as log lines name it: the URL, and the key file for a keyed
+    /// one, as [`crate::gateway::Gateway::name`] does, so two keys for one URL
+    /// are told apart. @diogofriggo on #144.
+    #[must_use]
+    pub fn name(&self) -> String {
+        match self {
+            Self::Url(url) => url.clone(),
+            Self::Keyed(keyed) => format!("{} (key {})", keyed.url, keyed.api_key_file),
+        }
+    }
+
+    /// The gateway this entry names, with its key read from its file now.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] naming the file and what was wrong with it, never the
+    /// key.
+    pub fn read(&self) -> Result<crate::gateway::Gateway, ConfigError> {
+        match self {
+            Self::Url(url) => Ok(crate::gateway::Gateway::open(url.clone())),
+            Self::Keyed(keyed) => kanon_chain::api_key_from_file(&keyed.api_key_file)
+                .map(|key| crate::gateway::Gateway {
+                    url: keyed.url.clone(),
+                    key: Some(key),
+                    key_file: Some(keyed.api_key_file.clone()),
+                })
+                .map_err(|error| match error {
+                    kanon_chain::ApiKeyFileError::Unreadable { path, detail } => {
+                        ConfigError::GatewayKeyUnreadable { path, detail }
+                    }
+                    kanon_chain::ApiKeyFileError::Exposed(path) => {
+                        ConfigError::GatewayKeyExposed(path)
+                    }
+                    kanon_chain::ApiKeyFileError::Malformed(path) => {
+                        ConfigError::GatewayKeyMalformed(path)
+                    }
+                }),
+        }
+    }
+}
+
+/// The data service a configuration that names none fetches: `RedStone`'s
+/// primary production service, F8's default.
+pub const DEFAULT_DATA_SERVICE: &str = "redstone-primary-prod";
+
+fn default_data_service() -> String {
+    DEFAULT_DATA_SERVICE.to_owned()
 }
 
 /// What `redstone-primary-prod` publishes at, and what `FEEDS.md` records.
@@ -374,6 +496,17 @@ pub struct Feed {
     /// exponent, and the verifier's `FeedConfig` carries one each.
     #[serde(default)]
     pub decimals: Option<u8>,
+    /// This feed's heartbeat, when it differs from `[triggers]`'s.
+    ///
+    /// Per feed because F8 asks for triggers per feed: a feed registered with a
+    /// shorter window, or one consumers want fresher, needs publishing more
+    /// often than the rest. See [`RelayerConfig::heartbeat_ms_for`].
+    #[serde(default)]
+    pub heartbeat_ms: Option<u64>,
+    /// This feed's deviation threshold, when it differs from `[triggers]`'s. A
+    /// volatile feed may want a wider one, a stable one a narrower one.
+    #[serde(default)]
+    pub deviation_bps: Option<u32>,
 }
 
 /// An operator's whole configuration, validated.
@@ -444,6 +577,25 @@ impl RelayerConfig {
             })
     }
 
+    /// The gateways to fetch from, each with its key read from its file.
+    ///
+    /// Read every round rather than held, as the signing key is: a rotated key
+    /// is picked up without a restart, and nothing long-lived carries it. The
+    /// daemon calls this once at startup too, so a missing or exposed file
+    /// stops it there.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] naming the file and what was wrong with it, never the
+    /// key.
+    pub fn gateways(&self) -> Result<Vec<crate::gateway::Gateway>, ConfigError> {
+        self.data_service
+            .gateways
+            .iter()
+            .map(GatewayEntry::read)
+            .collect()
+    }
+
     /// How long a whole round gets: the gateways *and* the chain reads after them.
     ///
     /// Not one gateway, which is what this said while the deadline it produces
@@ -472,7 +624,31 @@ impl RelayerConfig {
     pub fn poll_ms(&self) -> u64 {
         self.triggers
             .poll_ms
-            .unwrap_or_else(|| (self.triggers.heartbeat_ms / 4).max(1))
+            .unwrap_or_else(|| (self.shortest_heartbeat_ms() / 4).max(1))
+    }
+
+    /// The shortest heartbeat any feed runs on: `[triggers]`'s, or a feed's own
+    /// when it is shorter. One loop polls every feed, so a derived poll follows
+    /// the feed that needs looking at most often.
+    #[must_use]
+    pub fn shortest_heartbeat_ms(&self) -> u64 {
+        self.feeds
+            .iter()
+            .filter_map(|feed| feed.heartbeat_ms)
+            .fold(self.triggers.heartbeat_ms, u64::min)
+    }
+
+    /// `feed`'s heartbeat: its own when it sets one, `[triggers]`'s otherwise.
+    #[must_use]
+    pub fn heartbeat_ms_for(&self, feed: &Feed) -> u64 {
+        feed.heartbeat_ms.unwrap_or(self.triggers.heartbeat_ms)
+    }
+
+    /// `feed`'s deviation threshold: its own when it sets one, `[triggers]`'s
+    /// otherwise.
+    #[must_use]
+    pub fn deviation_bps_for(&self, feed: &Feed) -> u32 {
+        feed.deviation_bps.unwrap_or(self.triggers.deviation_bps)
     }
 
     /// The oldest a published price gets before its replacement is sent, when no
@@ -487,10 +663,18 @@ impl RelayerConfig {
     /// least one poll plus the round age. @diogofriggo on #120.
     #[must_use]
     pub fn worst_price_age_ms(&self, round_age_ms: u64) -> u64 {
+        self.worst_age_at(self.triggers.heartbeat_ms, round_age_ms)
+    }
+
+    /// As [`Self::worst_price_age_ms`], for `feed`'s own heartbeat.
+    #[must_use]
+    pub fn worst_price_age_ms_for(&self, feed: &Feed, round_age_ms: u64) -> u64 {
+        self.worst_age_at(self.heartbeat_ms_for(feed), round_age_ms)
+    }
+
+    fn worst_age_at(&self, heartbeat_ms: u64, round_age_ms: u64) -> u64 {
         let poll = self.poll_ms().max(1);
-        let polls = self
-            .triggers
-            .heartbeat_ms
+        let polls = heartbeat_ms
             .saturating_sub(round_age_ms)
             .div_ceil(poll)
             .max(1);
@@ -537,8 +721,13 @@ impl RelayerConfig {
             return Err(ConfigError::NoGateways);
         }
         for gateway in &self.data_service.gateways {
-            if !is_transport_secure(gateway) {
-                return Err(ConfigError::InsecureGateway(gateway.clone()));
+            if !is_transport_secure(gateway.url()) {
+                return Err(ConfigError::InsecureGateway(gateway.url().to_owned()));
+            }
+            if let GatewayEntry::Keyed(keyed) = gateway {
+                if keyed.api_key_file.is_empty() {
+                    return Err(ConfigError::GatewayKeyFileEmpty(keyed.url.clone()));
+                }
             }
         }
 
@@ -561,6 +750,16 @@ impl RelayerConfig {
 
         if self.triggers.heartbeat_ms == 0 {
             return Err(ConfigError::ZeroHeartbeat);
+        }
+        // Before anything that reads the poll: a derived poll is a quarter of the
+        // shortest heartbeat, so a feed's own zero made it 1 ms and a rule about
+        // the poll refused the file first, without naming the feed. @diogofriggo
+        // on #145.
+        if let Some(feed) = self.feeds.iter().find(|feed| feed.heartbeat_ms == Some(0)) {
+            return Err(ConfigError::InFeed {
+                feed: feed.id.clone(),
+                error: Box::new(ConfigError::ZeroHeartbeat),
+            });
         }
         if self.poll_ms() == 0 {
             return Err(ConfigError::ZeroPoll);
@@ -695,6 +894,26 @@ impl RelayerConfig {
             return Err(ConfigError::DeviationOutOfRange(
                 self.triggers.deviation_bps,
             ));
+        }
+        // A feed's own triggers are held to the rules `[triggers]`'s are. The
+        // poll is one for every feed, so it has to fit inside each heartbeat.
+        for feed in &self.feeds {
+            let in_feed = |error| ConfigError::InFeed {
+                feed: feed.id.clone(),
+                error: Box::new(error),
+            };
+            // Not zero: checked above, before the poll was derived from it.
+            let heartbeat_ms = self.heartbeat_ms_for(feed);
+            if self.poll_ms() > heartbeat_ms {
+                return Err(in_feed(ConfigError::PollOutlastsHeartbeat {
+                    poll_ms: self.poll_ms(),
+                    heartbeat_ms,
+                }));
+            }
+            let deviation_bps = self.deviation_bps_for(feed);
+            if deviation_bps == 0 || deviation_bps >= 10_000 {
+                return Err(in_feed(ConfigError::DeviationOutOfRange(deviation_bps)));
+            }
         }
 
         Ok(())

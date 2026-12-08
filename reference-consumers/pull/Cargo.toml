@@ -41,7 +41,9 @@ serde = { workspace = true }
 # declares the dependency. A dev-dependency sits outside `--edges normal,build`,
 # so this is not the crate naming the verifier on the path a consumer links --
 # which is the property `pull-lib`'s own suite keeps by naming only `pull_lib`.
-verifier-core.workspace = true
+# `test-fixtures` for the payloads `tests/settle.rs` signs with test keys: no
+# capture holds a zero or negative price, or falls short of a threshold.
+verifier-core = { workspace = true, features = ["test-fixtures"] }
 # What the committed RedStone capture is encoded in. The fixture reader is
 # `verifier-core/tests/support/vectors.rs`, included by path rather than shared
 # through a crate, so its dependencies are declared by each consumer.

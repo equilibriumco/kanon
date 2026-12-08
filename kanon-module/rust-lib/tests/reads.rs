@@ -743,3 +743,224 @@ fn the_dashboards_fixtures_are_what_the_module_answers() {
         ),
     );
 }
+
+/// Each request a recording gateway was sent: its path, and its `x-api-key`.
+type Asked = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
+/// A gateway that records each request's path and `x-api-key`, and answers
+/// 403 to all of them: what is asked is the observation, not the answer.
+fn recording_gateway() -> (String, Asked) {
+    recording_gateway_serving(None)
+}
+
+/// As [`recording_gateway`], answering `serves`'s body to its key.
+fn recording_gateway_serving(serves: Option<(&'static str, String)>) -> (String, Asked) {
+    use std::io::{Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let url = format!("http://{}", listener.local_addr().expect("an address"));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&seen);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut scratch = [0_u8; 4096];
+            let read = stream.read(&mut scratch).unwrap_or(0);
+            let head = String::from_utf8_lossy(&scratch[..read]).into_owned();
+            let path = head
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or_default()
+                .to_owned();
+            let key = head.lines().find_map(|line| {
+                line.split_once(':')
+                    .filter(|(name, _)| name.eq_ignore_ascii_case("x-api-key"))
+                    .map(|(_, value)| value.trim().to_owned())
+            });
+            let body = serves
+                .as_ref()
+                .filter(|(served, _)| key.as_deref() == Some(*served))
+                .map(|(_, body)| body.clone());
+            log.lock().unwrap().push((path, key));
+            let _ = match body {
+                Some(body) => write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                ),
+                None => write!(
+                    stream,
+                    "HTTP/1.1 403 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                ),
+            };
+        }
+    });
+    (url, seen)
+}
+
+/// Held by each test that calls `start`: the module is one instance per
+/// process, so two such tests at once would refuse each other's `start`.
+static STARTS: Mutex<()> = Mutex::new(());
+
+/// The turn to start the module, which stops it when dropped.
+///
+/// The stop is what isolates the tests: one that panicked between `start` and
+/// `stop` left the relayer running, so the next one failed with "already
+/// running" and hid the real failure. @diogofriggo on #146. Its answer is
+/// ignored, since a test that got as far as its own `stop` already checked it.
+struct OneStart(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+impl Drop for OneStart {
+    fn drop(&mut self) {
+        let _ = call("stop", &serde_json::json!([]));
+    }
+}
+
+fn one_start_at_a_time() -> OneStart {
+    OneStart(
+        STARTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    )
+}
+
+/// A gateway key file, its owner's alone.
+fn gateway_key_file(name: &str, key: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = std::env::temp_dir().join(format!("kanon-module-reads-key-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    let path = dir.join(name);
+    std::fs::write(&path, key).expect("the key file");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("its mode");
+    path
+}
+
+#[test]
+fn a_dry_run_sends_the_configured_key_whatever_another_entrys_key_file_does() {
+    let _one = one_start_at_a_time();
+    // Two things @diogofriggo found on #144. The form's URL has no trailing
+    // `/` where the configuration's does, and the key was not found, so the
+    // request went out without one. And every key file was read for every dry
+    // run, so one removed after `start` refused dry runs against any gateway.
+    let chain = sequencer(published_chain(SIGNED_AT + 5_000));
+    let (gateway, seen) = recording_gateway();
+    let used = gateway_key_file("dry-run-used.key", "the-configured-key");
+    let other = gateway_key_file("dry-run-other.key", "another-key");
+    // The relayer `start` runs asks the recording gateway too, but for
+    // `redstone-primary-prod`: only requests for the dry run's own data
+    // service are counted below.
+    let config = format!(
+        r#"
+[data_service]
+name = "redstone-primary-prod"
+gateways = [{{ url = "{gateway}/", api_key_file = "{}" }}, {{ url = "https://other.example", api_key_file = "{}" }}]
+
+[chain]
+sequencer_url = "{}"
+program_id = "{}"
+
+[triggers]
+heartbeat_ms = 60000
+deviation_bps = 50
+
+[[feed]]
+id = "ETH"
+"#,
+        used.display(),
+        other.display(),
+        chain.url,
+        program_hex(),
+    );
+    let started = call("start", &serde_json::json!([config]));
+    assert_eq!(started["success"], true, "{started}");
+    std::fs::remove_file(&other).expect("the other key file is removed");
+
+    let answer = call(
+        "dry_run",
+        &serde_json::json!([chain.url, program_hex(), FEED, gateway, "kanon-dry-run-svc"]),
+    );
+    let stopped = call("stop", &serde_json::json!([]));
+    assert_eq!(stopped["success"], true, "{stopped}");
+
+    let asked: Vec<_> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(path, _)| path.contains("kanon-dry-run-svc"))
+        .cloned()
+        .collect();
+    assert_eq!(
+        asked,
+        vec![(
+            "/data-packages/latest/kanon-dry-run-svc".to_owned(),
+            Some("the-configured-key".to_owned())
+        )],
+        "the dry run's request and the key it carried; it answered {answer}"
+    );
+}
+
+#[test]
+fn a_dry_run_tries_each_key_for_its_gateway_as_the_relayer_does() {
+    let _one = one_start_at_a_time();
+    // The relayer's round tries every entry for a URL, and the dry run used
+    // only the first whose key file read: with a revoked key listed before a
+    // valid one, live rounds succeeded and the dry run reported a refusal.
+    // @diogofriggo on #144.
+    let chain = sequencer(published_chain(SIGNED_AT + 5_000));
+    let (gateway, seen) = recording_gateway_serving(Some(("the-valid-key", signed_body(&keys()))));
+    let revoked = gateway_key_file("dry-run-revoked.key", "a-revoked-key");
+    let valid = gateway_key_file("dry-run-valid.key", "the-valid-key");
+    let config = format!(
+        r#"
+[data_service]
+name = "redstone-primary-prod"
+gateways = [{{ url = "{gateway}", api_key_file = "{}" }}, {{ url = "{gateway}", api_key_file = "{}" }}]
+
+[chain]
+sequencer_url = "{}"
+program_id = "{}"
+
+[triggers]
+heartbeat_ms = 60000
+deviation_bps = 50
+
+[[feed]]
+id = "ETH"
+"#,
+        revoked.display(),
+        valid.display(),
+        chain.url,
+        program_hex(),
+    );
+    let started = call("start", &serde_json::json!([config]));
+    assert_eq!(started["success"], true, "{started}");
+
+    let answer = call(
+        "dry_run",
+        &serde_json::json!([
+            chain.url,
+            program_hex(),
+            FEED,
+            gateway,
+            "kanon-dry-run-keys"
+        ]),
+    );
+    let stopped = call("stop", &serde_json::json!([]));
+    assert_eq!(stopped["success"], true, "{stopped}");
+
+    assert_eq!(answer["verified"], true, "{answer}");
+    let keys_sent: Vec<_> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(path, _)| path.contains("kanon-dry-run-keys"))
+        .map(|(_, key)| key.clone())
+        .collect();
+    assert_eq!(
+        keys_sent,
+        vec![
+            Some("a-revoked-key".to_owned()),
+            Some("the-valid-key".to_owned())
+        ],
+        "each key in order, the revoked one first"
+    );
+}

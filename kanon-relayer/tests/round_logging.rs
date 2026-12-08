@@ -115,3 +115,32 @@ async fn a_round_that_drops_a_package_logs_the_package_its_feed_and_its_gateway(
     );
     assert_eq!(event.field("feed"), Some("BTC"), "{event:#?}");
 }
+
+#[test]
+fn only_a_401_or_403_without_a_key_is_told_to_add_one() {
+    // A 302 is refused too, through the 1xx/3xx arm, and a captive portal
+    // redirecting an unkeyed request is not a missing key: telling the operator
+    // to add an api_key_file sends them the wrong way. @diogofriggo on #145.
+    let capture = capture::Capture::start();
+    let failed = |status| kanon_relayer::gateway::RoundFailed {
+        failures: vec![kanon_relayer::gateway::FetchError::Status {
+            gateway: "https://gw.example".to_owned(),
+            status,
+            keyed: false,
+        }],
+    };
+    for status in [401_u16, 403, 302] {
+        kanon_relayer::reject::log_fetch_failures(&failed(status));
+    }
+    let told: Vec<_> = capture
+        .events()
+        .into_iter()
+        .filter(|event| event.message.contains("api_key_file"))
+        .filter_map(|event| event.field("detail").map(str::to_owned))
+        .collect();
+    assert_eq!(told.len(), 2, "{told:#?}");
+    assert!(
+        told.iter().all(|detail| !detail.contains("302")),
+        "a redirect was told to add a key: {told:#?}"
+    );
+}

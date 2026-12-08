@@ -45,8 +45,9 @@ ones quoted here to it.
 
 - **Repositories:** `https://github.com/equilibriumco/kanon` at
   `aedf72bf5ee6`; and LEZ on `dev` at `f6afdd28` (0.4), as `cli.md` says.
-- **Runtime target:** local (a standalone LEZ 0.4 sequencer), until a 0.4
-  testnet carries the deployment.
+- **Runtime target:** local (a standalone LEZ 0.4 sequencer), where the
+  capture below was made. The public v0.4.1 testnet carries a deployment too
+  (`TESTNET.md`), with no prices published on it yet.
 - **Prerequisites:** `cli.md`'s, and a feed registered and published as its
   steps 1 to 6 leave one. The capture below is a separate run of those steps,
   so its program id is not the one `cli.md` shows.
@@ -59,10 +60,11 @@ clock, and the published price account; then fetch the gateway's current
 payload and verify it against the same registration.
 
 ```sh
+KANON_GATEWAY_KEY_FILE=~/.config/kanon/redstone.key \
 cargo run --manifest-path examples/read-a-price/Cargo.toml -- \
   http://127.0.0.1:3055 \
   d53a16baf7b8a7bbf413aaaaf654c1805a844873ef4e1a8fc15c2a7fc262b5c2 \
-  BTC https://oracle-gateway-1.a.redstone.finance
+  BTC https://oracle-gateway.a.redstone.finance
 ```
 
 ```
@@ -191,6 +193,67 @@ holds a limit order and fills it only on a price it can vouch for.
    aggregator asserts the price for you (`AssertPrice`), and only its actor
    could have written what it asserts about. In pull, verify against your own
    trust account's roster, in that account's own actor.
+5. **In pull, decide who fetches the payload.** A pull transaction carries a
+   payload fetched from a RedStone gateway just before it is sent (below). The
+   signatures are checked on chain either way, so where the bytes came from
+   does not change whether they verify; it changes who learns what.
+
+### Fetching a payload for a pull transaction
+
+The payload is what a gateway serves for the data service, filtered to the
+feed and assembled into RedStone's wire format. `kanon-sdk`'s `payload`
+feature does both halves, as `examples/read-a-price` does:
+
+```rust
+use kanon_sdk::payload;
+
+let key = kanon_chain::api_key_from_file(key_file)?;   // RedStone's gateways want one
+let request = client.get(payload::latest_url(gateway, "redstone-primary-prod"));
+let body = kanon_chain::authorise(request, Some(&key)).send().await?.text().await?;
+let served = payload::parse_latest(&body, |id| id == "BTC", |_| 8)?;
+let packages = served.kept.get("BTC").ok_or("no usable package for BTC")?;
+let bytes = payload::payload(packages);   // the instruction's payload
+```
+
+Send the transaction promptly: its timestamp window is the payload's age
+inside the feed's `max_age_ms`, and one that lands outside it executes nothing
+(*Known issues*, 3). RedStone's gateways answer 403 without an API key, which
+RedStone issues; `KANON_GATEWAY_KEY_FILE` names it for `read-a-price` and the
+`kanon` commands.
+
+**Privacy caveat: the gateway sees the fetcher.** Fetching from a gateway at
+read time reveals the fetcher's IP address to the gateway's operator, along
+with when it asked and which data service it asked for, *before* anything
+happens on chain. On a privacy-first chain that is a decision, not a default.
+Fetching through a relayer, a shared cache, or a proxy moves that exposure
+somewhere it may be more acceptable, and costs nothing in authenticity, since
+the program checks the signatures whoever carried the bytes. Push readers do
+not have this exposure: they read the price account, and only the relayer
+talks to a gateway.
+
+### Combining sources: the consumer owns the policy
+
+**Cross-source policy is owned by the consumer protocol, not by this
+adaptor.** Kanon answers one question -- what RedStone's authorised signers
+signed, checked against a roster and a window -- and never blends, falls back
+to, or arbitrates against another source. Whether a RedStone price is enough
+on its own, and what to do when sources disagree, is the consumer's decision,
+made in its own program.
+
+An example policy, pairing RedStone with the on-chain TWAP tier from RFP-019:
+
+1. Read RedStone in either mode: the aggregator's `AssertPrice` (push), or a
+   payload verified with `pull-lib` (pull), or both.
+2. Read the TWAP for the same pair from RFP-019's TWAP oracle.
+3. Act only when the two agree within a bound the protocol sets, say 2% for a
+   liquid pair; when they disagree by more, refuse the action rather than pick
+   one. A large gap means either a fast market or a manipulated source, and
+   the TWAP's lag is what makes it hard to manipulate in one block.
+4. When RedStone is unavailable or stale, refuse, or fall back to the TWAP
+   alone with a tighter limit, as the protocol's risk policy decides.
+
+The bound, the fallback and the order of reads are illustrative; Kanon ships
+no code for them, because choosing them is the policy.
 
 Push, from `reference-consumers/aggregator-read/src/program.rs`:
 

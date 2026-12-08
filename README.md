@@ -175,6 +175,15 @@ kanon query BTC          # the published price, its age and its pair
 kanon query BTC --json   # the same, for a script
 ```
 
+Or in the Basecamp mini-app, `kanon-app/`: install the two packages
+(`nix build ./kanon-app#lgx` and the `kanon_relayer` module's), open *Kanon
+Feeds* from the sidebar, and point its *Connection* page at the sequencer and
+the header account from step 2. Its dashboard shows each feed's price, its age against the
+window, its quorum and the verdict a consumer would get; *Pull dry run* fetches
+a gateway payload and verifies it as a pull consumer would.
+`kanon-app/README.md` has the rest, including `nix run ./kanon-app` to run it
+outside Basecamp.
+
 On LEZ 0.4 a program cannot read another program's state, so a consumer
 program asks the aggregator instead: it sends the feed's price account an
 `AssertPrice` -- the pair it believes the feed prices, the least price it will
@@ -215,14 +224,52 @@ dry-run <feed>` runs the same verification off chain, against the roster the
 aggregator has registered for the feed, and reports the code a refusal would
 carry.
 
+**Fetching the payload.** The `payload` the consumer's transaction carries is
+what a RedStone gateway serves for the data service, filtered to the feed and
+put in RedStone's wire format. The gateway's endpoint is
+`<gateway>/data-packages/latest/redstone-primary-prod`; `kanon-sdk`'s `payload`
+feature builds the URL, parses the answer and assembles the bytes
+(`payload::latest_url`, `payload::parse_latest`, `payload::payload`), and
+`examples/read-a-price` does it end to end. Fetch just before sending: the
+payload's age counts against the window. RedStone's gateways answer 403
+without an API key, sent as the `x-api-key` header; `kanon_chain::authorise`
+attaches one read from a key file (`FEEDS.md`, *Gateways*).
+
+**The gateway sees who fetches.** A fetch reveals the fetcher's IP address,
+the time, and the data service to the gateway's operator before anything
+happens on chain. Fetching through a relayer, a cache or a proxy moves that
+exposure elsewhere at no cost to authenticity, since the program checks the
+signatures whoever carried the bytes. `doc-packets/sdk.md` has the longer
+version, and a pattern for combining RedStone with other sources.
+
+**Handling a refusal.** A settlement that does not verify fails the
+transaction with a code; `reference-consumers/pull/src/lib.rs` maps every
+`VerifyError` to one. What each means and what to do:
+
+| code | `VerifyError` | cause | what to do |
+| --- | --- | --- | --- |
+| 1604 | `StalePackage` | the payload is older than the window | fetch again and send promptly |
+| 1605 | `FuturePackage` | packages dated ahead of the chain | a signer's clock or this node's is wrong; retry later |
+| 1602 | `ThresholdNotMet` | fewer authorised signers than the threshold | fetch again, or from another gateway; check the roster with `kanon roster` |
+| 1601 | `UnauthorisedSigner` | a signer outside the roster | the data service's roster changed: rotate the consumer's roster |
+| 1603 | `AssetMismatch` | the registration prices another pair than expected | a configuration error: fix the registration or the expectation |
+| 1606 | `ValueOutOfRange` | zero, negative or unrepresentable value | do not act; the source is broken for this feed |
+| 1607 | `ScalingOutOfRange` | the price does not fit the account's scale | check the feed's decimals |
+| 1608, 1609 | `TimestampMismatch`, `TooManyPackages` | a payload mixing rounds, or padded | rebuild it from one gateway answer |
+| 17xx | `Malformed` | the bytes are not a RedStone payload | rebuild it; nine codes name the decoder fault |
+| 18xx | `InvalidSignature` | a signature does not recover | fetch again; a corrupted payload |
+| 15xx | `InvalidConfig` | the consumer's own feed configuration is invalid | fix the registration |
+
+A transaction that lands outside its timestamp window is not a code: LEZ
+includes it, charges for it and applies nothing. Fetch closer to sending.
+
 ### Where it is deployed
 
-On a local LEZ 0.4 sequencer, for M5: `TESTNET.md` records the deployment,
-its addresses, and the relayer run against it for the test, and keeps the
-v0.3.0 one before it. The public testnet still runs v0.3.1, so the public
-deployment waits for a 0.4 testnet (`TESTNET.md` has the target date).
-`TESTNET.md` also keeps the 2026-09-11 deployment on the v0.2 testnet, which no
-longer exists there.
+On the public LEZ v0.4.1 testnet since 2026-12-02: `TESTNET.md` records the
+deployment and its addresses, with F7's five feeds registered and no prices
+published yet. It also keeps the local 0.4 and v0.3.0 deployments, with the
+relayer runs made against them, and the 2026-09-11 deployment on the v0.2
+testnet, which no longer exists there.
 
 Every one of them is a test deployment on a test network, made to demonstrate
 the adaptor and then left where it stands. None is operated as a service, and
@@ -237,7 +284,7 @@ delivered here.
 | `methods/` | the RISC Zero guest build for product code; `methods/guest/` is the guest workspace |
 | `pull-lib/` | public-mode pull: inline verification inside a consumer program |
 | `aggregator-program/` | push mode: the program that verifies and publishes |
-| `kanon-idl/` | the RFP-019 price account, re-exported from the crate that defines it, and the aggregator's IDL |
+| `kanon-idl/` | the RFP-019 price account (a conformance-tested copy until upstream's LEZ 0.4 crate is released; `IDL.md`), and the aggregator's IDL |
 | `kanon-idl-cli/` | `kanon-idl`: reads a program's IDL and builds its calls, decodes its state and events; and the tests that hold each IDL to its program |
 | `kanon-clock/` | reading LEZ's clock account off chain |
 | `kanon-sdk/` | the SDK over both modes |

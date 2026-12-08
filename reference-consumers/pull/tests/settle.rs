@@ -386,3 +386,164 @@ fn a_settlement_must_name_the_order_it_is_sent_to_and_declare_its_trust() {
     );
     assert!(!chain.order(&ORDER_ID).filled);
 }
+
+// ---------------------------------------------------------------------------
+// The refusals S3 names, inside the consumer (iftech/qa-audits#77, #78).
+//
+// `verifier-core` and the push path test each of these; S3 asks for them
+// through the pull reference consumer too, "not just as a unit test of the
+// verification function". No capture is short of a threshold or carries a zero
+// or negative price, so these payloads are signed with test keys, and the
+// consumer's trust holds those keys' addresses.
+// ---------------------------------------------------------------------------
+
+mod signed {
+    use pull_lib::verifier_core::test_support::{address_of, signing_key, PayloadBuilder};
+    use reference_consumer_pull::{padded, FeedTrust};
+
+    pub const AT_MS: u64 = 1_789_384_820_000;
+    /// Five signers, as `redstone-primary-prod` has.
+    pub const SEEDS: [u8; 5] = [11, 12, 13, 14, 15];
+
+    /// 100,000.00000000 at eight decimals, as a 32-byte value.
+    pub fn price() -> [u8; 32] {
+        value(100_000 * 100_000_000)
+    }
+
+    pub fn value(v: u128) -> [u8; 32] {
+        let mut out = [0u8; 32];
+        out[16..].copy_from_slice(&v.to_be_bytes());
+        out
+    }
+
+    pub fn trust(threshold: u8) -> FeedTrust {
+        FeedTrust {
+            data_service_id: super::SERVICE.to_owned(),
+            feed_id: padded(b"BTC"),
+            base_asset: padded(b"BTC"),
+            quote_asset: padded(b"USD"),
+            decimals: super::DECIMALS,
+            max_age_ms: super::MAX_AGE_MS,
+            signers: SEEDS
+                .iter()
+                .map(|&s| address_of(&signing_key(s)).0)
+                .collect(),
+            threshold,
+        }
+    }
+
+    /// A payload signed by the first `count` signers, each reporting `value`.
+    pub fn payload(count: usize, value: [u8; 32]) -> Vec<u8> {
+        SEEDS[..count]
+            .iter()
+            .fold(PayloadBuilder::default(), |builder, &seed| {
+                builder.signed_package(&signing_key(seed), &[(b"BTC", &value)], AT_MS)
+            })
+            .build()
+    }
+
+    /// As [`payload`], with one more package whose signature is not one.
+    pub fn with_a_corrupt_signature(count: usize) -> Vec<u8> {
+        SEEDS[..count]
+            .iter()
+            .fold(PayloadBuilder::default(), |builder, &seed| {
+                builder.signed_package(&signing_key(seed), &[(b"BTC", &price())], AT_MS)
+            })
+            .opaque_package(&[(b"BTC", &price())], AT_MS, 0x07)
+            .build()
+    }
+}
+
+/// A chain at `signed::AT_MS` with the test roster trusted at `threshold`, and
+/// an order that fills at any price.
+fn open_signed(threshold: u8) -> (Chain, OrderAccount) {
+    let mut chain = Chain::administered(signed::AT_MS);
+    let registered = signed::trust(threshold);
+    chain.register(&registered).expect("a usable registration");
+    let opened = order(&registered, 1);
+    chain.open(ORDER_ID, &opened).expect("the order opens");
+    (chain, opened)
+}
+
+#[test]
+fn a_payload_one_signer_short_of_the_threshold_is_refused_as_1602() {
+    // M-1 of a 3-of-5 roster: every signature real and authorised, one too few.
+    let (mut chain, opened) = open_signed(3);
+    assert_eq!(
+        chain.settle(ORDER_ID, &signed::payload(2, signed::price())),
+        Err(1602),
+        "ThresholdNotMet is 1602"
+    );
+    assert_eq!(
+        chain.order(&ORDER_ID),
+        opened,
+        "a refusal leaves the order open"
+    );
+}
+
+#[test]
+fn a_payload_exactly_at_the_threshold_fills() {
+    // The boundary's other side, so the case above is the threshold and not
+    // something else about a short payload.
+    let (mut chain, opened) = open_signed(3);
+    chain
+        .settle(ORDER_ID, &signed::payload(3, signed::price()))
+        .expect("three of a 3-of-5 roster fill");
+    assert_eq!(
+        chain.order(&ORDER_ID),
+        OrderAccount {
+            filled: true,
+            ..opened
+        }
+    );
+}
+
+#[test]
+fn a_payload_with_a_signature_that_does_not_recover_is_refused_as_18xx() {
+    // Three good signatures meet the threshold on their own; the fourth package's
+    // signature is not one. ADR 15: a bad signature refuses the payload rather
+    // than being skipped, so it is 18xx and not a fill.
+    let (mut chain, opened) = open_signed(3);
+    let refused = chain.settle(ORDER_ID, &signed::with_a_corrupt_signature(3));
+    assert!(
+        matches!(refused, Err(1801..=1803)),
+        "an invalid signature is the 1800 block, got {refused:?}"
+    );
+    assert_eq!(
+        chain.order(&ORDER_ID),
+        opened,
+        "a refusal leaves the order open"
+    );
+}
+
+#[test]
+fn a_zero_price_is_refused_as_1606() {
+    let (mut chain, opened) = open_signed(3);
+    assert_eq!(
+        chain.settle(ORDER_ID, &signed::payload(5, signed::value(0))),
+        Err(1606),
+        "ValueOutOfRange is 1606"
+    );
+    assert_eq!(
+        chain.order(&ORDER_ID),
+        opened,
+        "a refusal leaves the order open"
+    );
+}
+
+#[test]
+fn a_negative_price_is_refused_as_1606() {
+    // An unsigned field read as int256: the top bit set is the only thing a
+    // negative price can look like, and -1 is all ones.
+    let (mut chain, opened) = open_signed(3);
+    assert_eq!(
+        chain.settle(ORDER_ID, &signed::payload(5, [0xFF; 32])),
+        Err(1606),
+        "ValueOutOfRange is 1606"
+    );
+    assert_eq!(
+        chain.order(&ORDER_ID),
+        opened,
+        "a refusal leaves the order open"
+    );
+}

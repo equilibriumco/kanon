@@ -33,6 +33,17 @@
 //!
 //! It also means a feed that is not registered is a first-class answer -- exit 3
 //! -- rather than a verification failure blamed on the payload.
+//!
+//! # Or against a pull consumer's own terms
+//!
+//! A pull consumer needs no registration: it holds its own roster, window and
+//! pair (F9). U3 asks the dry run to take the `(dataServiceId, feedId,
+//! base_asset, quote_asset, maxAge)` a consumer uses, so each can be given:
+//! `--base`/`--quote` are the pair the consumer expects, compared with the
+//! feed's as the program compares them (`AssetMismatch`, 607, when they
+//! differ); `--max-age-ms` is its window; and `--signer`/`--threshold`/
+//! `--decimals` are its roster, which an unregistered feed requires. Anything
+//! not given is the registration's. iftech/qa-audits#72.
 
 use clap::Args as ClapArgs;
 use verifier_core::{AssetPair, SignerAddress};
@@ -46,8 +57,9 @@ pub struct Args {
     /// The RedStone feed id, e.g. `BTC`.
     pub feed: String,
 
-    /// A RedStone DDL gateway to fetch a fresh payload from.
-    #[arg(long, env = "KANON_GATEWAY", conflicts_with = "payload")]
+    /// A RedStone DDL gateway to fetch a fresh payload from. `KANON_GATEWAY`
+    /// when not given.
+    #[arg(long, conflicts_with = "payload")]
     pub gateway: Option<String>,
 
     /// A file holding a payload to check instead of fetching one.
@@ -57,6 +69,129 @@ pub struct Args {
     /// The data service the gateway serves, e.g. `redstone-primary-prod`.
     #[arg(long, default_value = gateway::DEFAULT_DATA_SERVICE)]
     pub data_service: String,
+
+    /// A file holding the gateway's API key, which RedStone's gateways have asked
+    /// for since November 2026. Its owner's alone (`chmod 600`); the key is sent
+    /// as `x-api-key` and never printed. `KANON_GATEWAY_KEY_FILE` when not
+    /// given.
+    #[arg(long, conflicts_with = "payload")]
+    pub gateway_key_file: Option<String>,
+
+    /// The base asset the consumer expects the feed to price, hex. Defaults to
+    /// the registration's; required for an unregistered feed.
+    #[arg(long)]
+    pub base: Option<String>,
+
+    /// The quote asset the consumer expects, hex. Defaults to the
+    /// registration's; required for an unregistered feed.
+    #[arg(long)]
+    pub quote: Option<String>,
+
+    /// The consumer's window, in milliseconds. Defaults to the registration's;
+    /// required for an unregistered feed.
+    #[arg(long)]
+    pub max_age_ms: Option<u64>,
+
+    /// A signer the consumer authorises, hex. Repeat for each. Given, it
+    /// replaces the registered roster; required for an unregistered feed.
+    #[arg(long = "signer", requires = "threshold")]
+    pub signers: Vec<String>,
+
+    /// How many of `--signer` must agree.
+    #[arg(long, requires = "signers")]
+    pub threshold: Option<u8>,
+
+    /// The scale the signers publish at, when verifying against `--signer`.
+    /// The registration's when not given, else 8, which is what
+    /// `redstone-primary-prod` publishes at.
+    #[arg(long, requires = "signers")]
+    pub decimals: Option<u8>,
+}
+
+/// The scale `redstone-primary-prod` publishes at (`FEEDS.md`), for an
+/// unregistered feed verified against `--signer` with no `--decimals`.
+const DEFAULT_DECIMALS: u8 = 8;
+
+/// What a dry run verifies against: the registration, with whatever the
+/// consumer's own terms replace.
+struct Terms {
+    feed_id: [u8; 32],
+    /// The pair the feed is configured to price.
+    assets: AssetPair,
+    /// The pair the consumer expects it to.
+    expected: AssetPair,
+    decimals: u8,
+    max_age_ms: u64,
+    signers: Vec<[u8; 20]>,
+    threshold: u8,
+}
+
+impl Terms {
+    /// The registration, or `None` for an unregistered feed, with each flag
+    /// given put in its place.
+    fn new(
+        args: &Args,
+        feed_id: [u8; 32],
+        registered: Option<&aggregator_program::FeedAccount>,
+    ) -> Result<Self, Failure> {
+        let missing = |flag: &str| {
+            Failure::Absent(format!(
+                "{} is not registered, so the dry run has no {flag} to verify against: pass \
+                 --base, --quote, --max-age-ms, --signer and --threshold for the consumer's own \
+                 terms",
+                args.feed
+            ))
+        };
+        let base = match (&args.base, registered) {
+            (Some(hex), _) => Some(crate::admin::account("--base", hex)?),
+            (None, Some(feed)) => Some(feed.base_asset),
+            (None, None) => None,
+        };
+        let quote = match (&args.quote, registered) {
+            (Some(hex), _) => Some(crate::admin::account("--quote", hex)?),
+            (None, Some(feed)) => Some(feed.quote_asset),
+            (None, None) => None,
+        };
+        let expected = AssetPair::new(
+            base.ok_or_else(|| missing("pair"))?,
+            quote.ok_or_else(|| missing("pair"))?,
+        );
+        let max_age_ms = args
+            .max_age_ms
+            .or(registered.map(|feed| feed.max_age_ms))
+            .ok_or_else(|| missing("window"))?;
+
+        let (signers, threshold, decimals) = if args.signers.is_empty() {
+            let feed = registered.ok_or_else(|| missing("roster"))?;
+            (feed.signers.clone(), feed.threshold, feed.decimals)
+        } else {
+            let set = crate::admin::signer_set(&args.signers)?;
+            let threshold = args.threshold.ok_or_else(|| missing("threshold"))?;
+            crate::admin::threshold_fits(threshold, set.len())?;
+            // The registration's scale unless replaced: a default of 8 used
+            // even for a feed registered at 6 put the price 100x off, or
+            // failed it as out of range. @diogofriggo on #145.
+            let decimals = args
+                .decimals
+                .or(registered.map(|feed| feed.decimals))
+                .unwrap_or(DEFAULT_DECIMALS);
+            (set.iter().map(|s| s.0).collect(), threshold, decimals)
+        };
+
+        Ok(Self {
+            feed_id,
+            // The feed's own pair is the registration's; with none, the
+            // consumer's terms are the whole configuration.
+            assets: registered.map_or(expected, |feed| {
+                AssetPair::new(feed.base_asset, feed.quote_asset)
+            }),
+            expected,
+            decimals,
+            max_age_ms,
+            signers,
+            threshold,
+        })
+    }
 }
 
 /// What the dry run concluded.
@@ -112,32 +247,35 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
     // gateway being down. @diogofriggo on #86, applied here for consistency.
     let client = kanon_chain::client().map_err(|error| Failure::Chain(error.to_string()))?;
     let registered =
-        chain::registered_feed(&client, sequencer, program, &feed_id, &args.feed).await?;
+        match chain::registered_feed(&client, sequencer, program, &feed_id, &args.feed).await {
+            Ok(feed) => Some(feed),
+            // A pull consumer needs no registration; its own roster stands in.
+            Err(Failure::Absent(_)) if !args.signers.is_empty() => None,
+            Err(failure) => return Err(failure),
+        };
+    let terms = Terms::new(args, feed_id, registered.as_ref())?;
 
-    let payload = payload(args, &registered).await?;
+    let payload = payload(args, &terms).await?;
 
     // The clock program's state on the clock account, through the
     // SDK rather than by taking a dependency on `kanon-clock`.
     let clock_at = kanon_sdk::clock_actor();
     let clock = clock(&client, sequencer, &clock_at).await?;
 
-    let signers: Vec<SignerAddress> = registered
-        .signers
-        .iter()
-        .map(|address| SignerAddress(*address))
-        .collect();
+    let signers: Vec<SignerAddress> = terms.signers.iter().copied().map(SignerAddress).collect();
     let feed = kanon_sdk::Feed {
-        feed_id: &registered.feed_id,
-        assets: AssetPair::new(registered.base_asset, registered.quote_asset),
-        decimals: registered.decimals,
-        max_age_ms: registered.max_age_ms,
+        feed_id: &terms.feed_id,
+        assets: terms.assets,
+        decimals: terms.decimals,
+        max_age_ms: terms.max_age_ms,
         signers: &signers,
-        threshold: registered.threshold,
+        threshold: terms.threshold,
     };
 
-    let price = kanon_sdk::pull::verify(
+    let price = kanon_sdk::pull::verify_expecting(
         &payload,
         &feed,
+        &terms.expected,
         &args.data_service,
         clock_at.account_id.value(),
         &clock,
@@ -146,16 +284,16 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
         // The chain's own number, from the chain's own mapping. See the module
         // header: restating it here is how the two would drift.
         let code = aggregator_program::SubmitError::Verify(error).code();
-        Failure::Rejected(format!("{error:?}"), code)
+        Failure::Rejected(error.to_string(), code)
     })?;
 
     let verified = Verified {
         feed: args.feed.clone(),
         verified: true,
         price_q64_64: price.price_q64.to_string(),
-        price: kanon_sdk::feed::decimal_at(price.price_q64, registered.decimals),
+        price: kanon_sdk::feed::decimal_at(price.price_q64, terms.decimals),
         price_exact: kanon_sdk::feed::decimal(price.price_q64),
-        decimals: registered.decimals,
+        decimals: terms.decimals,
         timestamp_ms: price.timestamp_ms,
         signers: price.signers,
     };
@@ -176,8 +314,8 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
         match verified.signers {
             Some(count) => println!(
                 "signers    {count} of {} authorised, threshold {}",
-                registered.signers.len(),
-                registered.threshold
+                terms.signers.len(),
+                terms.threshold
             ),
             // Unreachable in pull mode, which counts. Printed rather than
             // asserted, because a CLI that panics tells an operator less than one
@@ -193,11 +331,8 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
 /// A fetched payload is the one `submit` would send: the roster's packages,
 /// each stranger named. A file is checked as it is, because whoever wrote it
 /// chose what is in it.
-async fn payload(
-    args: &Args,
-    registered: &aggregator_program::FeedAccount,
-) -> Result<Vec<u8>, Failure> {
-    let decimals = registered.decimals;
+async fn payload(args: &Args, terms: &Terms) -> Result<Vec<u8>, Failure> {
+    let decimals = terms.decimals;
     if let Some(path) = &args.payload {
         // Bounded like the fetch beside it. A local file the operator named is
         // not a security question, but the asymmetry was: one path streams to a
@@ -218,14 +353,29 @@ async fn payload(
             .map_err(|error| Failure::Refused(format!("{}: {error}", path.display())));
     }
 
-    let Some(url) = &args.gateway else {
+    // The two environment variables are read here, past the `--payload`
+    // branch, rather than through clap's `env`: clap counts an environment
+    // value as given when it checks conflicts, so an exported KANON_GATEWAY or
+    // KANON_GATEWAY_KEY_FILE -- which `doc-packets/cli.md` lists to export --
+    // refused every `--payload` run. Both flags given explicitly are still a
+    // conflict. @diogofriggo on #144.
+    let gateway_flag = match args.gateway.clone() {
+        Some(url) => Some(url),
+        None => from_env("KANON_GATEWAY")?,
+    };
+    let key_file = match args.gateway_key_file.clone() {
+        Some(path) => Some(path),
+        None => from_env("KANON_GATEWAY_KEY_FILE")?,
+    };
+    let Some(url) = &gateway_flag else {
         return Err(Failure::Refused(
             "no payload: pass --gateway to fetch one, or --payload to check a file".to_owned(),
         ));
     };
     gateway::check(url)?;
+    let gateway_key = gateway::key(key_file.as_deref())?;
 
-    let body = gateway::fetch(url, &args.data_service).await?;
+    let body = gateway::fetch(url, gateway_key.as_ref(), &args.data_service).await?;
     let reconstructed = kanon_sdk::payload::parse_latest(&body, |id| id == args.feed, |_| decimals)
         .map_err(|error| {
             // As `submit`: a body that is not the documented shape means the
@@ -254,7 +404,7 @@ async fn payload(
             ))
         })?;
 
-    let on_roster = kanon_sdk::payload::on_roster(packages, &registered.signers);
+    let on_roster = kanon_sdk::payload::on_roster(packages, &terms.signers);
     for stranger in &on_roster.strangers {
         eprintln!(
             "kanon: {}: left out a package from 0x{}, which the feed's roster does not hold",
@@ -285,7 +435,7 @@ async fn payload(
 /// without one means accepting a package of any age. A dry-run against the local
 /// wall clock would answer a different question from the one the chain answers,
 /// which is the one thing this command must not do.
-async fn clock(
+pub(crate) async fn clock(
     client: &reqwest::Client,
     sequencer: &str,
     actor: &lee_core::account::Actor,
@@ -298,4 +448,18 @@ async fn clock(
                 "the clock account has no data, so no package's age can be judged".to_owned(),
             )
         })
+}
+
+/// An environment variable's value, unless it is unset or empty, as clap's
+/// `env` treats it; one that is not UTF-8 is refused, as clap refused it,
+/// rather than treated as unset. @diogofriggo on #144.
+fn from_env(name: &str) -> Result<Option<String>, Failure> {
+    std::env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(|value| {
+            value
+                .into_string()
+                .map_err(|_| Failure::Refused(format!("{name} is not valid UTF-8")))
+        })
+        .transpose()
 }

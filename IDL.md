@@ -12,10 +12,21 @@ Kanon publishes one IDL per program, plus the price-account standard it writes.
 All are plain JSON files. A client can take one without depending on the
 program behind it.
 
-The price account is **re-exported, not forked**: `kanon-idl` defines
-`OraclePriceAccount` field for field as upstream does, and the vendored IDL is
-there so a conformance test notices if the two ever disagree.
-`kanon-idl/reference/README.md` records the commit and the reasoning.
+The price account is **a conformance-tested copy, not yet a re-export**.
+Usability 4 asks for it to be re-exported, not forked, and up to LEZ v0.2
+`kanon-idl` did re-export upstream's type. Upstream (`twap_oracle_core` in
+`logos-blockchain/lez-programs`) had no LEZ 0.3 or 0.4 build, and its 0.2 crate
+cannot share a graph with 0.4, so `kanon-idl` now defines `OraclePriceAccount`
+itself, field for field and in upstream's order, so the borsh encoding is the
+same. The vendored IDL is there so a conformance test notices if the field lists
+ever disagree. It compares names, types and order, not meaning.
+
+This is a deviation from Usability 4 until the re-export is back. A 0.4.1 build
+of `twap_oracle_core` now exists on `lez-programs`' unmerged
+`refactor/lez-v0.4.x` branch, and its `OraclePrice` has the same fields. Going
+back to it changes the aggregator guest, because `kanon-idl` is compiled into
+it, so it waits for that branch to merge and ships with a program upgrade.
+`kanon-idl/reference/README.md` records the vendored commit.
 
 ## Why not SPEL
 

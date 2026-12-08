@@ -236,3 +236,70 @@ fn a_genuinely_enormous_move_still_saturates() {
     );
     assert_eq!(decision, Decision::Deviation { bps: u32::MAX });
 }
+
+/// Two feeds, one on `[triggers]`'s thresholds and one on its own (F8: "update
+/// triggers per feed").
+fn two_feeds() -> RelayerConfig {
+    RelayerConfig::parse(&format!(
+        r#"
+[data_service]
+gateways = ["https://oracle-gateway-1.a.redstone.finance"]
+
+[chain]
+sequencer_url = "https://testnet.lez.logos.co"
+program_id = "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7"
+
+[triggers]
+heartbeat_ms = {HEARTBEAT_MS}
+deviation_bps = {DEVIATION_BPS}
+
+[[feed]]
+id = "BTC"
+
+[[feed]]
+id = "ETH"
+heartbeat_ms = 120000
+deviation_bps = 200
+"#
+    ))
+    .expect("a feed with its own triggers is valid")
+}
+
+#[test]
+fn each_feed_keeps_its_own_heartbeat() {
+    let config = two_feeds();
+    let [btc, eth] = [&config.feeds[0], &config.feeds[1]];
+    let now = 120_000;
+    // ETH's own two minutes have passed; BTC's fifteen have not.
+    assert_eq!(
+        Triggers::for_feed(&config, eth).decide(Some(published_at(0)), scaled(PUBLISHED), now),
+        Decision::Heartbeat { elapsed_ms: now }
+    );
+    assert!(matches!(
+        Triggers::for_feed(&config, btc).decide(Some(published_at(0)), scaled(PUBLISHED), now),
+        Decision::Hold { .. }
+    ));
+}
+
+#[test]
+fn each_feed_keeps_its_own_deviation_threshold() {
+    let config = two_feeds();
+    let [btc, eth] = [&config.feeds[0], &config.feeds[1]];
+    // 100 bps: past BTC's 50, inside ETH's 200.
+    let moved = scaled(PUBLISHED + 10_000);
+    assert!(matches!(
+        Triggers::for_feed(&config, btc).decide(Some(published_at(0)), moved, 1),
+        Decision::Deviation { .. }
+    ));
+    assert!(matches!(
+        Triggers::for_feed(&config, eth).decide(Some(published_at(0)), moved, 1),
+        Decision::Hold { .. }
+    ));
+}
+
+#[test]
+fn a_derived_poll_follows_the_shortest_heartbeat() {
+    // A quarter of ETH's two minutes, not of the service's fifteen: one loop
+    // polls every feed, and ETH's heartbeat could not be kept at 225 s polls.
+    assert_eq!(two_feeds().poll_ms(), 30_000);
+}

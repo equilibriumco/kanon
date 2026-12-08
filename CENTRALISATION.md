@@ -62,13 +62,16 @@ decide that — it makes a *missed round* less likely, and dropping a gateway th
 answered uselessly is the one thing the list buys beyond uptime.
 
 **This is worth being blunt about: the shipped example's two gateways are the
-same provider.** `oracle-gateway-1.a.redstone.finance` and
-`oracle-gateway-2.a.redstone.finance` share an operator, a DNS zone, and by all
-appearances a WAF. A bot challenge, an expired certificate or a routing change
-reaches both at once. Treat them as one endpoint with two addresses when
-reasoning about availability; it is also why the daemon needs three consecutive
-refusing rounds before it concludes the configuration is wrong rather than one
-(see `RELAYER.md`).
+same provider.** They are two (gateway, key) pairs RedStone hands out, and in
+the example the same authenticated gateway, `oracle-gateway.a.redstone.finance`,
+under two keys. The open gateways before it, `oracle-gateway-1.a` and `-2.a`,
+shared an operator, a DNS zone and by all appearances a WAF -- and RedStone
+retired both at once in November 2026 (`FEEDS.md`, *Gateways*), which is the
+point made for us. A bot challenge, an expired certificate, a routing change or
+a revoked key reaches both at once. Treat them as one endpoint with two
+addresses when reasoning about availability; it is also why the daemon needs a heartbeat of
+refusing rounds before it concludes the configuration is wrong, rather than a
+single refused round (see `RELAYER.md`).
 
 ## What a hostile gateway can and cannot do
 
