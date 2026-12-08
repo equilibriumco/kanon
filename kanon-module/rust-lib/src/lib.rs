@@ -104,13 +104,17 @@ impl KanonRelayer {
     /// -- leaves its thread finished but not joined. Without this, `start` would
     /// refuse forever with "already running" for a relayer that is not.
     ///
-    /// A loop that has reported itself stopped counts as ended too, though its
-    /// thread may still be dropping its runtime: the report comes first, so a
-    /// `start` sent on the `stopped` event could land in between and be refused
-    /// for a relayer that had already said it was gone. Joining such a thread
-    /// waits only for that drop.
-    fn reap(&mut self) {
-        let ended = !self.shared().running;
+    /// With `reported`, a loop that has reported itself stopped counts as ended
+    /// too, though its thread may still be dropping its runtime: the report
+    /// comes first, so a `start` sent on the `stopped` event could land in
+    /// between and be refused for a relayer that had already said it was gone.
+    /// Joining such a thread waits for that drop, which waits for any blocking
+    /// work still in flight -- a DNS lookup, which reqwest does on the blocking
+    /// pool -- so only `start` asks for it. `status` is a liveness probe and
+    /// must not wait on the network: it joins only a thread already finished.
+    /// @diogofriggo on #146.
+    fn reap(&mut self, reported: bool) {
+        let ended = reported && !self.shared().running;
         if self
             .running
             .as_ref()
@@ -175,7 +179,7 @@ impl KanonRelayerModule for KanonRelayer {
         // run of refused rounds. What was read seeds the rounds' last good keys.
         let gateways = config.gateways().map_err(|error| error.to_string())?;
 
-        self.reap();
+        self.reap(true);
         if self.running.is_some() {
             return Err("a relayer is already running; stop it first".to_owned());
         }
@@ -272,7 +276,7 @@ impl KanonRelayerModule for KanonRelayer {
     }
 
     fn status(&mut self) -> Status {
-        self.reap();
+        self.reap(false);
         let state = self.shared();
         Status {
             running: state.running,

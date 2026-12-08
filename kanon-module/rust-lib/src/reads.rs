@@ -319,6 +319,12 @@ pub fn dry_run(
     data_service: &str,
 ) -> DryRun {
     let refused = |error: String| refused_dry_run(feed, error);
+    // Public, so held here rather than trusted to the module's caller: with no
+    // key to try, the loop below would report its failures as an empty string.
+    // @diogofriggo on #146.
+    if gateways.is_empty() {
+        return refused("no gateway to fetch from".to_owned());
+    }
     let (program, feed_id) = match endpoint(sequencer_url, program_id, feed) {
         Ok(checked) => checked,
         Err(error) => return refused(error),

@@ -801,10 +801,26 @@ fn recording_gateway_serving(serves: Option<(&'static str, String)>) -> (String,
 /// process, so two such tests at once would refuse each other's `start`.
 static STARTS: Mutex<()> = Mutex::new(());
 
-fn one_start_at_a_time() -> std::sync::MutexGuard<'static, ()> {
-    STARTS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+/// The turn to start the module, which stops it when dropped.
+///
+/// The stop is what isolates the tests: one that panicked between `start` and
+/// `stop` left the relayer running, so the next one failed with "already
+/// running" and hid the real failure. @diogofriggo on #146. Its answer is
+/// ignored, since a test that got as far as its own `stop` already checked it.
+struct OneStart(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+impl Drop for OneStart {
+    fn drop(&mut self) {
+        let _ = call("stop", &serde_json::json!([]));
+    }
+}
+
+fn one_start_at_a_time() -> OneStart {
+    OneStart(
+        STARTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    )
 }
 
 /// A gateway key file, its owner's alone.
