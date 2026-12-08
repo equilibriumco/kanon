@@ -187,10 +187,10 @@ late heartbeat while the daemon keeps running. A key the gateway will never
 accept stops it a heartbeat after starting: a minute on the shipped example.
 Each refused round before then logs `gateway_refused` at error level, and the
 back-off line carries `refused_for_ms`. A key file removed with no other
-gateway configured takes longer: the fallback first (up to a poll), then a
-heartbeat of rounds with nothing left to ask, so about a heartbeat and a poll
-before exit code 3 -- 75 s on the shipped example, 15.5 minutes on a
-fifteen-minute heartbeat.
+gateway configured takes longer: the fallback first (a poll, 30 s at most),
+then a heartbeat of rounds with nothing left to ask, so about a heartbeat and
+the fallback before exit code 3 -- 75 s on the shipped example, 15.5 minutes
+on a fifteen-minute heartbeat.
 
 When a gateway that was sent no key answers 403, the line says so and names the
 fix: give it an `api_key_file`.
@@ -265,7 +265,7 @@ Off unless `[signer]` is configured. See **Submitting, and how to turn it on**.
 | `no_nonce_this_round` | A submission was due and the signer's nonce could not be read, so nothing was sent. | Check the sequencer. The round logs the read's own reason beside this. |
 | `no_zone_this_round` | A submission was due and the chain's zone (`getZoneId`) could not be read, so nothing was signed or sent. Every signature is bound to the zone, so no submission can go out until it is. | Check that `sequencer_url` is a LEZ v0.4.1 sequencer: an older one does not answer `getZoneId`. The round logs the read's own reason beside this. |
 | `signer_key_unusable` | The key file could not be read, or is readable by somebody other than its owner. | Rotate the key, then `chmod 600`. |
-| `gateway_key_unusable` | A gateway's `api_key_file` could not be read, is readable by somebody other than its owner, or holds no key. The gateway keeps the key last read from the file for up to a poll, 30 s at most (`unusable_for_ms` says how long so far), never for an exposed file; one with no key to use is not asked. Only when no gateway is left does the round fetch nothing, and a heartbeat of such rounds then stops the daemon: about a heartbeat and a poll after the file went. | Restore the file, or rotate the key if anyone else could read it, then `chmod 600`. |
+| `gateway_key_unusable` | A gateway's `api_key_file` could not be read, is readable by somebody other than its owner, or holds no key. The gateway keeps the key last read from the file for up to a poll, 30 s at most (`unusable_for_ms` says how long so far), never for an exposed file; one with no key to use is not asked. Only when no gateway is left does the round fetch nothing, and a heartbeat of such rounds then stops the daemon: about a heartbeat and the fallback after the file went. | Restore the file, or rotate the key if anyone else could read it, then `chmod 600`. |
 | `submission_key_invalid` | The key file's 32 bytes are not a key. Since LEZ v0.4.1 any 32 bytes are an account secret, so this is not expected; it stays so a refusal later is not a new code. | Generate a real key. |
 | `submission_instruction_malformed` | The instruction would not encode. | A bug here, not a configuration error. |
 | `submission_envelope_malformed` | The transaction would not encode. | As above. |
