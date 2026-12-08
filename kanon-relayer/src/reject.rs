@@ -238,8 +238,18 @@ pub fn log_rejections(gateway: &str, rejections: &[(String, PackageError)]) {
 pub fn log_fetch_failures(round: &RoundFailed) {
     for error in &round.failures {
         let reason = Reason::from(error);
-        let unkeyed = matches!(error, FetchError::Status { keyed: false, .. });
-        if reason == Reason::GatewayRefused && unkeyed {
+        // By status, not by reason: `GatewayRefused` also covers 1xx and 3xx,
+        // and a captive portal redirecting an unkeyed request is not a missing
+        // key. @diogofriggo on #145.
+        let missing_key = matches!(
+            error,
+            FetchError::Status {
+                keyed: false,
+                status: 401 | 403,
+                ..
+            }
+        );
+        if missing_key {
             // The likeliest cause has a name: `RedStone`'s gateways answer 403 to
             // a request without a key, so the line says what to fix.
             tracing::error!(
@@ -257,7 +267,7 @@ pub fn log_fetch_failures(round: &RoundFailed) {
                 transient = reason.is_transient(),
                 detail = %error,
                 "a gateway refused the request, which no retry clears; check the key \
-                 and the URL, as three such rounds in a row stop the daemon"
+                 and the URL, as a heartbeat of such rounds stops the daemon"
             );
         } else if reason == Reason::GatewayDenied {
             // An error, not a warning: retried like weather, but somebody should

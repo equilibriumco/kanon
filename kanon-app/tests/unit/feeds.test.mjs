@@ -170,3 +170,26 @@ test("a dry run's feed field that names no feed is not the default list", () => 
   }
   assert.equal(feeds.feedEntries("ARB")[0].feed, "ARB");
 });
+
+test("a dry run takes one feed, and its quote from that entry or from Connection", () => {
+  // Decided from the one entry it runs, not from a slash anywhere in the text:
+  // "/EUR EURC" read EURC in USD, and "ETH BTC/EUR" dry-ran ETH in USD while
+  // silently dropping BTC. @diogofriggo on #145.
+  const list = [{ feed: "EURC", quote: "EUR" }, { feed: "BTC", quote: "USD" }];
+  const chosen = (text) => {
+    const pick = feeds.dryRunFeed(text, list);
+    return pick.error ? "error" : pick.feed + "/" + pick.quote;
+  };
+  assert.equal(chosen("EURC"), "EURC/EUR");
+  assert.equal(chosen("EURC/"), "EURC/EUR");
+  assert.equal(chosen(" EURC/GBP "), "EURC/GBP");
+  assert.equal(chosen("ARB"), "ARB/USD");
+  for (const text of ["", ",", "/EUR", "/EUR EURC", "ETH BTC/EUR", "BTC ETH", "BTC, BTC"]) {
+    assert.equal(chosen(text), "error", JSON.stringify(text));
+  }
+  // A code, not a sentence: the page phrases it, through qsTr.
+  // As JSON, since the script runs in its own context with its own Object.
+  const said = (text) => JSON.stringify(feeds.dryRunFeed(text, list));
+  assert.equal(said("/EUR"), JSON.stringify({ error: "none" }));
+  assert.equal(said("BTC ETH/EUR"), JSON.stringify({ error: "several", named: ["BTC", "ETH/EUR"] }));
+});

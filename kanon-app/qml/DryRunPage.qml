@@ -13,21 +13,13 @@ Item {
     id: page
     required property var dashboard
     property string feed: "BTC"
-    // The quote the verified price is read in: the one Connection's list gives
-    // the feed, else the one typed after a slash, else USD.
+    // The quote the verified price is read in: the one typed after the feed's
+    // slash, else the one Connection's list gives the feed, else USD.
     property string quote: Feeds.DEFAULT_QUOTE
 
     property bool running: false
     property var result: null     // Feeds.dryRun(...) of the last answer
     property int generation: 0
-
-    function quoteOf(feed) {
-        var list = dashboard.feedList;
-        for (var i = 0; i < list.length; i++)
-            if (list[i].feed === feed)
-                return list[i].quote;
-        return Feeds.DEFAULT_QUOTE;
-    }
 
     function run() {
         generation += 1;
@@ -35,18 +27,21 @@ Item {
         running = true;
         result = null;
         // Strict, unlike Connection's list: "," or "/EUR" names no feed, and
-        // falling back to the default list dry-ran BTC unasked.
-        // @diogofriggo on #145.
-        var typed = feedField.text.trim();
-        var entries = Feeds.feedEntries(typed);
-        if (entries.length === 0) {
+        // falling back to the default list dry-ran BTC unasked; "BTC ETH" names
+        // two. @diogofriggo on #145.
+        var pick = Feeds.dryRunFeed(feedField.text, dashboard.feedList);
+        if (pick.error) {
             running = false;
-            result = { outcome: "unchecked", detail: qsTr("Name a feed id to dry-run, such as BTC.") };
+            result = {
+                outcome: "unchecked",
+                detail: pick.error === "several"
+                    ? qsTr("Dry-run one feed at a time: %1 names %2.").arg(pick.named.join(", ")).arg(pick.named.length)
+                    : qsTr("Name a feed id to dry-run, such as BTC.")
+            };
             return;
         }
-        var entry = entries[0];
-        var chosen = entry.feed;
-        quote = typed.indexOf("/") < 0 ? quoteOf(chosen) : entry.quote;
+        var chosen = pick.feed;
+        quote = pick.quote;
         dashboard.gateway = gatewayField.text.trim();
         dashboard.dataService = serviceField.text.trim();
         dashboard.call("dry_run",

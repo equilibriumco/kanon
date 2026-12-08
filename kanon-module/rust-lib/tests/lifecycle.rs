@@ -238,10 +238,10 @@ fn a_relayer_that_stops_itself_is_reported_and_can_be_started_again() {
     listen();
 
     // A gateway that answers 401 to everything: a key it will never accept,
-    // which no retry fixes, so after three refused rounds the relayer ends its
-    // own run. (Any other 4xx may be the provider's and is retried;
-    // iftech/qa-audits#70.) The module has to notice -- nobody called `stop` --
-    // and say why.
+    // which no retry fixes, so after a heartbeat (300 ms here) of refused
+    // rounds, three at least, the relayer ends its own run. (Any other 4xx may
+    // be the provider's and is retried; iftech/qa-audits#70.) The module has to
+    // notice -- nobody called `stop` -- and say why.
     let refusing = config(&answering(401), &nothing_listening());
     assert_eq!(
         result("start", &serde_json::json!([refusing])),

@@ -145,7 +145,7 @@ async fn a_refusal_names_the_key_file_as_well_as_the_url() {
 }
 
 #[test]
-fn gateway_urls_match_without_case_in_the_host_or_a_trailing_slash() {
+fn gateway_urls_match_without_case_in_the_host_or_a_trailing_slash_but_with_the_query() {
     // What the module's dry run uses to find a configured key for the URL the
     // mini-app's form sends. @diogofriggo on #144.
     for (a, b) in [
@@ -158,6 +158,13 @@ fn gateway_urls_match_without_case_in_the_host_or_a_trailing_slash() {
             "https://oracle-gateway.a.redstone.finance",
         ),
         ("https://gw.example/base/", "https://gw.example/base"),
+        // A default port written out is the same gateway. @diogofriggo on #144.
+        ("https://gw.example:443", "https://gw.example"),
+        ("http://gw.example:80/base", "http://gw.example/base/"),
+        // Neither is sent as part of which gateway: see `same_url`.
+        ("https://u:p@gw.example", "https://gw.example"),
+        ("https://gw.example/#latest", "https://gw.example"),
+        ("https://gw.example/?v=1", "https://gw.example?v=1"),
     ] {
         assert!(gateway::same_url(a, b), "{a} and {b}");
     }
@@ -165,6 +172,12 @@ fn gateway_urls_match_without_case_in_the_host_or_a_trailing_slash() {
         ("https://gw.example", "https://gw2.example"),
         ("https://gw.example/Base", "https://gw.example/base"),
         ("http://gw.example", "https://gw.example"),
+        ("https://gw.example:8443", "https://gw.example"),
+        ("http://gw.example:443", "http://gw.example"),
+        // The query is part of the request, so a different one is a different
+        // gateway. @diogofriggo on #146.
+        ("https://gw.example?v=1", "https://gw.example?v=2"),
+        ("https://gw.example?v=1", "https://gw.example"),
     ] {
         assert!(!gateway::same_url(a, b), "{a} and {b}");
     }

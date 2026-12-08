@@ -201,7 +201,7 @@ pub struct RunOutcome {
     /// generic failure. The two are not alike to a supervisor: a daemon that fell
     /// out of its loop should be restarted, and a daemon that concluded its
     /// gateway URLs are wrong should not -- restarting walks it into the same
-    /// refusal, three rounds later, forever. @diogofriggo on #83, where the
+    /// refusal, a heartbeat later, forever. @diogofriggo on #83, where the
     /// operator documentation described this condition as a configuration error
     /// while the process reported the restart-me code.
     pub endpoints_refused: bool,
@@ -253,6 +253,11 @@ fn address_hex(address: &[u8; 20]) -> String {
 fn remaining(deadline: tokio::time::Instant) -> Option<std::time::Duration> {
     let left = deadline.saturating_duration_since(tokio::time::Instant::now());
     (!left.is_zero()).then_some(left)
+}
+
+/// `duration` in whole milliseconds, for a log field.
+fn millis(duration: std::time::Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// What the round knows about the signer.
@@ -392,10 +397,12 @@ const CHAIN_PHASE_SHARE: u32 = 4;
 /// 403, and prices would stop -- the outcome the forever-retry was rejected for,
 /// arrived at from the other side. @diogofriggo on #82.
 ///
-/// Three rounds rather than a longer count because the back-off doubles between
-/// them: three spans a real interval rather than three attempts in quick
-/// succession, so a provider-wide blip has time to clear while a wrong URL still
-/// surfaces within a few minutes of a heartbeat.
+/// A count alone does not span any real time, though. The derived back-off
+/// starts at a fortieth of the poll and is capped at a quarter of it, so on a
+/// 60 s heartbeat three refused rounds take about a second, and a challenge on
+/// every gateway stopped the daemon almost at once. @diogofriggo on #145. So
+/// the refusals must also have lasted [`Relayer::refusal_window`], one
+/// heartbeat, before the daemon stops: see there.
 const REFUSALS_BEFORE_STOPPING: u32 = 3;
 
 /// What a submission is allowed for getting from due to in a block, against a
@@ -425,10 +432,88 @@ pub const ROUND_AGE_MS: u64 = 20_000;
 #[derive(Debug)]
 pub struct Relayer {
     config: RelayerConfig,
-    /// Each gateway entry's last key that read cleanly, by its position in
+    /// Each gateway entry's key as the rounds have read it, by its position in
     /// the configuration, for a round whose re-read fails. See
     /// [`Self::round_gateways`].
-    last_good: std::sync::Mutex<Vec<Option<gateway::Gateway>>>,
+    keys: std::sync::Mutex<Vec<KeyRead>>,
+}
+
+/// One gateway entry's key, as the rounds have read it.
+#[derive(Debug, Clone, Default)]
+struct KeyRead {
+    /// The gateway as last read cleanly, key included.
+    good: Option<gateway::Gateway>,
+    /// When re-reads started failing, if they have; cleared by a clean read.
+    ///
+    /// `std`'s clock, not tokio's: the module's dry run asks for the keys from
+    /// a synchronous call with no runtime in context. @diogofriggo on #146.
+    failing_since: Option<std::time::Instant>,
+}
+
+/// The longest a key file that stopped reading has its last good key sent,
+/// whatever the poll: a rotation takes seconds. See
+/// [`Relayer::key_fallback_window`].
+pub const KEY_FALLBACK_CAP: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// What one entry's key comes to this round.
+enum KeyChoice {
+    /// Read from its file now.
+    Read(gateway::Gateway),
+    /// Not readable now; the key last read from it, inside the fallback window.
+    Fallback {
+        gateway: gateway::Gateway,
+        error: ConfigError,
+        since: std::time::Instant,
+    },
+    /// Nothing to send: exposed, never read, or unreadable past the window.
+    Unusable {
+        error: ConfigError,
+        since: std::time::Instant,
+    },
+}
+
+impl KeyRead {
+    /// What `read`, this round's read of the file, comes to given what was
+    /// read before, and the state to keep after it. Pure, so the dry run can
+    /// ask the same question without changing the answer the next round gets.
+    fn choose(
+        &self,
+        read: Result<gateway::Gateway, ConfigError>,
+        window: std::time::Duration,
+        now: std::time::Instant,
+    ) -> (KeyChoice, Self) {
+        match read {
+            Ok(gateway) => (
+                KeyChoice::Read(gateway.clone()),
+                Self {
+                    good: Some(gateway),
+                    failing_since: None,
+                },
+            ),
+            Err(error) => {
+                let since = self.failing_since.unwrap_or(now);
+                // An exposed file's key may have been read by someone else, so
+                // it is forgotten rather than sent again.
+                let good = self
+                    .good
+                    .clone()
+                    .filter(|_| !matches!(error, ConfigError::GatewayKeyExposed(_)));
+                let next = Self {
+                    good: good.clone(),
+                    failing_since: Some(since),
+                };
+                let choice = match good.filter(|_| now.duration_since(since) < window) {
+                    Some(gateway) => KeyChoice::Fallback {
+                        gateway,
+                        error,
+                        since,
+                    },
+                    None => KeyChoice::Unusable { error, since },
+                };
+                (choice, next)
+            }
+        }
+    }
 }
 
 impl Relayer {
@@ -437,8 +522,42 @@ impl Relayer {
     pub const fn new(config: RelayerConfig) -> Self {
         Self {
             config,
-            last_good: std::sync::Mutex::new(Vec::new()),
+            keys: std::sync::Mutex::new(Vec::new()),
         }
+    }
+
+    /// Starts from the gateways `config.gateways()` read at startup, so the
+    /// first round has a last good key to fall back on if a rotation lands
+    /// just before it. Without this the startup read was validation only, and
+    /// a file caught mid-rewrite on the first round left its entry out.
+    /// @diogofriggo on #144.
+    #[must_use]
+    pub fn with_keys(self, gateways: Vec<gateway::Gateway>) -> Self {
+        let keys = gateways
+            .into_iter()
+            .map(|gateway| KeyRead {
+                good: Some(gateway),
+                failing_since: None,
+            })
+            .collect();
+        Self {
+            keys: std::sync::Mutex::new(keys),
+            ..self
+        }
+    }
+
+    /// How long a key file that stopped reading keeps its last good key: the
+    /// poll, capped at [`KEY_FALLBACK_CAP`].
+    ///
+    /// Its own bound, not [`Self::refusal_window`]. The fallback is for a
+    /// rotation in progress, which takes seconds; on F7's fifteen-minute
+    /// heartbeat the refusal window kept a key file deleted to retire its key
+    /// in use for a quarter of an hour. @diogofriggo on #146. In practice it
+    /// covers the round that caught the rewrite: the next poll finds the file
+    /// written again, or leaves the entry out.
+    #[must_use]
+    pub fn key_fallback_window(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.config.poll_ms()).min(KEY_FALLBACK_CAP)
     }
 
     /// This round's gateways, each key read from its file again so a rotated
@@ -446,51 +565,116 @@ impl Relayer {
     ///
     /// A re-read that fails falls back to that entry's last good key, logged at
     /// error level. Ordinary rotation passes through states that fail to read
-    /// -- a non-atomic rewrite, a new file created 0644 and chmod'ed after --
-    /// and failing the round over them made a rotation count toward stopping
-    /// the daemon. An entry with no good key yet is left out of the round, and
-    /// only the others are asked. @diogofriggo on #144.
+    /// -- a non-atomic rewrite, a file removed and written again -- and failing
+    /// the round over them made a rotation count toward stopping the daemon.
+    /// @diogofriggo on #144.
     ///
-    /// The second value says whether any entry was left out, so a round with
+    /// Two limits, from @diogofriggo's reviews of #144 and #146:
+    ///
+    /// - **Not for an exposed file.** A key file anyone else can read may have
+    ///   been read by them, so the key is forgotten rather than sent again, and
+    ///   the entry is left out until the file is fixed: `RELAYER.md` tells the
+    ///   operator to rotate it.
+    /// - **For [`Self::key_fallback_window`] at most.** A key file deleted to
+    ///   retire its key must stop being sent; one still unreadable that much
+    ///   later is not a rotation in progress.
+    ///
+    /// An entry with no key to use is left out of the round, and only the others
+    /// are asked. The second value says whether any entry was, so a round with
     /// nothing left to ask can say the keys are why.
     fn round_gateways(&self) -> (Vec<gateway::Gateway>, bool) {
+        let mut left_out = false;
+        let gateways = self
+            .keys_now()
+            .into_iter()
+            .filter_map(|key| {
+                left_out |= key.is_err();
+                key.ok()
+            })
+            .collect();
+        (gateways, left_out)
+    }
+
+    /// Each entry's key for this round, recorded for the next and logged.
+    fn keys_now(&self) -> Vec<Result<gateway::Gateway, ConfigError>> {
         let entries = &self.config.data_service.gateways;
-        let mut last_good = self
-            .last_good
+        let window = self.key_fallback_window();
+        let now = std::time::Instant::now();
+        let mut keys = self
+            .keys
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        last_good.resize(entries.len(), None);
-        let mut gateways = Vec::with_capacity(entries.len());
-        let mut left_out = false;
-        for (entry, last) in entries.iter().zip(last_good.iter_mut()) {
-            match entry.read() {
-                Ok(read) => {
-                    *last = Some(read.clone());
-                    gateways.push(read);
-                }
-                Err(error) => {
-                    if let Some(previous) = last.as_ref() {
+        keys.resize(entries.len(), KeyRead::default());
+        entries
+            .iter()
+            .zip(keys.iter_mut())
+            .map(|(entry, key)| {
+                let (choice, next) = key.choose(entry.read(), window, now);
+                *key = next;
+                match choice {
+                    KeyChoice::Read(gateway) => Ok(gateway),
+                    KeyChoice::Fallback {
+                        gateway,
+                        error,
+                        since,
+                    } => {
                         tracing::error!(
-                            gateway = %entry.url(),
+                            gateway = %entry.name(),
                             reason = "gateway_key_unusable",
                             detail = %error,
+                            unusable_for_ms = millis(now.duration_since(since)),
                             "a gateway's key file cannot be read now; using the key last read \
-                             from it until it can"
+                             from it for this round"
                         );
-                        gateways.push(previous.clone());
-                    } else {
+                        Ok(gateway)
+                    }
+                    KeyChoice::Unusable { error, since } => {
                         tracing::error!(
-                            gateway = %entry.url(),
+                            gateway = %entry.name(),
                             reason = "gateway_key_unusable",
                             detail = %error,
-                            "a gateway's key cannot be read, so it is not asked this round"
+                            unusable_for_ms = millis(now.duration_since(since)),
+                            "a gateway's key cannot be used, so it is not asked this round"
                         );
-                        left_out = true;
+                        Err(error)
                     }
                 }
-            }
-        }
-        (gateways, left_out)
+            })
+            .collect()
+    }
+
+    /// Each configured gateway entry, in order, as the next round would use it
+    /// if it started now: its key read again, or the last good one as
+    /// [`Self::round_gateways`] allows, or why it has none.
+    ///
+    /// For the Logos Core module's dry run, which sends the keys the next round
+    /// would rather than reading the files by its own rules. @diogofriggo on
+    /// #144. It changes nothing and logs nothing: a dry run during a rotation
+    /// must not start the fallback's clock, forget a key, or put round-shaped
+    /// errors in the log that no round produced. @diogofriggo on #146.
+    ///
+    /// # Errors
+    ///
+    /// Each entry's own: a [`ConfigError`] naming its key file, never the key.
+    pub fn keys_preview(&self) -> Vec<Result<gateway::Gateway, ConfigError>> {
+        let entries = &self.config.data_service.gateways;
+        let window = self.key_fallback_window();
+        let now = std::time::Instant::now();
+        let keys = self
+            .keys
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        entries
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let known = keys.get(index).cloned().unwrap_or_default();
+                match known.choose(entry.read(), window, now).0 {
+                    KeyChoice::Read(gateway) | KeyChoice::Fallback { gateway, .. } => Ok(gateway),
+                    KeyChoice::Unusable { error, .. } => Err(error),
+                }
+            })
+            .collect()
     }
 
     /// What the operator configured.
@@ -1397,6 +1581,23 @@ impl Relayer {
             .map_err(|error| PublishedError::Undecodable(error.to_string()))
     }
 
+    /// How long every gateway must keep refusing before the daemon stops: the
+    /// shortest heartbeat, as well as [`REFUSALS_BEFORE_STOPPING`] rounds.
+    ///
+    /// The heartbeat because it is the operator's own figure for how long a feed
+    /// may go without a submission. A challenge, a WAF rule or a path change that
+    /// clears inside it costs at most one late heartbeat, which retrying already
+    /// accepts, and the daemon is still running when it clears (R.4,
+    /// iftech/qa-audits#70). One that outlasts it has already made a feed late,
+    /// and a key the gateway will never accept surfaces within a heartbeat of
+    /// starting: a minute on the shipped example, fifteen on F7's. Not the poll,
+    /// which at a quarter of the heartbeat is shorter than a provider's challenge
+    /// is likely to be. @diogofriggo on #145.
+    #[must_use]
+    pub fn refusal_window(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.config.shortest_heartbeat_ms())
+    }
+
     /// Runs until `shutdown` resolves.
     ///
     /// The tick interval is the heartbeat, because the heartbeat is the longest a
@@ -1435,6 +1636,10 @@ impl Relayer {
     {
         let mut ticks = 0_u64;
         let mut refused_in_a_row = 0_u32;
+        // When the current run of refused rounds began, so the stop can wait for
+        // it to outlast `refusal_window` as well as `REFUSALS_BEFORE_STOPPING`.
+        let mut refused_since: Option<tokio::time::Instant> = None;
+        let refusal_window = self.refusal_window();
         let mut streak = retry::Streak::new();
         let backoff = retry::Backoff::new(&self.config);
         let mut jitter = retry::Jitter::from_process_entropy();
@@ -1579,24 +1784,34 @@ impl Relayer {
                         // both encoded which verdicts are worth stopping for, and
                         // nothing kept the two in agreement -- @diogofriggo on
                         // #82. There is one now, and it is the method.
-                        refused_in_a_row = if outcome.verdict.is_transient() {
-                            0
+                        if outcome.verdict.is_transient() {
+                            refused_in_a_row = 0;
+                            refused_since = None;
                         } else {
-                            refused_in_a_row.saturating_add(1)
-                        };
+                            refused_in_a_row = refused_in_a_row.saturating_add(1);
+                            refused_since.get_or_insert(fired_at);
+                        }
+                        let refused_for = refused_since.map_or(
+                            std::time::Duration::ZERO,
+                            |since| tokio::time::Instant::now().duration_since(since),
+                        );
 
                         // Decided before anything is logged, because the log is an
                         // interface. The previous order emitted a populated
                         // `retry_in_ms` and *then* stopped, so anything reading
                         // that field -- a dashboard, or a human at 3am -- was told
                         // about a retry that never happened. @diogofriggo on #82.
-                        if refused_in_a_row >= REFUSALS_BEFORE_STOPPING {
+                        if refused_in_a_row >= REFUSALS_BEFORE_STOPPING
+                            && refused_for >= refusal_window
+                        {
                             tracing::error!(
                                 tick = ticks,
                                 reason = "round_permanently_failing",
                                 refused_in_a_row,
+                                refused_for_ms = millis(refused_for),
                                 "every gateway refused for a reason no retry can clear, \
-                                 {REFUSALS_BEFORE_STOPPING} rounds running; stopping"
+                                 for at least a heartbeat and {REFUSALS_BEFORE_STOPPING} \
+                                 rounds running; stopping"
                             );
                             return RunOutcome {
                                 ticks,
@@ -1612,6 +1827,7 @@ impl Relayer {
                             failures,
                             verdict = outcome.verdict.code(),
                             refused_in_a_row,
+                            refused_for_ms = millis(refused_for),
                             assessed = outcome.assessed,
                             retry_in_ms = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
                             "the round produced nothing; backing off before the next attempt"
@@ -1621,6 +1837,7 @@ impl Relayer {
                         // R4's actual requirement: one good round and the daemon is
                         // back where it started. The streak was cleared above.
                         refused_in_a_row = 0;
+                        refused_since = None;
                         // Anchored to the deadline that fired, not to now. Adding
                         // the heartbeat to the *completion* folds every round's
                         // own duration into the interval, so a 200 ms round on a

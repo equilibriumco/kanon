@@ -31,6 +31,33 @@ function feedEntries(text) {
     return feeds;
 }
 
+// The one feed a dry run checks, from what was typed in its field, and the quote
+// to read it in: the one typed after its slash, else the one `list`
+// (Connection's) gives the feed, else USD. Decided from that one entry, so a
+// slash elsewhere in the text cannot change it. More than one entry is refused
+// rather than all but the first dropped, and so is none. @diogofriggo on #145.
+// Answers {feed, quote}, or {error} as a code -- "none", or "several" with the
+// entries in `named` -- for the page to phrase, since translation (qsTr) is
+// the page's. @diogofriggo on #146.
+function dryRunFeed(text, list) {
+    var tokens = String(text === undefined || text === null ? "" : text)
+        .split(/[\s,]+/).filter(function (token) { return token !== ""; });
+    if (tokens.length > 1)
+        return { error: "several", named: tokens };
+    var slash = tokens.length === 1 ? tokens[0].indexOf("/") : -1;
+    var feed = tokens.length === 0 ? "" : slash < 0 ? tokens[0] : tokens[0].slice(0, slash);
+    if (feed === "")
+        return { error: "none" };
+    var quote = slash < 0 ? "" : tokens[0].slice(slash + 1);
+    if (quote === "") {
+        quote = DEFAULT_QUOTE;
+        for (var i = 0; i < (list || []).length; i++)
+            if (list[i].feed === feed)
+                quote = list[i].quote;
+    }
+    return { feed: feed, quote: quote };
+}
+
 // Connection's list: as `feedEntries`, and the default list when it names
 // nothing, since an overview of no feeds is never what was meant.
 function parseFeeds(text) {

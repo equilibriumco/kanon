@@ -359,11 +359,14 @@ async fn payload(args: &Args, terms: &Terms) -> Result<Vec<u8>, Failure> {
     // KANON_GATEWAY_KEY_FILE -- which `doc-packets/cli.md` lists to export --
     // refused every `--payload` run. Both flags given explicitly are still a
     // conflict. @diogofriggo on #144.
-    let gateway_flag = args.gateway.clone().or_else(|| from_env("KANON_GATEWAY"));
-    let key_file = args
-        .gateway_key_file
-        .clone()
-        .or_else(|| from_env("KANON_GATEWAY_KEY_FILE"));
+    let gateway_flag = match args.gateway.clone() {
+        Some(url) => Some(url),
+        None => from_env("KANON_GATEWAY")?,
+    };
+    let key_file = match args.gateway_key_file.clone() {
+        Some(path) => Some(path),
+        None => from_env("KANON_GATEWAY_KEY_FILE")?,
+    };
     let Some(url) = &gateway_flag else {
         return Err(Failure::Refused(
             "no payload: pass --gateway to fetch one, or --payload to check a file".to_owned(),
@@ -448,7 +451,15 @@ pub(crate) async fn clock(
 }
 
 /// An environment variable's value, unless it is unset or empty, as clap's
-/// `env` treats it.
-fn from_env(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|value| !value.is_empty())
+/// `env` treats it; one that is not UTF-8 is refused, as clap refused it,
+/// rather than treated as unset. @diogofriggo on #144.
+fn from_env(name: &str) -> Result<Option<String>, Failure> {
+    std::env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(|value| {
+            value
+                .into_string()
+                .map_err(|_| Failure::Refused(format!("{name} is not valid UTF-8")))
+        })
+        .transpose()
 }
