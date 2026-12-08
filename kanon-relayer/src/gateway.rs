@@ -71,7 +71,13 @@ impl Gateway {
 /// Whether two gateway URLs name the same gateway: the scheme and host
 /// compared without case, a default port written out ignored, and a trailing
 /// `/` ignored, as a configuration and a form field may write the same gateway
-/// differently. The path stays case-sensitive. @diogofriggo on #144, twice.
+/// differently. The path stays case-sensitive, and the query is compared as
+/// written: a different query can be a different service. @diogofriggo on
+/// #144, twice.
+///
+/// A fragment and any `user:password@` are not compared. A fragment is never
+/// sent, and credentials in the URL are not how a gateway's key is given (that
+/// is `api_key_file`), so neither tells two gateways apart. @diogofriggo on #146.
 #[must_use]
 pub fn same_url(a: &str, b: &str) -> bool {
     fn normal(url: &str) -> String {
