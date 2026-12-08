@@ -65,6 +65,18 @@ fn entries_config(
     retry: Option<(u64, u64, u64)>,
     sequencer: &str,
 ) -> RelayerConfig {
+    polled_config(list, heartbeat_ms, heartbeat_ms, retry, sequencer)
+}
+
+/// As [`entries_config`], with a poll shorter than the heartbeat, for a test
+/// that tells the two apart.
+fn polled_config(
+    list: &str,
+    heartbeat_ms: u64,
+    poll_ms: u64,
+    retry: Option<(u64, u64, u64)>,
+    sequencer: &str,
+) -> RelayerConfig {
     let (timeout_line, retry_section) = match retry {
         Some((timeout_ms, base_ms, max_ms)) => (
             format!("timeout_ms = {timeout_ms}"),
@@ -86,10 +98,11 @@ program_id = "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7"
 [triggers]
 heartbeat_ms = {heartbeat_ms}
 deviation_bps = 50
-# Equal to the heartbeat: these tests are about the back-off and recovery, so one
-# interval rather than two keeps their arithmetic readable. The poll is what
-# paces rounds -- `the_loop_polls_faster_than_it_publishes` is that property.
-poll_ms = {heartbeat_ms}
+# Equal to the heartbeat unless a test says otherwise: these tests are about the
+# back-off and recovery, so one interval rather than two keeps their arithmetic
+# readable. The poll is what paces rounds -- `the_loop_polls_faster_than_it_publishes`
+# is that property.
+poll_ms = {poll_ms}
 
 [[feed]]
 id = "BTC"
@@ -762,9 +775,11 @@ async fn a_failure_no_retry_can_clear_stops_the_daemon() {
     let refusing = fake_gateway::fixed(401, "missing or invalid api key", Duration::ZERO).await;
     let relayer = Relayer::new(config(std::slice::from_ref(&refusing.url), &chain.url));
 
+    let started = std::time::Instant::now();
     let outcome = relayer
         .run(async { tokio::time::sleep(Duration::from_secs(5)).await })
         .await;
+    let lasted = started.elapsed();
 
     assert!(
         !outcome.stopped_on_request,
@@ -775,12 +790,13 @@ async fn a_failure_no_retry_can_clear_stops_the_daemon() {
         "the run must say *why* it ended, so `main` can report a refusal as its \
          own exit code rather than as the restart-me one"
     );
-    // A heartbeat's worth of back-off and no more: 300 ms here, whose derived
-    // back-off (7 ms doubling to 75 ms) fits about eight rounds. The
-    // `!stopped_on_request` above is what says it did not retry forever.
+    // A heartbeat of refusals and no more: 300 ms here. Bounded by time rather
+    // than by how many requests the back-off fits into it, which the next
+    // back-off change would move. Two heartbeats leaves the round in flight
+    // when the window closes, and a loaded runner, room. @diogofriggo on #146.
     assert!(
-        refusing.served() < 20,
-        "it kept retrying a permanent failure: {} requests",
+        lasted < Duration::from_millis(2 * 300 + 300),
+        "it kept retrying a permanent failure for {lasted:?}, {} requests",
         refusing.served()
     );
     assert!(
@@ -958,10 +974,10 @@ async fn a_key_file_that_becomes_exposed_is_not_sent_again() {
 }
 
 #[tokio::test]
-async fn a_key_file_still_unreadable_a_heartbeat_later_is_not_used() {
+async fn a_key_file_still_unreadable_a_poll_later_is_not_used() {
     // The fallback is for a rotation in progress. A key file deleted to retire
-    // its key must stop being sent: past a heartbeat the entry is left out,
-    // and with no other gateway the daemon stops. @diogofriggo on #144.
+    // its key must stop being sent: past the fallback window the entry is left
+    // out, and with no other gateway the daemon stops. @diogofriggo on #144.
     let chain = fake_sequencer::at(1_800_000_000_000).await;
     let gateway = fake_gateway::by_key(&[("retired-key", SERVED)]).await;
     let path = gateway_key_file("retired.key", "retired-key");
@@ -978,7 +994,120 @@ async fn a_key_file_still_unreadable_a_heartbeat_later_is_not_used() {
 
     assert!(
         !outcome.stopped_on_request && outcome.endpoints_refused,
-        "a key file gone for longer than a heartbeat should stop the daemon"
+        "a key file gone for good should stop the daemon"
+    );
+}
+
+#[tokio::test]
+async fn a_retired_key_stops_being_sent_long_before_a_long_heartbeat_is_up() {
+    // The fallback was bounded by the refusal window, the shortest heartbeat,
+    // so on F7's fifteen-minute heartbeat a key file deleted to retire its key
+    // kept that key in use for fifteen minutes. A rotation takes seconds; the
+    // fallback is bounded by the poll, capped at 30 s. @diogofriggo on #146.
+    //
+    // Here the heartbeat is ten polls: rounds every 200 ms, a 2 s heartbeat.
+    // The file goes at 100 ms; the round at 200 ms may still send the key, the
+    // one at 400 ms must not, and from 600 ms on nothing reaches the gateway.
+    let chain = fake_sequencer::at(1_800_000_000_000).await;
+    let gateway = fake_gateway::by_key(&[("retired-key", SERVED)]).await;
+    let path = gateway_key_file("retired-long.key", "retired-key");
+    let list = format!(r#"{{ url = "{}", api_key_file = "{path}" }}"#, gateway.url);
+    let relayer = Relayer::new(polled_config(&list, 2_000, 200, None, &chain.url));
+
+    let after_window = std::sync::atomic::AtomicUsize::new(0);
+    let outcome = relayer
+        .run(async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            std::fs::remove_file(&path).expect("removed");
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            after_window.store(gateway.served(), std::sync::atomic::Ordering::SeqCst);
+            // Still inside the heartbeat: the old bound was sending it here.
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        })
+        .await;
+
+    assert_eq!(
+        gateway.served(),
+        after_window.load(std::sync::atomic::Ordering::SeqCst),
+        "the retired key was still being sent a second after its file was removed"
+    );
+    assert!(
+        outcome.stopped_on_request,
+        "inside the heartbeat, the refusals should not have stopped the daemon yet"
+    );
+}
+
+#[test]
+fn the_key_fallback_is_the_poll_capped_at_thirty_seconds() {
+    // F7's heartbeat is fifteen minutes and its derived poll a quarter of
+    // that; neither is how long a rotation takes.
+    let list = r#""https://gateway.example""#;
+    let fifteen_minutes = Relayer::new(polled_config(
+        list,
+        900_000,
+        225_000,
+        None,
+        "http://127.0.0.1:1",
+    ));
+    assert_eq!(
+        fifteen_minutes.key_fallback_window(),
+        kanon_relayer::KEY_FALLBACK_CAP
+    );
+    assert_eq!(kanon_relayer::KEY_FALLBACK_CAP, Duration::from_secs(30));
+    let quick = Relayer::new(polled_config(
+        list,
+        60_000,
+        15_000,
+        None,
+        "http://127.0.0.1:1",
+    ));
+    assert_eq!(quick.key_fallback_window(), Duration::from_secs(15));
+}
+
+#[test]
+fn a_preview_of_the_keys_changes_nothing_the_next_round_gets() {
+    // The module's dry run asks which keys the next round would send. Asking
+    // advanced the fallback's clock, forgot an exposed file's key and logged
+    // round-shaped errors, so a dry run during a rotation shortened the
+    // rotation's grace. @diogofriggo on #146.
+    use std::os::unix::fs::PermissionsExt as _;
+    let path = gateway_key_file("preview.key", "preview-key");
+    let list = format!(r#"{{ url = "https://gateway.example", api_key_file = "{path}" }}"#);
+    // A 100 ms fallback window, so previews spread over longer than it would
+    // have run it out had the first one started its clock.
+    let config = polled_config(&list, 60_000, 100, None, "http://127.0.0.1:1");
+    let read = config.gateways().expect("the key reads");
+    let relayer = Relayer::new(config).with_keys(read);
+
+    std::fs::write(&path, "").expect("emptied, as mid-rotation");
+    let captured = capture::Capture::start();
+    for _ in 0..3 {
+        let preview = relayer.keys_preview();
+        assert!(
+            preview[0]
+                .as_ref()
+                .is_ok_and(|gateway| gateway.key.is_some()),
+            "mid-rotation, the next round would still send the last good key: {preview:?}"
+        );
+        std::thread::sleep(Duration::from_millis(80));
+    }
+    assert!(
+        captured.events().is_empty(),
+        "a preview logged: {:#?}",
+        captured.events()
+    );
+    drop(captured);
+
+    // An exposed file: the preview says the round would leave it out, and the
+    // key is still known, so a file whose mode is put back loses nothing.
+    std::fs::write(&path, "preview-key").expect("written again");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("its mode");
+    assert!(relayer.keys_preview()[0].is_err());
+    std::fs::write(&path, "").expect("emptied");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("its mode");
+    assert!(
+        relayer.keys_preview()[0].is_ok(),
+        "the preview of an exposed file forgot the last good key"
     );
 }
 

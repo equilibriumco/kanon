@@ -444,7 +444,76 @@ struct KeyRead {
     /// The gateway as last read cleanly, key included.
     good: Option<gateway::Gateway>,
     /// When re-reads started failing, if they have; cleared by a clean read.
-    failing_since: Option<tokio::time::Instant>,
+    ///
+    /// `std`'s clock, not tokio's: the module's dry run asks for the keys from
+    /// a synchronous call with no runtime in context. @diogofriggo on #146.
+    failing_since: Option<std::time::Instant>,
+}
+
+/// The longest a key file that stopped reading has its last good key sent,
+/// whatever the poll: a rotation takes seconds. See
+/// [`Relayer::key_fallback_window`].
+pub const KEY_FALLBACK_CAP: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// What one entry's key comes to this round.
+enum KeyChoice {
+    /// Read from its file now.
+    Read(gateway::Gateway),
+    /// Not readable now; the key last read from it, inside the fallback window.
+    Fallback {
+        gateway: gateway::Gateway,
+        error: ConfigError,
+        since: std::time::Instant,
+    },
+    /// Nothing to send: exposed, never read, or unreadable past the window.
+    Unusable {
+        error: ConfigError,
+        since: std::time::Instant,
+    },
+}
+
+impl KeyRead {
+    /// What `read`, this round's read of the file, comes to given what was
+    /// read before, and the state to keep after it. Pure, so the dry run can
+    /// ask the same question without changing the answer the next round gets.
+    fn choose(
+        &self,
+        read: Result<gateway::Gateway, ConfigError>,
+        window: std::time::Duration,
+        now: std::time::Instant,
+    ) -> (KeyChoice, Self) {
+        match read {
+            Ok(gateway) => (
+                KeyChoice::Read(gateway.clone()),
+                Self {
+                    good: Some(gateway),
+                    failing_since: None,
+                },
+            ),
+            Err(error) => {
+                let since = self.failing_since.unwrap_or(now);
+                // An exposed file's key may have been read by someone else, so
+                // it is forgotten rather than sent again.
+                let good = self
+                    .good
+                    .clone()
+                    .filter(|_| !matches!(error, ConfigError::GatewayKeyExposed(_)));
+                let next = Self {
+                    good: good.clone(),
+                    failing_since: Some(since),
+                };
+                let choice = match good.filter(|_| now.duration_since(since) < window) {
+                    Some(gateway) => KeyChoice::Fallback {
+                        gateway,
+                        error,
+                        since,
+                    },
+                    None => KeyChoice::Unusable { error, since },
+                };
+                (choice, next)
+            }
+        }
+    }
 }
 
 impl Relayer {
@@ -477,6 +546,20 @@ impl Relayer {
         }
     }
 
+    /// How long a key file that stopped reading keeps its last good key: the
+    /// poll, capped at [`KEY_FALLBACK_CAP`].
+    ///
+    /// Its own bound, not [`Self::refusal_window`]. The fallback is for a
+    /// rotation in progress, which takes seconds; on F7's fifteen-minute
+    /// heartbeat the refusal window kept a key file deleted to retire its key
+    /// in use for a quarter of an hour. @diogofriggo on #146. In practice it
+    /// covers the round that caught the rewrite: the next poll finds the file
+    /// written again, or leaves the entry out.
+    #[must_use]
+    pub fn key_fallback_window(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.config.poll_ms()).min(KEY_FALLBACK_CAP)
+    }
+
     /// This round's gateways, each key read from its file again so a rotated
     /// key is picked up without a restart.
     ///
@@ -486,15 +569,15 @@ impl Relayer {
     /// the round over them made a rotation count toward stopping the daemon.
     /// @diogofriggo on #144.
     ///
-    /// Two limits, both from @diogofriggo's second pass on #144:
+    /// Two limits, from @diogofriggo's reviews of #144 and #146:
     ///
     /// - **Not for an exposed file.** A key file anyone else can read may have
     ///   been read by them, so the key is forgotten rather than sent again, and
     ///   the entry is left out until the file is fixed: `RELAYER.md` tells the
     ///   operator to rotate it.
-    /// - **For a heartbeat at most** ([`Self::refusal_window`]). A key file
-    ///   deleted to retire its key must stop being sent; one still unreadable a
-    ///   heartbeat later is not a rotation in progress.
+    /// - **For [`Self::key_fallback_window`] at most.** A key file deleted to
+    ///   retire its key must stop being sent; one still unreadable that much
+    ///   later is not a rotation in progress.
     ///
     /// An entry with no key to use is left out of the round, and only the others
     /// are asked. The second value says whether any entry was, so a round with
@@ -512,20 +595,11 @@ impl Relayer {
         (gateways, left_out)
     }
 
-    /// Each configured gateway entry, in order, as a round would use it now:
-    /// its key read again, or the last good one as [`Self::round_gateways`]
-    /// allows, or why it has none. Failures are logged as a round logs them.
-    ///
-    /// Public so the Logos Core module's dry run sends the keys the next round
-    /// would, rather than reading the files by its own rules. @diogofriggo on
-    /// #144.
-    ///
-    /// # Errors
-    ///
-    /// Each entry's own: a [`ConfigError`] naming its key file, never the key.
-    pub fn keys_now(&self) -> Vec<Result<gateway::Gateway, ConfigError>> {
+    /// Each entry's key for this round, recorded for the next and logged.
+    fn keys_now(&self) -> Vec<Result<gateway::Gateway, ConfigError>> {
         let entries = &self.config.data_service.gateways;
-        let window = self.refusal_window();
+        let window = self.key_fallback_window();
+        let now = std::time::Instant::now();
         let mut keys = self
             .keys
             .lock()
@@ -534,42 +608,70 @@ impl Relayer {
         entries
             .iter()
             .zip(keys.iter_mut())
-            .map(|(entry, key)| match entry.read() {
-                Ok(read) => {
-                    *key = KeyRead {
-                        good: Some(read.clone()),
-                        failing_since: None,
-                    };
-                    Ok(read)
-                }
-                Err(error) => {
-                    let since = *key
-                        .failing_since
-                        .get_or_insert_with(tokio::time::Instant::now);
-                    if matches!(error, ConfigError::GatewayKeyExposed(_)) {
-                        key.good = None;
-                    }
-                    let fallback = key.good.as_ref().filter(|_| since.elapsed() < window);
-                    if let Some(previous) = fallback {
+            .map(|(entry, key)| {
+                let (choice, next) = key.choose(entry.read(), window, now);
+                *key = next;
+                match choice {
+                    KeyChoice::Read(gateway) => Ok(gateway),
+                    KeyChoice::Fallback {
+                        gateway,
+                        error,
+                        since,
+                    } => {
                         tracing::error!(
                             gateway = %entry.name(),
                             reason = "gateway_key_unusable",
                             detail = %error,
-                            unusable_for_ms = millis(since.elapsed()),
+                            unusable_for_ms = millis(now.duration_since(since)),
                             "a gateway's key file cannot be read now; using the key last read \
-                             from it for up to a heartbeat"
+                             from it for this round"
                         );
-                        Ok(previous.clone())
-                    } else {
+                        Ok(gateway)
+                    }
+                    KeyChoice::Unusable { error, since } => {
                         tracing::error!(
                             gateway = %entry.name(),
                             reason = "gateway_key_unusable",
                             detail = %error,
-                            unusable_for_ms = millis(since.elapsed()),
+                            unusable_for_ms = millis(now.duration_since(since)),
                             "a gateway's key cannot be used, so it is not asked this round"
                         );
                         Err(error)
                     }
+                }
+            })
+            .collect()
+    }
+
+    /// Each configured gateway entry, in order, as the next round would use it
+    /// if it started now: its key read again, or the last good one as
+    /// [`Self::round_gateways`] allows, or why it has none.
+    ///
+    /// For the Logos Core module's dry run, which sends the keys the next round
+    /// would rather than reading the files by its own rules. @diogofriggo on
+    /// #144. It changes nothing and logs nothing: a dry run during a rotation
+    /// must not start the fallback's clock, forget a key, or put round-shaped
+    /// errors in the log that no round produced. @diogofriggo on #146.
+    ///
+    /// # Errors
+    ///
+    /// Each entry's own: a [`ConfigError`] naming its key file, never the key.
+    pub fn keys_preview(&self) -> Vec<Result<gateway::Gateway, ConfigError>> {
+        let entries = &self.config.data_service.gateways;
+        let window = self.key_fallback_window();
+        let now = std::time::Instant::now();
+        let keys = self
+            .keys
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        entries
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let known = keys.get(index).cloned().unwrap_or_default();
+                match known.choose(entry.read(), window, now).0 {
+                    KeyChoice::Read(gateway) | KeyChoice::Fallback { gateway, .. } => Ok(gateway),
+                    KeyChoice::Unusable { error, .. } => Err(error),
                 }
             })
             .collect()

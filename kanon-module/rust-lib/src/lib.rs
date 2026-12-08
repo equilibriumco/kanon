@@ -315,7 +315,7 @@ impl KanonRelayerModule for KanonRelayer {
         let mut candidates = Vec::new();
         if let Some(relayer) = &self.relayer {
             let entries = &relayer.config().data_service.gateways;
-            for (entry, key) in entries.iter().zip(relayer.keys_now()) {
+            for (entry, key) in entries.iter().zip(relayer.keys_preview()) {
                 if !kanon_relayer::gateway::same_url(entry.url(), &gateway) {
                     continue;
                 }

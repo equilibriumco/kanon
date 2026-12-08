@@ -70,8 +70,8 @@ retired both at once in November 2026 (`FEEDS.md`, *Gateways*), which is the
 point made for us. A bot challenge, an expired certificate, a routing change or
 a revoked key reaches both at once. Treat them as one endpoint with two
 addresses when reasoning about availability; it is also why the daemon needs a heartbeat of
-refusing rounds before it concludes the configuration is wrong rather than one
-(see `RELAYER.md`).
+refusing rounds before it concludes the configuration is wrong, rather than a
+single refused round (see `RELAYER.md`).
 
 ## What a hostile gateway can and cannot do
 
