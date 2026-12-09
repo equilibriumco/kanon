@@ -99,6 +99,14 @@ program_id = "b0af31cbb9a97ec6ee829fcce6da0bac1de59a6f1d503635d43524c050748d43"
 # and what running out of gas is charged. At most 10000000.
 # gas_limit = 3570000
 
+# The zone signatures are for, as the sequencer's `getZoneId` answers it.
+# Optional. Each signature is valid on the chain its zone names, and the zone
+# is asked of the sequencer every round, so a sequencer answering another
+# chain's zone would be handed signatures valid there. Set this and a round
+# whose sequencer answers any other zone signs nothing (`zone_mismatch`). A
+# devnet reset is a new zone: update this then, or the daemon stops signing.
+# zone_id = "<64 hex>"
+
 [triggers]
 # Submit at least this often, whatever the price does.
 #

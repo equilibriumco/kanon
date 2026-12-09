@@ -253,6 +253,15 @@ fn address_hex(address: &[u8; 20]) -> String {
     })
 }
 
+/// A zone as `getZoneId` answers it: 64 lower-case hex digits.
+fn zone_hex(zone: &[u8; 32]) -> String {
+    use std::fmt::Write as _;
+    zone.iter().fold(String::new(), |mut out, byte| {
+        let _ = write!(out, "{byte:02x}");
+        out
+    })
+}
+
 /// What is left of the round's budget, or `None` when it is spent.
 ///
 /// The gateway loop has been bounded by one deadline since the fallback was
@@ -317,6 +326,8 @@ enum Unready {
     Nonce,
     /// The zone every signature is bound to.
     Zone,
+    /// The sequencer answered a zone other than the configured one.
+    ZoneMismatch,
 }
 
 impl Unready {
@@ -324,6 +335,7 @@ impl Unready {
         match self {
             Self::Nonce => "no_nonce_this_round",
             Self::Zone => "no_zone_this_round",
+            Self::ZoneMismatch => "zone_mismatch",
         }
     }
 
@@ -334,6 +346,10 @@ impl Unready {
             }
             Self::Zone => {
                 "a submission is due and the chain's zone is unknown, so nothing was signed or sent"
+            }
+            Self::ZoneMismatch => {
+                "a submission is due and the sequencer's zone is not the configured one, so \
+                 nothing was signed or sent"
             }
         }
     }
@@ -1316,6 +1332,34 @@ impl Relayer {
         outcome
     }
 
+    /// Whether `zone` is the one `[chain] zone_id` names, or none is named.
+    ///
+    /// A signature is valid on whichever chain its zone names, so a sequencer
+    /// answering another chain's zone would be handed signatures valid there.
+    /// The configuration's zone, when given, is the check. QA #432.
+    fn zone_is_configured_one(&self, zone: &[u8; 32]) -> bool {
+        let Some(expected) = self
+            .config
+            .chain
+            .zone_id
+            .as_deref()
+            .and_then(kanon_chain::account_bytes)
+        else {
+            return true;
+        };
+        if *zone == expected {
+            return true;
+        }
+        tracing::error!(
+            reason = Unready::ZoneMismatch.code(),
+            served = %zone_hex(zone),
+            configured = %zone_hex(&expected),
+            "the sequencer answers a zone other than the configured one, so nothing is signed \
+             for it"
+        );
+        false
+    }
+
     /// Reads the wallet balance and says what an operator should make of it.
     ///
     /// Silent when no `[wallet]` section is configured, which is the default and
@@ -1426,6 +1470,9 @@ impl Relayer {
                 return Signing::Unavailable(Unready::Zone);
             }
         };
+        if !self.zone_is_configured_one(&zone) {
+            return Signing::Unavailable(Unready::ZoneMismatch);
+        }
 
         match chain::account_nonces(
             client,

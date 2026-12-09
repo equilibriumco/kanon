@@ -103,6 +103,15 @@ window in which the price is fresh:
 - **pull:** the trust's window;
 - **push:** the source's `max_age_ms`, which the aggregator applies.
 
+A transaction outside that window is charged its whole declared limit, not
+what it ran (`COSTS.md`), so check freshness before sending.
+
+**Pull keeps no order** (QA #432, K-07). The trust verifies and answers without
+writing, so any round inside its window verifies, any number of times and in
+any order: whoever supplies the payload picks the round. Register a pull window
+of tens of seconds. Where order matters to the program, keep the last
+timestamp it accepted and refuse an older one.
+
 ## Before the program is usable
 
 **The genesis keys are build inputs, one per half.** After deploying, each key

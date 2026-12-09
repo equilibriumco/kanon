@@ -153,10 +153,21 @@ takes them from an account it owns and governs itself, never from the payload.
    package from a signer outside the roster. Kanon refuses rather than skips
    it (ADR 15), so a pull roster must hold every signer the data service
    publishes from. `redstone-primary-prod` signs with five.
-3. **A pull transaction that changes nothing.** It landed outside its timestamp
-   window: the payload aged past `max_age_ms` before the transaction did. LEZ
-   includes it, charges what it ran, and applies nothing. Fetch closer to
-   sending.
+3. **A pull transaction that changes nothing, and cost its whole limit.** It
+   landed outside its timestamp window: the payload aged past `max_age_ms`
+   before the transaction did. LEZ includes it, applies nothing, and charges
+   the whole declared limit, not what it ran (`COSTS.md`; QA #432, K-03). The
+   same holds for a push read of a stale price. Check freshness off chain first
+   (`kanon_sdk::push::read_price`, `kanon_sdk::pull::verify` against the clock
+   account), fetch close to sending, and declare a limit close to what the
+   transaction needs.
+4. **Pull verification keeps no order.** `pull-lib` keeps no state, so any
+   round inside the window verifies, any number of times and in any order, and
+   whoever supplies the payload picks the round: for "settle if the price is at
+   least the limit" that is the best price of the window. Register a pull window
+   of tens of seconds, not the push feeds' fifteen minutes. Where order matters,
+   keep the last timestamp accepted and refuse an older one (QA #432, K-07;
+   `MANIPULATION-ANALYSIS.md`).
 
 Out of scope: rosters over twelve signers. SPEL, which carried the modes as
 extensions up to LEZ v0.2, does not support 0.4; `kanon-feeds` replaces those

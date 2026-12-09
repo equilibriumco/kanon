@@ -99,9 +99,11 @@ both reference consumers; [ADR M5-00:01][m500] is what it replaced.
    `test:a_build_without_a_genesis_key_cannot_initialise`,
    `test:a_handover_lands_in_two_transactions_and_moves_the_authority_once`,
    `test:a_revocation_leaves_nobody_able_to_administer_for_good`. On LEZ 0.4 a
-   signature authorises the admin's account for every delivery in the
-   transaction, so an admin call is accepted only as the transaction's own
-   message, never from another program running in it (112).
+   signature grants the transaction's root message only, and a sync message
+   carries the grants its sender attaches, so a program the admin's signed
+   transaction reaches could forward the grant. An admin call is therefore
+   accepted only as the transaction's own message, never from another program
+   running in it (112).
    `test:an_admin_call_another_program_sends_in_a_transaction_the_admin_signed_is_refused`.
 9. **A paused, retired or unregistered feed publishes nothing,** and a retired
    id cannot change its pair once it has published.
@@ -112,6 +114,11 @@ both reference consumers; [ADR M5-00:01][m500] is what it replaced.
     `test:any_other_account_is_refused_before_its_contents_are_read`.
 11. **No input panics.** A panic aborts the transaction and is charged the full gas
     limit; every refusal is an error, and the program exits with its code.
+    A transaction outside a timestamp window the program states is not a
+    refusal and does not get that treatment: LEZ checks the window after every
+    handler has run and charges the whole declared limit (QA #432, K-03). That
+    covers a submission whose round went stale and a consumer assertion
+    against a stale price.
     Guest-reachable code is `no_std` and `forbid(unsafe_code)`. [ADR 4][adr4],
     [ADR 21][adr21].
     `test:truncation_at_every_length_is_rejected_rather_than_panicking`,

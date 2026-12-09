@@ -1156,3 +1156,57 @@ async fn a_gateway_serving_an_unusable_round_does_not_beat_a_healthy_one() {
     );
     assert_eq!(outcome.failures, 0);
 }
+
+#[tokio::test]
+async fn a_sequencer_answering_another_zone_than_the_configured_one_is_signed_nothing() {
+    // A signature is valid on whichever chain its zone names, and the zone is
+    // the sequencer's answer: an endpoint naming another chain's zone was
+    // handed signatures valid there. A configured zone is checked first.
+    // QA #432. The same configuration with the zone the sequencer does answer
+    // sends, so the check is the zone and nothing else.
+    let path = key_file("zone-pinned", KEY, 0o600);
+    let run_with = |zone: [u8; 32]| {
+        let path = path.clone();
+        async move {
+            let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
+            let chain = fake_sequencer::at(CHAIN_NOW_MS).await;
+            let hex = zone.iter().fold(String::new(), |mut out, byte| {
+                use std::fmt::Write as _;
+                let _ = write!(out, "{byte:02x}");
+                out
+            });
+            let text = config(
+                &gateway.url,
+                &chain.url,
+                &format!("\n[signer]\nkey_file = \"{}\"\n", path.display()),
+            )
+            .replace("[chain]\n", &format!("[chain]\nzone_id = \"{hex}\"\n"));
+            let relayer =
+                Relayer::new(RelayerConfig::parse(&text).expect("the fixture config is valid"));
+            let capture = capture::Capture::start();
+            let outcome = relayer
+                .run(async { tokio::time::sleep(Duration::from_millis(300)).await })
+                .await;
+            assert!(outcome.stopped_on_request);
+            (chain.submissions().len(), capture)
+        }
+    };
+
+    let (sent, capture) = run_with([0x2D; 32]).await;
+    assert_eq!(sent, 0, "signed for a zone other than the configured one");
+    let said = capture.reason("zone_mismatch");
+    assert_eq!(said.level, tracing::Level::ERROR);
+
+    let (sent, _) = run_with(fake_sequencer::ZONE).await;
+    assert_eq!(sent, 1, "the configured zone, answered, was not signed for");
+}
+
+#[test]
+fn a_zone_id_that_is_not_32_bytes_of_hex_is_refused_at_load() {
+    let text = config("https://gw.example", "http://127.0.0.1:1", "")
+        .replace("[chain]\n", "[chain]\nzone_id = \"2c2c\"\n");
+    assert_eq!(
+        RelayerConfig::parse(&text),
+        Err(ConfigError::ZoneIdMalformed("2c2c".to_owned()))
+    );
+}
