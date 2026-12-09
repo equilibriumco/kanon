@@ -52,7 +52,9 @@ pub use kanon_chain::{account_bytes, RpcError};
 /// wrapper rather than the relayer inside it.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub use config::{ConfigError, GatewayEntry, KeyedGateway, RelayerConfig, DEFAULT_DATA_SERVICE};
+pub use config::{
+    ConfigError, Endpoints, GatewayEntry, KeyedGateway, RelayerConfig, DEFAULT_DATA_SERVICE,
+};
 pub use gateway::{
     Answered, FetchError, Gateway, PackageError, Reconstructed, RoundFailed, SignedPackage,
 };

@@ -403,6 +403,15 @@ async fn run_dry(
         RegistrationError::Retired => format!("{feed} was deregistered"),
         RegistrationError::Undecodable => "the feed account does not decode as a feed".to_owned(),
     })?;
+    // As `read_status` refuses it, so the two reads agree on what is a
+    // registration. @diogofriggo on #148.
+    if registered.signers.len() > MAX_SIGNERS {
+        return Err(format!(
+            "the feed account lists {} signers and a registration holds at most {MAX_SIGNERS}, \
+             so it is not this aggregator's",
+            registered.signers.len()
+        ));
+    }
 
     // Each key in turn until one is answered; every refusal is reported if
     // none is, since each names its key file.

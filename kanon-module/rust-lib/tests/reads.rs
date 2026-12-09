@@ -489,6 +489,104 @@ fn a_registration_with_more_signers_than_any_feed_holds_is_not_echoed() {
 }
 
 #[test]
+fn a_dry_run_refuses_a_registration_with_more_signers_than_any_feed_holds() {
+    // As `feed_status` does, so the two reads agree on what a registration
+    // is. @diogofriggo on #148. The gateway is never asked: the registration
+    // is read first.
+    let crowd: Vec<SigningKey> = (1..=13u8)
+        .map(|i| SigningKey::from_bytes(&[i; 32].into()).expect("a valid scalar"))
+        .collect();
+    let feed_at = aggregator_program::feed_account_id(&AGG, &feed_id());
+    let chain = sequencer(BTreeMap::from([
+        (
+            *feed_at.value(),
+            aggregators(borsh::to_vec(&registration(&crowd, 3)).expect("serialises")),
+        ),
+        (clock_id(), clock_account(SIGNED_AT)),
+    ]));
+    let served = gateway::serving(signed_body(&keys()));
+    let d = dry(&chain.url, &served.url);
+    assert_eq!(d["verified"], false, "{d}");
+    assert!(
+        d["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("13 signers")),
+        "{d}"
+    );
+    assert!(served.paths().is_empty(), "{:?}", served.paths());
+}
+
+#[test]
+fn a_plaintext_sequencer_that_is_not_loopback_is_refused_before_anything_is_sent() {
+    // The reads read only the endpoints from the operator's file, not its
+    // other rules, so a plaintext sequencer written there reaches the read's
+    // own transport rule, which refuses it. @diogofriggo on #148.
+    let s = status("http://sequencer.example:3040");
+    assert_eq!(s["verdict"], "unavailable", "{s}");
+    assert!(
+        s["error"].as_str().is_some_and(|e| e.contains("plaintext")),
+        "{s}"
+    );
+}
+
+#[test]
+fn a_plaintext_gateway_that_is_not_loopback_is_refused() {
+    let chain = sequencer(published_chain(SIGNED_AT + 5_000));
+    let d = dry(&chain.url, "http://gateway.example");
+    assert_eq!(d["verified"], false, "{d}");
+    assert!(
+        d["error"].as_str().is_some_and(|e| e.contains("plaintext")),
+        "{d}"
+    );
+}
+
+#[test]
+fn the_reads_need_only_the_endpoints_and_never_open_a_key() {
+    // Every read validated the whole configuration, signing key included:
+    // the key was read off disk on each poll, and a key mid-rotation or a
+    // trigger the daemon would refuse took the dashboard down with it.
+    // @diogofriggo on #148. Here the signing key's file does not exist and
+    // there is nothing else in the file, and the read still answers.
+    let chain = sequencer(published_chain(SIGNED_AT + 5_000));
+    let s = {
+        let _one = one_start_at_a_time();
+        operator_config::write(&format!(
+            "[data_service]\ngateways = [\"https://gateway.example\"]\n\n[chain]\n\
+             sequencer_url = \"{}\"\n\n[signer]\nkey_file = \"/nonexistent/signing.key\"\n",
+            chain.url
+        ));
+        call(
+            "feed_status",
+            &serde_json::json!([chain.url, program_hex(), FEED]),
+        )
+    };
+    assert_eq!(s["verdict"], "fresh", "{s}");
+}
+
+#[test]
+fn a_configuration_that_cannot_be_read_tells_the_caller_where_but_not_why() {
+    // Any module may call the reads, and why a configuration is unhappy can
+    // name files. The caller is told it could not be read and where it is;
+    // the reason goes to the log. @diogofriggo on #148.
+    let s = {
+        let _one = one_start_at_a_time();
+        operator_config::write("[chain]\nsequencer_url = 7 # /secret/signing.key\n");
+        call(
+            "feed_status",
+            &serde_json::json!(["https://sequencer.example", program_hex(), FEED]),
+        )
+    };
+    let error = s["error"].as_str().expect("a reason");
+    assert!(error.contains("could not be read"), "{error}");
+    assert!(
+        error.contains(&operator_config::path().display().to_string()),
+        "{error}"
+    );
+    assert!(!error.contains("secret"), "{error}");
+    assert!(!error.contains("invalid type"), "{error}");
+}
+
+#[test]
 fn a_sequencer_that_does_not_answer_reads_as_unavailable_with_the_reason() {
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .expect("a port")

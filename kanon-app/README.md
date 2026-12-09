@@ -5,9 +5,11 @@ the M4-18 designs in [`design/`](design/README.md). It is a QML-only `ui_qml`
 module over the `kanon_relayer` core module. It reimplements no part of verification: the module composes
 `kanon-sdk`'s reads and `kanon_sdk::pull::verify`, which is what a consumer
 program runs. It is read-only: no key, no transaction, no relayer running. It
-does need the operator's relayer configuration
+does need the operator's relayer configuration file
 ([RELAYER.md](../RELAYER.md), *Or run it as a Logos module*), because the
-module reads only from the sequencer and gateways that names.
+module reads only from the sequencer and gateways that names. Those two are all
+the reads take from it: `[chain] sequencer_url` and `[data_service] gateways`
+are enough for a dashboard on its own, and no key file it names is opened.
 
 - **Feeds.** Each feed Connection names (the five F7 feeds unless told
   otherwise), with its price at the feed's decimals, when it was observed, its

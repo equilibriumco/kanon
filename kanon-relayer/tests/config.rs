@@ -532,3 +532,40 @@ fn a_feeds_own_zero_heartbeat_is_named_even_when_the_poll_is_derived() {
         })
     );
 }
+
+#[test]
+fn the_endpoints_read_takes_two_fields_and_opens_nothing() {
+    // For the module's dashboard reads: no key file is opened and no other
+    // rule is checked, so a configuration the daemon would refuse for an
+    // unrelated reason still names its endpoints. @diogofriggo on #148.
+    let text = r#"
+[data_service]
+gateways = ["https://a.example", { url = "https://b.example/", api_key_file = "/nonexistent/key" }]
+
+[chain]
+sequencer_url = "http://sequencer.example"
+
+[signer]
+key_file = "/nonexistent/signing.key"
+"#;
+    assert_eq!(
+        RelayerConfig::endpoints(text),
+        Ok(kanon_relayer::Endpoints {
+            sequencer_url: "http://sequencer.example".to_owned(),
+            gateways: vec![
+                "https://a.example".to_owned(),
+                "https://b.example/".to_owned()
+            ],
+        })
+    );
+
+    // A gateway that is not a base URL is still refused: the fetch appends
+    // its path to the URL as written.
+    let query = text.replace("https://a.example", "https://a.example/?x=");
+    assert_eq!(
+        RelayerConfig::endpoints(&query),
+        Err(ConfigError::GatewayUrlNotABase(
+            "https://a.example/?x=".to_owned()
+        ))
+    );
+}
