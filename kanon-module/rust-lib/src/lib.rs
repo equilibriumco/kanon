@@ -127,6 +127,65 @@ impl KanonRelayer {
     }
 }
 
+/// The variable that names the operator's configuration file.
+pub const CONFIG_VARIABLE: &str = "KANON_RELAYER_CONFIG";
+
+/// The most a configuration file may weigh. A relayer's is a few kilobytes.
+const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+
+/// Where the operator's configuration is: [`CONFIG_VARIABLE`], else
+/// `$XDG_CONFIG_HOME/kanon/relayer.toml`, else `~/.config/kanon/relayer.toml`.
+///
+/// From the host's environment, which is the operator's, and never from a
+/// caller. `start` took the configuration as text, and a configuration names
+/// the key files the relayer reads and the hosts it sends keys to; the host
+/// does not limit which module may call this one, so any loaded module could
+/// name the signing key's file as a gateway key and a host of its own as the
+/// gateway, and receive the key on the first round. iftech/qa-audits#432,
+/// K-01. `validate_config` took text too, and its errors said which paths
+/// held keys.
+fn config_path() -> Result<std::path::PathBuf, String> {
+    let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    if let Some(path) = set(CONFIG_VARIABLE) {
+        return Ok(path.into());
+    }
+    if let Some(dir) = set("XDG_CONFIG_HOME") {
+        return Ok(std::path::PathBuf::from(dir).join("kanon/relayer.toml"));
+    }
+    if let Some(home) = set("HOME") {
+        return Ok(std::path::PathBuf::from(home).join(".config/kanon/relayer.toml"));
+    }
+    Err(format!(
+        "no relayer configuration: set {CONFIG_VARIABLE} to its path in the host's environment"
+    ))
+}
+
+/// The operator's configuration, read from [`config_path`] and validated as
+/// the daemon validates it, with the path it came from.
+fn operator_config() -> Result<(std::path::PathBuf, RelayerConfig), String> {
+    use std::io::Read as _;
+
+    let path = config_path()?;
+    let unreadable = |detail: String| {
+        format!(
+            "the relayer configuration {} could not be read: {detail}",
+            path.display()
+        )
+    };
+    let file = std::fs::File::open(&path).map_err(|error| unreadable(error.to_string()))?;
+    let mut text = String::new();
+    file.take(MAX_CONFIG_BYTES + 1)
+        .read_to_string(&mut text)
+        .map_err(|error| unreadable(error.to_string()))?;
+    if text.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(unreadable(format!(
+            "it passes {MAX_CONFIG_BYTES} bytes, which no configuration needs"
+        )));
+    }
+    let config = RelayerConfig::parse(&text).map_err(|error| error.to_string())?;
+    Ok((path, config))
+}
+
 /// Installs a log subscriber once per process, so the relayer's logs go somewhere.
 ///
 /// The daemon installs its own in `main`; inside a host nothing does. `try_init`
@@ -164,16 +223,15 @@ impl KanonRelayerModule for KanonRelayer {
         kanon_relayer::VERSION.to_owned()
     }
 
-    fn validate_config(&mut self, config_toml: String) -> Result<serde_json::Value, String> {
+    fn validate_config(&mut self) -> Result<serde_json::Value, String> {
         // The daemon's own validation, so a configuration this accepts is one the
         // daemon would start with, and the refusal is word for word the daemon's.
-        RelayerConfig::parse(&config_toml)
-            .map(|_| serde_json::Value::Null)
-            .map_err(|error| error.to_string())
+        let (path, _) = operator_config()?;
+        Ok(serde_json::Value::String(path.display().to_string()))
     }
 
-    fn start(&mut self, config_toml: String) -> Result<serde_json::Value, String> {
-        let config = RelayerConfig::parse(&config_toml).map_err(|error| error.to_string())?;
+    fn start(&mut self) -> Result<serde_json::Value, String> {
+        let (_, config) = operator_config()?;
         // The gateway key files are read now, as the daemon reads them at
         // startup, so a missing or exposed one is `start`'s error rather than a
         // run of refused rounds. What was read seeds the rounds' last good keys.

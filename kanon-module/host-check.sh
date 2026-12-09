@@ -86,6 +86,14 @@ id = \"BTC\""
 }
 config=$(configure "\"http://127.0.0.1:$port\"")
 
+# The module reads its configuration from the file the host's environment
+# names, never from a caller (iftech/qa-audits#432, K-01). Exported before the
+# daemon starts, so every module process it spawns inherits it; the steps
+# below rewrite the file rather than pass anything to `start`.
+export KANON_RELAYER_CONFIG="$work/relayer.toml"
+operator() { printf '%s\n' "$1" >"$KANON_RELAYER_CONFIG"; }
+operator "$config"
+
 lgx=$(find "$KANON_LGX" -name '*.lgx' | head -1)
 [ -n "$lgx" ] || fail "no .lgx under $KANON_LGX"
 
@@ -136,17 +144,20 @@ answer=$(call feed_status "http://127.0.0.1:$port" 9166c6f3f031934e581569c544dff
 expect "$answer" 'r["status"] == "ok" and r["result"]["verdict"] == "unavailable" and r["result"]["error"]'
 ok
 
-step "validate_config accepts a good configuration"
-expect "$(call validate_config "$config")" 'r["result"]["success"] is True'
+step "validate_config reads the operator's file and names it"
+expect "$(call validate_config)" \
+  "r[\"result\"][\"success\"] is True and r[\"result\"][\"value\"] == \"$KANON_RELAYER_CONFIG\""
 ok
 
 step "validate_config refuses a bad one in the daemon's words"
-expect "$(call validate_config "$(configure "")" || true)" \
+operator "$(configure "")"
+expect "$(call validate_config || true)" \
   'r["result"]["success"] is False and r["result"]["error"] == "no gateways: the data service needs at least one URL to fetch from"'
+operator "$config"
 ok
 
 step "start starts the loop"
-expect "$(call start "$config")" 'r["result"]["success"] is True'
+expect "$(call start)" 'r["result"]["success"] is True'
 ok
 
 step "status shows rounds completing"
@@ -160,7 +171,7 @@ expect "$answer" 'r["result"]["running"] is True and r["result"]["ticks"] >= 2 a
 ok "$(python3 -c 'import json,sys; print("ticks", json.loads(sys.argv[1])["result"]["ticks"])' "$answer")"
 
 step "a second start is refused"
-expect "$(call start "$config" || true)" \
+expect "$(call start || true)" \
   'r["result"]["success"] is False and "already running" in r["result"]["error"]'
 ok
 
@@ -202,7 +213,7 @@ wait_for_host_exit() {
 # relayer's last log line could meet a closed pipe safely, it aborted here
 # every time (`rust-lib/tests/closed_stderr.rs`).
 step "module unload with a relayer running exits cleanly"
-expect "$(call start "$config")" 'r["result"]["success"] is True'
+expect "$(call start)" 'r["result"]["success"] is True'
 ctl module unload kanon_relayer --json >"$work/unload.log" 2>&1 || fail "$(tail -5 "$work/unload.log")"
 wait_for_host_exit
 end=$(host_exits | tail -1)
@@ -211,7 +222,7 @@ ok
 
 step "the daemon shuts down with a relayer running, cleanly"
 ctl module load kanon_relayer --json >"$work/load.log" 2>&1 || fail "$(tail -5 "$work/load.log")"
-expect "$(call start "$config")" 'r["result"]["success"] is True'
+expect "$(call start)" 'r["result"]["success"] is True'
 ctl daemon stop >/dev/null
 for _ in $(seq 1 40); do kill -0 "$daemon_pid" 2>/dev/null || break; sleep 0.25; done
 kill -0 "$daemon_pid" 2>/dev/null && fail "the daemon is still running"

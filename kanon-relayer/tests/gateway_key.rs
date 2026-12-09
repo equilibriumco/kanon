@@ -330,3 +330,34 @@ async fn a_gateway_body_past_the_bound_is_abandoned_rather_than_buffered() {
         "gateway_oversized"
     );
 }
+
+#[test]
+fn the_signing_keys_file_is_refused_as_a_gateway_key() {
+    // A signing key is 64 hex characters at mode 0600, which the gateway key
+    // reader accepts, and a gateway key is sent on every request: naming the
+    // one as the other sent the signing key to the gateway.
+    // iftech/qa-audits#432, K-01. Refused by file, so a symlink to it is
+    // refused too.
+    let signing = key_file(
+        "signing.key",
+        "1111111111111111111111111111111111111111111111111111111111111111",
+        0o600,
+    );
+    let link = format!("{signing}.link");
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink(&signing, &link).expect("a symlink");
+    for named in [&signing, &link] {
+        let text = config(&format!(
+            r#"{{ url = "https://gw.example", api_key_file = "{named}" }}"#
+        ))
+        .replace(
+            "[[feed]]",
+            &format!("[signer]\nkey_file = \"{signing}\"\n\n[[feed]]"),
+        );
+        assert_eq!(
+            RelayerConfig::parse(&text),
+            Err(ConfigError::GatewayKeyIsSigningKey(named.clone())),
+            "{named}"
+        );
+    }
+}

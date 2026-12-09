@@ -85,16 +85,22 @@ Two environment variables, both optional:
 
 The same relayer runs inside a Logos Core host as the `kanon_relayer` module
 (`kanon-module/`), driven by `logosctl` rather than as its own process. The
-configuration is the same TOML, passed as a string.
+configuration is the same TOML, in a file the host's environment names:
+`KANON_RELAYER_CONFIG`, else `$XDG_CONFIG_HOME/kanon/relayer.toml`, else
+`~/.config/kanon/relayer.toml`. `start` and `validate_config` take no
+arguments. A configuration names key files and the hosts keys are sent to, and
+the host does not limit which module may call another, so the module never
+takes one from a caller.
 
 ```sh
 nix build ./kanon-module#lgx                       # the package; result/ holds the .lgx
+export KANON_RELAYER_CONFIG=$PWD/relayer.toml      # before the host starts: its modules inherit it
 logosctl daemon start --detach                     # a headless Logos Core host
 logosctl package install --file "$(find result/ -name '*.lgx')" -y
 logosctl module load kanon_relayer
 
-logosctl call kanon_relayer validate_config "str:$(cat relayer.toml)" --json
-logosctl call kanon_relayer start "str:$(cat relayer.toml)" --json
+logosctl call kanon_relayer validate_config --json # answers the path it read
+logosctl call kanon_relayer start --json
 logosctl call kanon_relayer status --json          # running, ticks, last verdict
 logosctl call kanon_relayer stop --json            # status then says stopped: requested
 

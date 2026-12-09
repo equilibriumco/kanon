@@ -28,6 +28,9 @@ use std::time::Duration;
 
 use kanon_relayer_module::logos_module_dispatch;
 
+#[path = "support/operator_config.rs"]
+mod operator_config;
+
 /// Set in the child, which does the relayer's half.
 const CHILD: &str = "KANON_MODULE_CLOSED_STDERR_CHILD";
 /// What the child prints once the relayer runs. Searched for rather than
@@ -74,7 +77,10 @@ id = "BTC"
 "#,
         gateway = nothing_listening()
     );
-    let started = call("start", &serde_json::json!([config]));
+    let started = {
+        operator_config::write(&config);
+        call("start", &serde_json::json!([]))
+    };
     assert_eq!(started["success"], true, "{started}");
     // `println!` rather than a raw write: stdout is the one stream the parent
     // keeps reading, and it has to arrive before the parent acts on it.

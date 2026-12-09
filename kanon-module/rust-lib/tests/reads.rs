@@ -17,6 +17,9 @@ use std::sync::{Arc, Mutex};
 use aggregator_program::FeedAccount;
 use k256::ecdsa::SigningKey;
 use kanon_relayer_module::logos_module_dispatch;
+
+#[path = "support/operator_config.rs"]
+mod operator_config;
 use lee_core::account::{Account, AccountId, ActorState};
 use verifier_core::test_support::address_of;
 
@@ -870,7 +873,10 @@ id = "ETH"
         chain.url,
         program_hex(),
     );
-    let started = call("start", &serde_json::json!([config]));
+    let started = {
+        operator_config::write(&config);
+        call("start", &serde_json::json!([]))
+    };
     assert_eq!(started["success"], true, "{started}");
     std::fs::remove_file(&other).expect("the other key file is removed");
 
@@ -931,7 +937,10 @@ id = "ETH"
         chain.url,
         program_hex(),
     );
-    let started = call("start", &serde_json::json!([config]));
+    let started = {
+        operator_config::write(&config);
+        call("start", &serde_json::json!([]))
+    };
     assert_eq!(started["success"], true, "{started}");
 
     let answer = call(

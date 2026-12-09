@@ -52,6 +52,12 @@ pub enum ConfigError {
     )]
     GatewayKeyMalformed(String),
 
+    #[error(
+        "the gateway key file {0:?} is the signing key's file. A gateway key is sent to the \
+         gateway on every request; the signing key must never leave this machine"
+    )]
+    GatewayKeyIsSigningKey(String),
+
     #[error("no feeds: the relayer would start and have nothing to relay")]
     NoFeeds,
 
@@ -323,6 +329,16 @@ impl GatewayEntry {
                     }
                 }),
         }
+    }
+}
+
+/// Whether two paths name one file: the same device and inode, or, where
+/// either cannot be looked at, the same path as written.
+fn same_file(a: &str, b: &str) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => a == b,
     }
 }
 
@@ -830,6 +846,21 @@ impl RelayerConfig {
             // and then cannot sign is a daemon that looks healthy while
             // publishing nothing.
             self.signing_key()?;
+            // A gateway key is sent as `x-api-key` on every request, so a
+            // configuration naming the signing key's file as one sends the
+            // signing key to the gateway. It passes the key reader: 64 hex
+            // characters at mode 0600 is one line of visible ASCII.
+            // iftech/qa-audits#432, K-01. Compared as files, so a symlink
+            // or a second hard link to it is the same file.
+            for gateway in &self.data_service.gateways {
+                if let GatewayEntry::Keyed(keyed) = gateway {
+                    if same_file(&keyed.api_key_file, &signer.key_file) {
+                        return Err(ConfigError::GatewayKeyIsSigningKey(
+                            keyed.api_key_file.clone(),
+                        ));
+                    }
+                }
+            }
         }
         if !is_transport_secure(&self.chain.sequencer_url) {
             return Err(ConfigError::InsecureSequencer(

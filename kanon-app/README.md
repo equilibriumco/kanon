@@ -27,12 +27,19 @@ Every read is `kanon_relayer.feed_status` or `kanon_relayer.dry_run` (see
 ## Who can reach the network through it
 
 A Basecamp view has no network, which is why every read goes through
-`kanon_relayer`. That module's two reads make requests to the sequencer and
-gateway they are given. Logos's inter-module access policy is off by default,
-so any module the host has loaded can call them, not only this app. What they
-can send is narrow: a `getAccount` call, and a GET for one data service's latest
-packages, with the id held to letters, digits and dashes. Responses are
-decoded, never passed back raw. The gateway sees the machine's address.
+`kanon_relayer`. Logos's inter-module access policy is off by default, so any
+module the host has loaded can call any of its methods, not only this app.
+
+- `start`, `stop`, `validate_config` and `status` control and report the
+  relayer. `start` and `validate_config` read the operator's configuration
+  file (`RELAYER.md`, *Or run it as a Logos module*), never one from the
+  caller, so no caller chooses which key files are read or where keys are
+  sent. Any caller can still `stop` a running relayer.
+- `feed_status` and `dry_run` make requests to the sequencer and gateway they
+  are given: `getAccountView` calls, and a GET for one data service's latest
+  packages, with the id held to letters, digits and dashes. A dry run sends a
+  gateway key only to a gateway the operator's configuration names. Responses
+  are decoded, never passed back raw. The gateway sees the machine's address.
 
 To let only this app call the module, start the host with a policy naming it
 (Basecamp's `--access-policy`, or `LOGOS_ACCESS_POLICY`):
