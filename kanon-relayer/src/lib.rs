@@ -156,12 +156,12 @@ impl RoundOutcome {
     /// second line of defence against a future caller that assesses feeds some
     /// other way, but nothing today reaches it -- @diogofriggo on #82 noticed the
     /// comment describing a guard that was doing nothing.
-    #[must_use]
     ///
     /// A round whose every due feed was [`Self::unusable`] failed too. It sent
     /// nothing and published nothing, and counting it good was how a gateway
     /// stuck on an old round kept the daemon reporting healthy rounds, with no
     /// back-off, while the feed went stale (iftech/qa-audits#432, K-02).
+    #[must_use]
     pub const fn failed(self) -> bool {
         self.fetch_failed || self.assessed == 0 || (self.due > 0 && self.unusable >= self.due)
     }
@@ -812,6 +812,11 @@ impl Relayer {
         // gateway served unusable: see `unusable` below. `None` on the first.
         let mut retry_only: Option<Vec<String>> = None;
         let mut unusable: Vec<String> = Vec::new();
+        // The program and the chain's clock, read on the first pass that gets
+        // that far and kept for the others: a retry pass is for a gateway's
+        // round, and re-reading the clock spent the chain phase's budget on
+        // exactly the rounds already short of it. @diogofriggo on #147.
+        let mut chain_now = None;
 
         'pass: loop {
             let first_pass = retry_only.is_none();
@@ -845,7 +850,7 @@ impl Relayer {
                         "every gateway either failed or served something unreadable"
                     );
                     if !first_pass {
-                        return outcome;
+                        break 'pass;
                     }
                     return RoundOutcome {
                         fetch_failed: true,
@@ -866,7 +871,7 @@ impl Relayer {
                      something usable"
                     );
                     if !first_pass {
-                        return outcome;
+                        break 'pass;
                     }
                     return RoundOutcome {
                         fetch_failed: true,
@@ -921,7 +926,7 @@ impl Relayer {
                         };
                         reject::log_fetch_failures(&round);
                         if !first_pass {
-                            return outcome;
+                            break 'pass;
                         }
                         return RoundOutcome {
                             fetch_failed: true,
@@ -993,21 +998,28 @@ impl Relayer {
             // chain's own time. A round that cannot establish either assesses its
             // feeds and decides none of them, which is honest -- and `assessed`
             // still counts, so this is not mistaken for a round that fetched nothing.
-            let Some(program) = submit::program_id(&self.config.chain.program_id) else {
-                tracing::error!(
-                    reason = "program_id_malformed",
-                    "the configured program id is not 32 bytes of hex, so no account derives"
-                );
-                return outcome;
-            };
-            let Some((now_ms, clock_data)) = self.chain_clock(client, round_deadline).await else {
-                // A failed round rather than a successful one that decided nothing,
-                // and `assessed` deliberately stays zero. The packages reconstructed,
-                // but nothing was *assessed*: without the chain's time there is no
-                // heartbeat to compare against, so no feed got a decision. Counting
-                // it as a good round would clear an outage streak on a round that
-                // produced no price -- the same masquerade `RoundOutcome::failed`
-                // exists to refuse.
+            if chain_now.is_none() {
+                let Some(program) = submit::program_id(&self.config.chain.program_id) else {
+                    tracing::error!(
+                        reason = "program_id_malformed",
+                        "the configured program id is not 32 bytes of hex, so no account derives"
+                    );
+                    return outcome;
+                };
+                let Some((now_ms, clock_data)) = self.chain_clock(client, round_deadline).await
+                else {
+                    // A failed round rather than a successful one that decided nothing,
+                    // and `assessed` deliberately stays zero. The packages reconstructed,
+                    // but nothing was *assessed*: without the chain's time there is no
+                    // heartbeat to compare against, so no feed got a decision. Counting
+                    // it as a good round would clear an outage streak on a round that
+                    // produced no price -- the same masquerade `RoundOutcome::failed`
+                    // exists to refuse.
+                    return outcome;
+                };
+                chain_now = Some((program, now_ms, clock_data));
+            }
+            let Some((program, now_ms, clock_data)) = chain_now.clone() else {
                 return outcome;
             };
 
@@ -1030,12 +1042,22 @@ impl Relayer {
                     .as_ref()
                     .is_none_or(|only| only.contains(&feed.id))
             }) {
+                // Marked again below only for what this gateway served: a feed
+                // skipped for the sequencer's sake (a price or registration it
+                // could not read) is no reason to drop another gateway.
+                // @diogofriggo on #147.
+                unusable.retain(|id| *id != feed.id);
                 let Some(packages) = reconstructed.kept.get(&feed.id) else {
                     tracing::warn!(
                         feed = %feed.id,
                         reason = "feed_not_served",
                         "the gateway served no usable package for a configured feed"
                     );
+                    // On a retry pass this gateway was asked for the feed and
+                    // did not serve it, which is the gateway's.
+                    if !first_pass {
+                        unusable.push(feed.id.clone());
+                    }
                     continue;
                 };
                 // Counted once: a later pass re-assesses a feed the first counted.
@@ -1205,6 +1227,16 @@ impl Relayer {
                 // heartbeat. A muted trigger, never a wrong price, and only while
                 // the gateway serves strangers -- which the warning below says.
                 // @diogofriggo on #110.
+                //
+                // Since `usable_round`, rounds too: the candidate spans every
+                // round the gateway served, and what is sent is the newest one
+                // the roster completed. So a stale round served beside the
+                // current one can mute the trigger, or fire it spuriously, as
+                // strangers can; still never a wrong price, and the heartbeat
+                // still bounds it. Narrowing the candidate to the newest round
+                // without the roster would let one package, from anyone, with
+                // a newer timestamp set it alone, which is worse.
+                // @diogofriggo on #147.
                 let on_roster = gateway::on_roster(packages, &registration.signers);
                 for stranger in &on_roster.strangers {
                     tracing::warn!(
@@ -1227,9 +1259,7 @@ impl Relayer {
                     );
                     // A round the chain would refuse, like those `usable_round`
                     // finds: another gateway may serve the whole of it.
-                    if !unusable.contains(&feed.id) {
-                        unusable.push(feed.id.clone());
-                    }
+                    unusable.push(feed.id.clone());
                     continue;
                 }
 
@@ -1257,13 +1287,10 @@ impl Relayer {
                             "a submission is due and the gateway's round would be refused on chain, \
                              so nothing was sent"
                         );
-                        if !unusable.contains(&feed.id) {
-                            unusable.push(feed.id.clone());
-                        }
+                        unusable.push(feed.id.clone());
                         continue;
                     }
                 };
-                unusable.retain(|id| *id != feed.id);
 
                 let due = Due {
                     feed: &feed.id,

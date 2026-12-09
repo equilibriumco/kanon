@@ -299,6 +299,13 @@ async fn a_redirect_is_not_followed_so_the_key_goes_nowhere_else() {
         matches!(error, FetchError::Status { status: 302, .. }),
         "{error:?}"
     );
+    // And says what to do: a gateway that redirects http to https, or adds a
+    // trailing slash, is one the operator fixes in the configuration.
+    // @diogofriggo on #147.
+    assert!(
+        error.to_string().contains("configure the URL it points to"),
+        "{error}"
+    );
     assert_eq!(redirecting.served(), 1);
     assert_eq!(
         elsewhere.served(),
