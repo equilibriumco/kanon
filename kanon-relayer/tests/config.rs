@@ -60,6 +60,24 @@ fn a_data_service_with_no_gateways_is_refused() {
 }
 
 #[test]
+fn a_gateway_with_a_query_or_a_fragment_is_refused() {
+    // The fetch appends `/data-packages/latest/<service>` to the URL as
+    // written, so `?x=` would carry that path into a query on whatever the
+    // URL names. iftech/qa-audits#432, K-06.
+    for url in [
+        "http://127.0.0.1:8080/admin/reset?x=",
+        "https://oracle-gateway-1.a.redstone.finance#here",
+    ] {
+        let text = valid().replace("https://oracle-gateway-1.a.redstone.finance", url);
+        assert_eq!(
+            RelayerConfig::parse(&text),
+            Err(ConfigError::GatewayUrlNotABase(url.to_owned())),
+            "{url}"
+        );
+    }
+}
+
+#[test]
 fn a_plaintext_gateway_is_refused_but_loopback_is_allowed() {
     let insecure = valid().replace(
         "https://oracle-gateway-1.a.redstone.finance",

@@ -186,6 +186,54 @@ fn operator_config() -> Result<(std::path::PathBuf, RelayerConfig), String> {
     Ok((path, config))
 }
 
+/// Checks that a read names only endpoints the operator's configuration names:
+/// its sequencer, and when `gateway` is given, one of its gateways. URLs match
+/// as [`kanon_relayer::gateway::same_url`] says, and what comes back is the
+/// configuration's own spelling of each, which is what the reads then use.
+///
+/// The reads took any URL from their caller, and the host does not limit which
+/// module may call this one, so any loaded module had requests to any HTTPS
+/// host or loopback port, with a path and query of its choosing, and the
+/// answer's status and error text back (iftech/qa-audits#432, K-06). The
+/// operator's configuration is the one list of hosts this machine is meant to
+/// reach for Kanon. Nothing is sent before this passes.
+fn operator_endpoints(
+    sequencer_url: &str,
+    gateway: Option<&str>,
+) -> Result<(String, Option<String>), String> {
+    use kanon_relayer::gateway::same_url;
+
+    let (path, config) = operator_config().map_err(|error| {
+        format!("reads go only to the operator's configured endpoints: {error}")
+    })?;
+    if !same_url(sequencer_url, &config.chain.sequencer_url) {
+        return Err(format!(
+            "{sequencer_url} is not the sequencer the relayer configuration {} names; reads go \
+             only to the operator's configured endpoints",
+            path.display()
+        ));
+    }
+    let gateway = match gateway {
+        None => None,
+        Some(gateway) => Some(
+            config
+                .data_service
+                .gateways
+                .iter()
+                .find(|entry| same_url(entry.url(), gateway))
+                .map(|entry| entry.url().to_owned())
+                .ok_or_else(|| {
+                    format!(
+                        "{gateway} is not a gateway the relayer configuration {} names; reads \
+                         go only to the operator's configured endpoints",
+                        path.display()
+                    )
+                })?,
+        ),
+    };
+    Ok((config.chain.sequencer_url, gateway))
+}
+
 /// Installs a log subscriber once per process, so the relayer's logs go somewhere.
 ///
 /// The daemon installs its own in `main`; inside a host nothing does. `try_init`
@@ -351,6 +399,10 @@ impl KanonRelayerModule for KanonRelayer {
         program_id: String,
         feed: String,
     ) -> FeedStatus {
+        let sequencer_url = match operator_endpoints(&sequencer_url, None) {
+            Ok((sequencer_url, _)) => sequencer_url,
+            Err(error) => return reads::refused_status(&feed, error),
+        };
         reads::feed_status(&sequencer_url, &program_id, &feed)
     }
 
@@ -362,6 +414,11 @@ impl KanonRelayerModule for KanonRelayer {
         gateway: String,
         data_service: String,
     ) -> DryRun {
+        let (sequencer_url, gateway) = match operator_endpoints(&sequencer_url, Some(&gateway)) {
+            Ok((sequencer_url, Some(gateway))) => (sequencer_url, gateway),
+            Ok((_, None)) => unreachable!("a gateway was asked for"),
+            Err(error) => return reads::refused_dry_run(&feed, error),
+        };
         // The keys `start`'s configuration gives this gateway, if any, as the
         // relayer's next round would send them: re-read, or the last good one
         // while a rotation is in progress, and never one from an exposed file.
@@ -383,7 +440,7 @@ impl KanonRelayerModule for KanonRelayer {
                 }
                 match key {
                     Ok(configured) => candidates.push(kanon_relayer::Gateway {
-                        url: gateway.clone(),
+                        url: entry.url().to_owned(),
                         ..configured
                     }),
                     Err(error) => {

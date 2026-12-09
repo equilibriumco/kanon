@@ -68,7 +68,7 @@ test("a chain that cannot be read is said so once, with the module's reason", ()
   const summary = feeds.summary([answers.unavailable, answers.unavailable]);
   assert.equal(summary.allUnavailable, true);
   assert.equal(summary.clock, "—");
-  assert.match(summary.firstError, /plaintext and not loopback/);
+  assert.match(summary.firstError, /is not the sequencer the relayer configuration/);
 });
 
 test("the dry run's three outcomes are told apart", () => {

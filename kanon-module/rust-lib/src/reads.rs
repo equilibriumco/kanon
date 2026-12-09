@@ -17,7 +17,7 @@ use std::time::Duration;
 use aggregator_program::kanon_idl::OraclePriceAccount;
 use aggregator_program::verifier_core::backend::SignerAddress;
 use aggregator_program::verifier_core::error::VerifyError;
-use aggregator_program::verifier_core::feed::AssetPair;
+use aggregator_program::verifier_core::feed::{AssetPair, MAX_SIGNERS};
 use aggregator_program::verifier_core::time::TimeError;
 use aggregator_program::SubmitError;
 use borsh::BorshDeserialize as _;
@@ -226,6 +226,18 @@ async fn read_status(
         }
     };
 
+    // The roster is echoed to the caller as hex, so a registration no
+    // aggregator would hold is not rendered: the chain caps it at
+    // MAX_SIGNERS, and a sequencer serving more is serving bytes of its own
+    // choosing. iftech/qa-audits#432, K-06.
+    if registered.signers.len() > MAX_SIGNERS {
+        return Err(format!(
+            "the feed account lists {} signers and a registration holds at most {MAX_SIGNERS}, \
+             so it is not this aggregator's",
+            registered.signers.len()
+        ));
+    }
+
     let mut status = FeedStatus {
         feed: feed.to_owned(),
         feed_account: None,
@@ -290,6 +302,11 @@ async fn read_status(
             Err(error) => verdict(&error).to_owned(),
         };
     Ok(status)
+}
+
+/// A status refused before anything was read, saying why.
+pub fn refused_status(feed: &str, error: String) -> FeedStatus {
+    unavailable(feed, "unavailable", Some(error))
 }
 
 /// A dry run that did not get as far as a verdict, saying why.

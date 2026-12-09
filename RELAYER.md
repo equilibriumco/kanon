@@ -90,7 +90,8 @@ configuration is the same TOML, in a file the host's environment names:
 `~/.config/kanon/relayer.toml`. `start` and `validate_config` take no
 arguments. A configuration names key files and the hosts keys are sent to, and
 the host does not limit which module may call another, so the module never
-takes one from a caller.
+takes one from a caller. The module's reads for the dashboard (`feed_status`,
+`dry_run`) go only to the sequencer and gateways this file names.
 
 ```sh
 nix build ./kanon-module#lgx                       # the package; result/ holds the .lgx

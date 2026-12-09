@@ -4,7 +4,10 @@ The off-chain feed dashboard (RFP-020 Usability 2, M4-19 to M4-21), built from
 the M4-18 designs in [`design/`](design/README.md). It is a QML-only `ui_qml`
 module over the `kanon_relayer` core module. It reimplements no part of verification: the module composes
 `kanon-sdk`'s reads and `kanon_sdk::pull::verify`, which is what a consumer
-program runs. It is read-only: no key, no transaction, no relayer running.
+program runs. It is read-only: no key, no transaction, no relayer running. It
+does need the operator's relayer configuration
+([RELAYER.md](../RELAYER.md), *Or run it as a Logos module*), because the
+module reads only from the sequencer and gateways that names.
 
 - **Feeds.** Each feed Connection names (the five F7 feeds unless told
   otherwise), with its price at the feed's decimals, when it was observed, its
@@ -19,7 +22,8 @@ program runs. It is read-only: no key, no transaction, no relayer running.
 - **Connection.** One sequencer and aggregator at a time, and the feeds to read
   from it: ids separated by commas, each in USD unless written `ID/QUOTE`. The
   chain has no call that lists its registrations, so a feed is shown once it is
-  named here. The app remembers all three.
+  named here. The app remembers all three. The sequencer has to be the one the
+  operator's configuration names; the module refuses any other.
 
 Every read is `kanon_relayer.feed_status` or `kanon_relayer.dry_run` (see
 `kanon-module/rust-lib/kanon_relayer.lidl`). The view has no network of its own.
@@ -35,11 +39,14 @@ module the host has loaded can call any of its methods, not only this app.
   file (`RELAYER.md`, *Or run it as a Logos module*), never one from the
   caller, so no caller chooses which key files are read or where keys are
   sent. Any caller can still `stop` a running relayer.
-- `feed_status` and `dry_run` make requests to the sequencer and gateway they
-  are given: `getAccountView` calls, and a GET for one data service's latest
-  packages, with the id held to letters, digits and dashes. A dry run sends a
-  gateway key only to a gateway the operator's configuration names. Responses
-  are decoded, never passed back raw. The gateway sees the machine's address.
+- `feed_status` and `dry_run` read only from the sequencer and gateways the
+  operator's configuration names; any other URL is refused before a request is
+  made. So the Connection page has to name that sequencer, and a dry run one
+  of those gateways. What they send: `getAccountView` calls, and a GET for one
+  data service's latest packages, with the id held to letters, digits and
+  dashes. What comes back: the decoded fields the contract lists, and on
+  failure an error that names the endpoint and may quote its JSON-RPC error or
+  HTTP status. The gateway sees the machine's address.
 
 To let only this app call the module, start the host with a policy naming it
 (Basecamp's `--access-policy`, or `LOGOS_ACCESS_POLICY`):

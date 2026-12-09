@@ -31,6 +31,12 @@ pub enum ConfigError {
     )]
     InsecureGateway(String),
 
+    #[error(
+        "gateway {0} carries a query or a fragment. A gateway is a base URL: the fetch \
+         appends the data service's path to it"
+    )]
+    GatewayUrlNotABase(String),
+
     #[error("gateway {0}: api_key_file is empty, so there is no key to send")]
     GatewayKeyFileEmpty(String),
 
@@ -739,6 +745,12 @@ impl RelayerConfig {
         for gateway in &self.data_service.gateways {
             if !is_transport_secure(gateway.url()) {
                 return Err(ConfigError::InsecureGateway(gateway.url().to_owned()));
+            }
+            // `latest_url` appends to the URL as written, so a query here
+            // would swallow the path the fetch means to ask for.
+            // iftech/qa-audits#432, K-06.
+            if gateway.url().contains(['?', '#']) {
+                return Err(ConfigError::GatewayUrlNotABase(gateway.url().to_owned()));
             }
             if let GatewayEntry::Keyed(keyed) = gateway {
                 if keyed.api_key_file.is_empty() {
