@@ -257,6 +257,17 @@ real RedStone price from up to `maxAge` ago, published as though it were current
 This is the one manipulation vector that a smaller `maxAge` directly shrinks, and
 it is the strongest argument for running well under fifteen minutes.
 
+**In pull mode only the first bound applies** (QA #432, K-07). Verification
+keeps no state: the pull trust and the reference consumer verify and answer
+without writing, so there is no stored timestamp to be newer than. Any round
+signed between `maxAge` before the chain's clock and the allowed skew after it
+verifies, any number of times, in any order. Whoever supplies the payload picks
+the round, and for a rule like "settle if the price is at least the limit"
+that is the best price of the window, not the current one. A pull consumer
+should register a window of tens of seconds, not the push feeds' fifteen
+minutes; one whose logic depends on order should keep the last timestamp it
+accepted and refuse an older one.
+
 ### A payload denied by an appended package: free
 
 Property 5 compares timestamps before signature recovery. An appended package

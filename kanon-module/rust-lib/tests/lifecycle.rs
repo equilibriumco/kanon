@@ -26,6 +26,9 @@ use std::time::{Duration, Instant};
 
 use kanon_relayer_module::{logos_module_dispatch, logos_module_set_emit_callback};
 
+#[path = "support/operator_config.rs"]
+mod operator_config;
+
 /// Held for the length of any test that starts the relayer.
 fn serial() -> MutexGuard<'static, ()> {
     static SERIAL: Mutex<()> = Mutex::new(());
@@ -158,9 +161,15 @@ fn answering(status: u16) -> String {
 fn validate_config_accepts_what_the_daemon_accepts_and_refuses_in_its_words() {
     let _serial = serial();
     let good = config(&nothing_listening(), &nothing_listening());
+    // It answers the path it read, so an operator can see which file it was.
     assert_eq!(
-        result("validate_config", &serde_json::json!([good])),
-        Ok(serde_json::Value::Null)
+        {
+            operator_config::write(&good);
+            result("validate_config", &serde_json::json!([]))
+        },
+        Ok(serde_json::Value::String(
+            operator_config::path().display().to_string()
+        ))
     );
 
     // The refusal is the relayer's own `ConfigError`, word for word -- which is
@@ -177,7 +186,10 @@ fn validate_config_accepts_what_the_daemon_accepts_and_refuses_in_its_words() {
         .collect::<Vec<_>>()
         .join("\n");
     assert_eq!(
-        result("validate_config", &serde_json::json!([no_gateways])),
+        {
+            operator_config::write(&no_gateways);
+            result("validate_config", &serde_json::json!([]))
+        },
         Err("no gateways: the data service needs at least one URL to fetch from".to_owned())
     );
 }
@@ -189,7 +201,10 @@ fn a_started_relayer_reports_its_rounds_and_stops_on_request() {
     let config = config(&nothing_listening(), &nothing_listening());
 
     assert_eq!(
-        result("start", &serde_json::json!([config])),
+        {
+            operator_config::write(&config);
+            result("start", &serde_json::json!([]))
+        },
         Ok(serde_json::Value::Null)
     );
 
@@ -212,7 +227,10 @@ fn a_started_relayer_reports_its_rounds_and_stops_on_request() {
 
     // A second start is refused while one runs: two loops on one signer would
     // take each other's nonces.
-    let again = result("start", &serde_json::json!([config]));
+    let again = {
+        operator_config::write(&config);
+        result("start", &serde_json::json!([]))
+    };
     assert!(
         again
             .as_ref()
@@ -244,7 +262,10 @@ fn a_relayer_that_stops_itself_is_reported_and_can_be_started_again() {
     // notice -- nobody called `stop` -- and say why.
     let refusing = config(&answering(401), &nothing_listening());
     assert_eq!(
-        result("start", &serde_json::json!([refusing])),
+        {
+            operator_config::write(&refusing);
+            result("start", &serde_json::json!([]))
+        },
         Ok(serde_json::Value::Null)
     );
 
@@ -265,7 +286,10 @@ fn a_relayer_that_stops_itself_is_reported_and_can_be_started_again() {
     // thread that finished on its own.
     let restart = config(&nothing_listening(), &nothing_listening());
     assert_eq!(
-        result("start", &serde_json::json!([restart])),
+        {
+            operator_config::write(&restart);
+            result("start", &serde_json::json!([]))
+        },
         Ok(serde_json::Value::Null)
     );
     assert_eq!(
@@ -287,8 +311,33 @@ fn stop_with_nothing_running_is_not_an_error() {
 fn a_configuration_that_does_not_validate_starts_nothing() {
     let _serial = serial();
     listen();
-    let refused = result("start", &serde_json::json!(["not toml at all"]));
+    let refused = {
+        operator_config::write("not toml at all");
+        result("start", &serde_json::json!([]))
+    };
     assert!(refused.is_err(), "{refused:?}");
     assert_eq!(call("status", &serde_json::json!([]))["running"], false);
     assert!(events("round_completed").is_empty());
+}
+
+#[test]
+fn the_configuration_is_the_operators_file_and_not_the_callers() {
+    // A caller handed `start` the whole configuration, key files and gateway
+    // hosts included, so any module the host had loaded could have the
+    // signing key sent to a host of its own (iftech/qa-audits#432, K-01).
+    // What the caller passes now is not read: a configuration offered as an
+    // argument starts nothing that the operator's file does not say.
+    let _serial = serial();
+    listen();
+    operator_config::write("not toml at all");
+    let offered = config(&nothing_listening(), &nothing_listening());
+
+    let started = result("start", &serde_json::json!([offered]));
+    assert!(
+        started.is_err(),
+        "a relayer started from the caller's configuration: {started:?}"
+    );
+    assert_eq!(call("status", &serde_json::json!([]))["running"], false);
+    let checked = result("validate_config", &serde_json::json!([offered]));
+    assert!(checked.is_err(), "{checked:?}");
 }

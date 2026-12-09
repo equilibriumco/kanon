@@ -182,7 +182,7 @@ pub async fn run(args: &Args, endpoint: &Endpoint, json: bool) -> Result<(), Fai
     let gas_limit = endpoint
         .gas_limit
         .unwrap_or_else(|| kanon_sdk::call::submission_gas(registered.signers.len()));
-    let accepted = chain::sign_and_send(sequencer, &call, key, gas_limit).await?;
+    let accepted = chain::sign_and_send(endpoint, &call, key, gas_limit).await?;
 
     if !json {
         println!(

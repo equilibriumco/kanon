@@ -67,11 +67,11 @@ pub enum RouteError {
     NotAnAuthorityCall,
     /// An admin call sent by a program rather than by the transaction.
     ///
-    /// A key that signed a transaction authorises its account for every
-    /// delivery in it, including messages other programs in that transaction
-    /// send. So the signer's actor accepts an admin call only as the
-    /// transaction's own root message, where the signature means the key
-    /// asked for it.
+    /// A signature grants the transaction's root message only; a sync message
+    /// carries the grants its sender attaches, and a program the signed root
+    /// reached may attach that one. So the signer's actor accepts an admin
+    /// call only as the transaction's own root message, where the signature
+    /// means the key asked for it.
     NotFromTheTransaction,
 }
 

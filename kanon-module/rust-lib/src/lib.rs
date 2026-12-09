@@ -127,6 +127,161 @@ impl KanonRelayer {
     }
 }
 
+/// The variable that names the operator's configuration file.
+pub const CONFIG_VARIABLE: &str = "KANON_RELAYER_CONFIG";
+
+/// The most a configuration file may weigh. A relayer's is a few kilobytes.
+const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+
+/// Where the operator's configuration is: [`CONFIG_VARIABLE`], else
+/// `$XDG_CONFIG_HOME/kanon/relayer.toml`, else `~/.config/kanon/relayer.toml`.
+///
+/// From the host's environment, which is the operator's, and never from a
+/// caller. `start` took the configuration as text, and a configuration names
+/// the key files the relayer reads and the hosts it sends keys to; the host
+/// does not limit which module may call this one, so any loaded module could
+/// name the signing key's file as a gateway key and a host of its own as the
+/// gateway, and receive the key on the first round. iftech/qa-audits#432,
+/// K-01. `validate_config` took text too, and its errors said which paths
+/// held keys.
+fn config_path() -> Result<std::path::PathBuf, String> {
+    let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    if let Some(path) = set(CONFIG_VARIABLE) {
+        return Ok(path.into());
+    }
+    if let Some(dir) = set("XDG_CONFIG_HOME") {
+        return Ok(std::path::PathBuf::from(dir).join("kanon/relayer.toml"));
+    }
+    if let Some(home) = set("HOME") {
+        return Ok(std::path::PathBuf::from(home).join(".config/kanon/relayer.toml"));
+    }
+    Err(format!(
+        "no relayer configuration: set {CONFIG_VARIABLE} to its path in the host's environment"
+    ))
+}
+
+/// The operator's configuration, read from [`config_path`] and validated as
+/// the daemon validates it, with the path it came from.
+fn operator_config() -> Result<(std::path::PathBuf, RelayerConfig), String> {
+    let (path, text) = operator_text()?;
+    let config = RelayerConfig::parse(&text).map_err(|error| error.to_string())?;
+    Ok((path, config))
+}
+
+/// The operator's configuration file's text, and its path.
+fn operator_text() -> Result<(std::path::PathBuf, String), String> {
+    use std::io::Read as _;
+
+    let path = config_path()?;
+    let unreadable = |detail: String| {
+        format!(
+            "the relayer configuration {} could not be read: {detail}",
+            path.display()
+        )
+    };
+    let file = std::fs::File::open(&path).map_err(|error| unreadable(error.to_string()))?;
+    let mut text = String::new();
+    file.take(MAX_CONFIG_BYTES + 1)
+        .read_to_string(&mut text)
+        .map_err(|error| unreadable(error.to_string()))?;
+    if text.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(unreadable(format!(
+            "it passes {MAX_CONFIG_BYTES} bytes, which no configuration needs"
+        )));
+    }
+    Ok((path, text))
+}
+
+/// The sequencer and gateways the operator's configuration names, and the
+/// file's path.
+///
+/// Through [`RelayerConfig::endpoints`], which reads no key and checks no
+/// other rule: the dashboard's reads need these two fields, and validating
+/// the whole configuration read the signing key on every poll and failed the
+/// reads over a key mid-rotation or a trigger typo. @diogofriggo on #148.
+///
+/// What goes back to the caller is that the configuration could not be read
+/// and where it is, never why: any module may call the reads, and the reason
+/// can name files. The reason is logged, which is the operator's.
+fn operator_endpoints() -> Result<(std::path::PathBuf, kanon_relayer::Endpoints), String> {
+    let refused = |path: Option<&std::path::Path>, detail: &str| {
+        logging();
+        tracing::warn!(
+            reason = "relayer_configuration_unreadable",
+            detail,
+            "the dashboard's reads could not read the operator's relayer configuration"
+        );
+        match path {
+            Some(path) => format!(
+                "the operator's relayer configuration {} could not be read, so no read is \
+                 made; its log says why",
+                path.display()
+            ),
+            None => "the operator's relayer configuration could not be found, so no read is \
+                     made; set KANON_RELAYER_CONFIG in the host's environment"
+                .to_owned(),
+        }
+    };
+    let path = config_path().map_err(|error| refused(None, &error))?;
+    let (path, text) = operator_text().map_err(|error| refused(Some(&path), &error))?;
+    let endpoints = RelayerConfig::endpoints(&text)
+        .map_err(|error| refused(Some(&path), &error.to_string()))?;
+    Ok((path, endpoints))
+}
+
+/// The configured sequencer, if `sequencer_url` names it, in the
+/// configuration's own spelling, which is what the read then uses.
+///
+/// The reads took any URL from their caller, and the host does not limit which
+/// module may call this one, so any loaded module had requests to any HTTPS
+/// host or loopback port, with a path and query of its choosing, and the
+/// answer's status and error text back (iftech/qa-audits#432, K-06). The
+/// operator's configuration is the one list of hosts this machine is meant to
+/// reach for Kanon. Nothing is sent before this passes. URLs match as
+/// [`kanon_relayer::gateway::same_url`] says.
+fn operator_sequencer(sequencer_url: &str) -> Result<String, String> {
+    let (path, endpoints) = operator_endpoints()?;
+    configured_sequencer(&path, &endpoints, sequencer_url)
+}
+
+/// As [`operator_sequencer`], and the configured gateway `gateway` names too.
+fn operator_sequencer_and_gateway(
+    sequencer_url: &str,
+    gateway: &str,
+) -> Result<(String, String), String> {
+    let (path, endpoints) = operator_endpoints()?;
+    let sequencer = configured_sequencer(&path, &endpoints, sequencer_url)?;
+    let gateway = endpoints
+        .gateways
+        .iter()
+        .find(|configured| kanon_relayer::gateway::same_url(configured, gateway))
+        .cloned()
+        .ok_or_else(|| {
+            format!(
+                "{gateway} is not a gateway the relayer configuration {} names; reads go only \
+                 to the operator's configured endpoints",
+                path.display()
+            )
+        })?;
+    Ok((sequencer, gateway))
+}
+
+fn configured_sequencer(
+    path: &std::path::Path,
+    endpoints: &kanon_relayer::Endpoints,
+    sequencer_url: &str,
+) -> Result<String, String> {
+    if kanon_relayer::gateway::same_url(sequencer_url, &endpoints.sequencer_url) {
+        Ok(endpoints.sequencer_url.clone())
+    } else {
+        Err(format!(
+            "{sequencer_url} is not the sequencer the relayer configuration {} names; reads go \
+             only to the operator's configured endpoints",
+            path.display()
+        ))
+    }
+}
+
 /// Installs a log subscriber once per process, so the relayer's logs go somewhere.
 ///
 /// The daemon installs its own in `main`; inside a host nothing does. `try_init`
@@ -164,16 +319,15 @@ impl KanonRelayerModule for KanonRelayer {
         kanon_relayer::VERSION.to_owned()
     }
 
-    fn validate_config(&mut self, config_toml: String) -> Result<serde_json::Value, String> {
+    fn validate_config(&mut self) -> Result<serde_json::Value, String> {
         // The daemon's own validation, so a configuration this accepts is one the
         // daemon would start with, and the refusal is word for word the daemon's.
-        RelayerConfig::parse(&config_toml)
-            .map(|_| serde_json::Value::Null)
-            .map_err(|error| error.to_string())
+        let (path, _) = operator_config()?;
+        Ok(serde_json::Value::String(path.display().to_string()))
     }
 
-    fn start(&mut self, config_toml: String) -> Result<serde_json::Value, String> {
-        let config = RelayerConfig::parse(&config_toml).map_err(|error| error.to_string())?;
+    fn start(&mut self) -> Result<serde_json::Value, String> {
+        let (_, config) = operator_config()?;
         // The gateway key files are read now, as the daemon reads them at
         // startup, so a missing or exposed one is `start`'s error rather than a
         // run of refused rounds. What was read seeds the rounds' last good keys.
@@ -293,6 +447,10 @@ impl KanonRelayerModule for KanonRelayer {
         program_id: String,
         feed: String,
     ) -> FeedStatus {
+        let sequencer_url = match operator_sequencer(&sequencer_url) {
+            Ok(sequencer_url) => sequencer_url,
+            Err(error) => return reads::refused_status(&feed, error),
+        };
         reads::feed_status(&sequencer_url, &program_id, &feed)
     }
 
@@ -304,6 +462,11 @@ impl KanonRelayerModule for KanonRelayer {
         gateway: String,
         data_service: String,
     ) -> DryRun {
+        let (sequencer_url, gateway) =
+            match operator_sequencer_and_gateway(&sequencer_url, &gateway) {
+                Ok(both) => both,
+                Err(error) => return reads::refused_dry_run(&feed, error),
+            };
         // The keys `start`'s configuration gives this gateway, if any, as the
         // relayer's next round would send them: re-read, or the last good one
         // while a rotation is in progress, and never one from an exposed file.
@@ -325,7 +488,7 @@ impl KanonRelayerModule for KanonRelayer {
                 }
                 match key {
                     Ok(configured) => candidates.push(kanon_relayer::Gateway {
-                        url: gateway.clone(),
+                        url: entry.url().to_owned(),
                         ..configured
                     }),
                     Err(error) => {

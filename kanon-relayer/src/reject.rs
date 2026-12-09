@@ -61,6 +61,11 @@ pub enum Reason {
     GatewayTimeout,
     /// A fetch task did not run to completion. A bug here, not an outage.
     FetchInternal,
+    /// A gateway's answer passed the size no gateway response needs, and was
+    /// abandoned rather than buffered. Transient: it says nothing about the
+    /// configuration, and a daemon that stopped over it would stop because one
+    /// gateway misbehaved. iftech/qa-audits#432, K-05.
+    GatewayOversized,
     /// A package's signature was not the shape a signature is.
     PackageSignatureMalformed,
     /// A package named a signer that is not an address.
@@ -88,6 +93,7 @@ impl Reason {
             Self::GatewayDenied => "gateway_denied",
             Self::GatewayTimeout => "gateway_timeout",
             Self::FetchInternal => "fetch_internal",
+            Self::GatewayOversized => "gateway_oversized",
             Self::PackageSignatureMalformed => "package_signature_malformed",
             Self::PackageSignerMalformed => "package_signer_malformed",
             Self::PackageValueMalformed => "package_value_malformed",
@@ -107,7 +113,8 @@ impl Reason {
             Self::GatewayUnreachable
             | Self::GatewayRejected
             | Self::GatewayDenied
-            | Self::GatewayTimeout => true,
+            | Self::GatewayTimeout
+            | Self::GatewayOversized => true,
             Self::GatewayRefused
             | Self::FetchInternal
             | Self::PackageSignatureMalformed
@@ -137,6 +144,7 @@ impl From<&FetchError> for Reason {
             }
             FetchError::Status { status, .. } => classify_status(*status),
             FetchError::TaskFailed { .. } => Self::FetchInternal,
+            FetchError::TooLarge { .. } => Self::GatewayOversized,
         }
     }
 }
@@ -185,8 +193,8 @@ const fn classify_status(status: u16) -> Reason {
         // A server having a bad day.
         500..=599 => Reason::GatewayRejected,
         // 1xx and 3xx reach here too, because `fetch_latest` raises `Status` on
-        // anything that is not a success and `reqwest` has already followed the
-        // redirects it is willing to follow. A gateway answering 301 to a request
+        // anything that is not a success, and the client follows no redirect
+        // (iftech/qa-audits#432, K-04). A gateway answering 301 to a request
         // this daemon is configured to make is a misconfiguration, not weather,
         // so it is permanent rather than retried forever. Copilot on #80 caught
         // the catch-all sending these to the transient arm while the comment said

@@ -63,7 +63,7 @@
     "verdict": "stale"
   },
   "unavailable": {
-    "error": "http://sequencer.example:3040 is plaintext and not loopback; a price read over it could be anyone's",
+    "error": "https://sequencer.example:3040 is not the sequencer the relayer configuration relayer.toml names; reads go only to the operator's configured endpoints",
     "feed": "BTC",
     "registered": false,
     "signers": [],

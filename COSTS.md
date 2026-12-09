@@ -183,6 +183,19 @@ programs refuse with a non-zero exit for that reason, so a refusal is charged
 what it ran: `a_refused_submission_exits_with_its_code_and_pays_for_what_it_ran`
 executes one on the product ELF and finds 615,905.
 
+**A transaction outside its timestamp window is charged the whole limit.** On
+0.4 staleness is not a refusal: the feed actor accepts the round and states the
+window in which it is fresh, and so does `AssertPrice` for a consumer's
+`max_age_ms`. LEZ checks that window after every handler has run, and its
+metered execution charges every error other than a non-zero exit at the full
+budget, `OutOfValidityWindow` included (QA #432, K-03; `validated_state_diff`
+at LEZ `3478211`). So a stale submission pays its declared 3,570,000 at five
+signers rather than about 3.1M, and a consumer transaction reading a stale
+price pays whatever it declared. Check freshness before sending
+(`kanon_sdk::push::read_price` for push, `kanon_sdk::pull::verify` against the
+clock account for pull) and declare a limit close to what the transaction
+needs.
+
 The declared limit is also a cap per block -- the gas already charged in a block
 plus the next transaction's declared limit must fit 10,000,000 -- so the
 relayer and the CLI size it to the roster rather than declaring a flat ceiling:

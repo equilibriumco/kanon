@@ -137,6 +137,9 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
    state, no reply to route. A links no aggregator crate, so it encodes the
    message itself and `tests/derivation.rs` holds the bytes to the
    aggregator's.
+   - Amended (QA #432, K-03): a transaction outside that window is charged its
+     whole declared limit, not what it ran (`COSTS.md`), so a consumer checks
+     freshness off chain before sending.
 
 10. **Both consumers follow decisions 2, 3, 5 and 7.** Each keeps a config, a
     per-feed record (B's trust, A's source) and orders on PDAs; operations are

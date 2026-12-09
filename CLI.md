@@ -18,9 +18,10 @@ Built from `kanon-cli/`, which is its own workspace. `cargo build --release
 | --- | --- | --- |
 | `--sequencer` | `KANON_SEQUENCER_URL` | The LEZ sequencer's JSON-RPC endpoint. |
 | `--program` | `KANON_PROGRAM_ID` | The deployed aggregator's program account, hex, as `TESTNET.md` publishes it. On LEZ that is the account its program header lives in, not its image id. |
+| `--zone` | `KANON_ZONE_ID` | Optional: the zone a command that signs may sign for, hex, as the sequencer's `getZoneId` answers it. Each signature is valid on the chain its zone names, and the zone is asked of the sequencer, so with this set a command refuses (exit 2) and signs nothing when the sequencer answers another zone. |
 | `--gas-limit` | `KANON_GAS_LIMIT` | The most cycles a signed transaction may run, overriding the default. Unset, `submit` declares 320,000 plus 650,000 for each signer the feed registers (3,570,000 for five), and every other command 1,000,000. LEZ charges gas as cycles and refuses a transaction without a limit; the limit is also what a block reserves for the transaction, and running out of gas is charged all of it. The signing key pays. |
 
-Both are global: they may appear before or after the subcommand. Setting them in
+All four are global: they may appear before or after the subcommand. Setting them in
 the environment once is the expected way to use this.
 
 The sequencer is held to the same transport rule the relayer holds its own to:

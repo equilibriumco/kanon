@@ -411,7 +411,9 @@ on 1.
 1. **A command printed a hash and nothing changed.** The hash means the
    transaction was queued, not that it executed. A refused one is still
    included and charged what it ran; the reason is the `kanon:<code>` line in
-   the sequencer's log (`scripts/lez-sequencer.sh logs`). The codes are defined
+   the sequencer's log (`scripts/lez-sequencer.sh logs`). One that landed
+   after its round went stale is not a refusal: LEZ reports it outside its
+   validity window and charges the whole declared limit (`COSTS.md`). The codes are defined
    beside each refusal in `aggregator-program/src/`; `kanon dry-run` reports
    the same ones for a payload.
 2. **`kanon init` is refused on chain with 806.** The signing key is not the

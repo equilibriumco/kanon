@@ -100,7 +100,8 @@ pub struct SignersArgs {
 /// [`Failure::Chain`] when the sequencer would not answer.
 pub async fn register(args: &RegisterArgs, endpoint: &Endpoint, json: bool) -> Result<(), Failure> {
     let program = endpoint.program()?;
-    let sequencer = endpoint.sequencer()?;
+    // Checked first, so a refused endpoint is the error rather than a later one.
+    endpoint.sequencer()?;
     let feed_id = feed_id(&args.feed)?;
 
     let base = account("--base", &args.base)?;
@@ -135,7 +136,7 @@ pub async fn register(args: &RegisterArgs, endpoint: &Endpoint, json: bool) -> R
     crate::authority::check_admin(endpoint, program, &admin, "register a feed").await?;
     let call = kanon_sdk::call::register_feed(&program, admin, &feed);
     let accepted = chain::sign_and_send(
-        sequencer,
+        endpoint,
         &call,
         key,
         endpoint.gas_limit.unwrap_or(kanon_sdk::call::ADMIN_GAS),
@@ -160,7 +161,8 @@ pub async fn register(args: &RegisterArgs, endpoint: &Endpoint, json: bool) -> R
 /// As [`register`].
 pub async fn deregister(args: &FeedArgs, endpoint: &Endpoint, json: bool) -> Result<(), Failure> {
     let program = endpoint.program()?;
-    let sequencer = endpoint.sequencer()?;
+    // Checked first, so a refused endpoint is the error rather than a later one.
+    endpoint.sequencer()?;
     let feed_id = feed_id(&args.feed)?;
     let key = args.key.read()?;
 
@@ -168,7 +170,7 @@ pub async fn deregister(args: &FeedArgs, endpoint: &Endpoint, json: bool) -> Res
     crate::authority::check_admin(endpoint, program, &admin, "deregister a feed").await?;
     let call = kanon_sdk::call::deregister_feed(&program, admin, feed_id);
     let accepted = chain::sign_and_send(
-        sequencer,
+        endpoint,
         &call,
         key,
         endpoint.gas_limit.unwrap_or(kanon_sdk::call::ADMIN_GAS),
@@ -253,7 +255,7 @@ async fn feed_lever(
     }
     let call = call(&program, admin, feed_id);
     let accepted = chain::sign_and_send(
-        sequencer,
+        endpoint,
         &call,
         key,
         endpoint.gas_limit.unwrap_or(kanon_sdk::call::ADMIN_GAS),
@@ -317,7 +319,7 @@ pub async fn signers(args: &SignersArgs, endpoint: &Endpoint, json: bool) -> Res
         args.threshold,
     );
     let accepted = chain::sign_and_send(
-        sequencer,
+        endpoint,
         &call,
         key,
         endpoint.gas_limit.unwrap_or(kanon_sdk::call::ADMIN_GAS),

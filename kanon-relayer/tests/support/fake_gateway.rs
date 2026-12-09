@@ -232,3 +232,40 @@ pub async fn mute() -> String {
     });
     url
 }
+
+/// Answers every request with `302` to `location`, as a gateway's host
+/// redirecting elsewhere -- an open redirect, or a response it does not control.
+pub async fn redirecting_to(location: String) -> FakeGateway {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a loopback port");
+    let url = format!(
+        "http://{}",
+        listener.local_addr().expect("the bound address")
+    );
+    let served = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&served);
+    let task = tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let mut scratch = [0_u8; 4096];
+            let _ = socket.read(&mut scratch).await;
+            counter.fetch_add(1, Ordering::Relaxed);
+            let response = format!(
+                "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            let _ = socket.write_all(response.as_bytes()).await;
+            let _ = socket.shutdown().await;
+        }
+    });
+    FakeGateway { url, task, served }
+}
+
+/// Answers 200 with a body of `bytes` bytes of JSON-looking padding.
+pub async fn oversized(bytes: usize) -> FakeGateway {
+    let body: &'static str =
+        Box::leak(format!("{{\"pad\":\"{}\"}}", "x".repeat(bytes)).into_boxed_str());
+    fixed(200, body, Duration::ZERO).await
+}

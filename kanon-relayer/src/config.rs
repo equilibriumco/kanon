@@ -31,6 +31,12 @@ pub enum ConfigError {
     )]
     InsecureGateway(String),
 
+    #[error(
+        "gateway {0} carries a query or a fragment. A gateway is a base URL: the fetch \
+         appends the data service's path to it"
+    )]
+    GatewayUrlNotABase(String),
+
     #[error("gateway {0}: api_key_file is empty, so there is no key to send")]
     GatewayKeyFileEmpty(String),
 
@@ -51,6 +57,12 @@ pub enum ConfigError {
          1024 characters"
     )]
     GatewayKeyMalformed(String),
+
+    #[error(
+        "the gateway key file {0:?} is the signing key's file. A gateway key is sent to the \
+         gateway on every request; the signing key must never leave this machine"
+    )]
+    GatewayKeyIsSigningKey(String),
 
     #[error("no feeds: the relayer would start and have nothing to relay")]
     NoFeeds,
@@ -99,6 +111,12 @@ pub enum ConfigError {
     ProgramIdMalformed(String),
 
     #[error(
+        "the zone id {0:?} is not 32 bytes of hex: it is what `getZoneId` answers for the \
+         chain the relayer is meant to sign for"
+    )]
+    ZoneIdMalformed(String),
+
+    #[error(
         "gas_limit {0} is outside 1..={max}: LEZ refuses a transaction declaring more than a \
          block may execute, and one declaring none cannot run",
         max = MAX_GAS_LIMIT
@@ -126,6 +144,12 @@ pub enum ConfigError {
          secp256k1 private key is"
     )]
     SignerKeyMalformed(String),
+
+    #[error(
+        "the signer key file {0:?} is over a kilobyte, and a secp256k1 private key is 64 hex \
+         characters; is `[signer] key_file` the key, or some other file?"
+    )]
+    SignerKeyTooLarge(String),
 
     #[error("the wallet account is empty, so there is no balance to watch")]
     WalletAccountEmpty,
@@ -326,6 +350,16 @@ impl GatewayEntry {
     }
 }
 
+/// Whether two paths name one file: the same device and inode, or, where
+/// either cannot be looked at, the same path as written.
+fn same_file(a: &str, b: &str) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => a == b,
+    }
+}
+
 /// The data service a configuration that names none fetches: `RedStone`'s
 /// primary production service, F8's default.
 pub const DEFAULT_DATA_SERVICE: &str = "redstone-primary-prod";
@@ -362,6 +396,34 @@ pub struct Chain {
     /// gas is charged the whole of it.
     #[serde(default)]
     pub gas_limit: Option<u64>,
+    /// The zone signatures are for, hex, as the sequencer's `getZoneId`
+    /// answers it. Optional. Each signature covers the zone, and the zone is
+    /// asked of the sequencer every round, so without this a sequencer that
+    /// answers another chain's zone gets signatures valid there. With it, a
+    /// round whose sequencer answers any other zone signs nothing
+    /// (`zone_mismatch`) and fails, and enough of them stop the daemon as an
+    /// endpoint refusal does. Set it on a chain that is not reset; a devnet
+    /// reset is a new zone, and the daemon then stops until this is updated.
+    /// QA #432.
+    #[serde(default)]
+    pub zone_id: Option<String>,
+}
+
+/// Whether a gateway URL is one a path can be appended to: no query and no
+/// fragment, which would swallow it. Both [`RelayerConfig::parse`] and
+/// [`RelayerConfig::endpoints`] hold gateways to it, one rule in one place.
+/// @diogofriggo on #149.
+fn is_base_url(url: &str) -> bool {
+    !url.contains(['?', '#'])
+}
+
+/// The endpoints a configuration names: [`RelayerConfig::endpoints`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Endpoints {
+    /// `[chain] sequencer_url`, as written.
+    pub sequencer_url: String,
+    /// `[data_service] gateways`' URLs, as written, in order.
+    pub gateways: Vec<String>,
 }
 
 /// The most a transaction may declare: LEZ's `MAX_GAS_EXEC`.
@@ -574,15 +636,21 @@ impl RelayerConfig {
                 }
                 kanon_chain::KeyFileError::Exposed(path) => ConfigError::SignerKeyExposed(path),
                 kanon_chain::KeyFileError::Malformed(path) => ConfigError::SignerKeyMalformed(path),
+                kanon_chain::KeyFileError::TooLarge(path) => ConfigError::SignerKeyTooLarge(path),
             })
     }
 
     /// The gateways to fetch from, each with its key read from its file.
     ///
-    /// Read every round rather than held, as the signing key is: a rotated key
-    /// is picked up without a restart, and nothing long-lived carries it. The
+    /// Read every round, so a rotated key is picked up without a restart. The
     /// daemon calls this once at startup too, so a missing or exposed file
     /// stops it there.
+    ///
+    /// Unlike the signing key, the last key that read is also held, for the
+    /// life of the process: a round falls back to it while a rotation leaves
+    /// the file unreadable (`Relayer::with_keys`, `key_fallback_window`). It
+    /// said nothing long-lived carried it, which stopped being true with the
+    /// fallback (QA #432).
     ///
     /// # Errors
     ///
@@ -716,6 +784,55 @@ impl RelayerConfig {
         Ok(config)
     }
 
+    /// The sequencer and gateways a configuration names, and nothing else read
+    /// or checked.
+    ///
+    /// For the module's dashboard reads, which may go only to these
+    /// (iftech/qa-audits#432, K-06). [`Self::parse`] validates the whole
+    /// configuration, signing key included, so every read loaded the signing
+    /// key and failed for reasons unrelated to reading: a key mid-rotation, a
+    /// trigger typo. @diogofriggo on #148. No key file is opened here. Each
+    /// read still applies the transport rule to what it is about to contact;
+    /// a gateway with a query or a fragment is refused, as [`Self::parse`]
+    /// refuses it, because the fetch appends its path to the URL as written.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::Syntax`] when the text is not TOML or lacks
+    /// `[chain] sequencer_url`; [`ConfigError::GatewayUrlNotABase`] as above.
+    pub fn endpoints(toml_text: &str) -> Result<Endpoints, ConfigError> {
+        #[derive(Deserialize)]
+        struct Partial {
+            data_service: PartialDataService,
+            chain: PartialChain,
+        }
+        #[derive(Deserialize)]
+        struct PartialDataService {
+            #[serde(default)]
+            gateways: Vec<GatewayEntry>,
+        }
+        #[derive(Deserialize)]
+        struct PartialChain {
+            sequencer_url: String,
+        }
+
+        let partial: Partial =
+            toml::from_str(toml_text).map_err(|error| ConfigError::Syntax(error.to_string()))?;
+        let gateways: Vec<String> = partial
+            .data_service
+            .gateways
+            .iter()
+            .map(|entry| entry.url().to_owned())
+            .collect();
+        if let Some(url) = gateways.iter().find(|url| !is_base_url(url)) {
+            return Err(ConfigError::GatewayUrlNotABase(url.clone()));
+        }
+        Ok(Endpoints {
+            sequencer_url: partial.chain.sequencer_url,
+            gateways,
+        })
+    }
+
     fn validate(&self) -> Result<(), ConfigError> {
         if self.data_service.gateways.is_empty() {
             return Err(ConfigError::NoGateways);
@@ -723,6 +840,12 @@ impl RelayerConfig {
         for gateway in &self.data_service.gateways {
             if !is_transport_secure(gateway.url()) {
                 return Err(ConfigError::InsecureGateway(gateway.url().to_owned()));
+            }
+            // `latest_url` appends to the URL as written, so a query here
+            // would swallow the path the fetch means to ask for.
+            // iftech/qa-audits#432, K-06.
+            if !is_base_url(gateway.url()) {
+                return Err(ConfigError::GatewayUrlNotABase(gateway.url().to_owned()));
             }
             if let GatewayEntry::Keyed(keyed) = gateway {
                 if keyed.api_key_file.is_empty() {
@@ -811,6 +934,14 @@ impl RelayerConfig {
                 self.chain.program_id.clone(),
             ));
         }
+        if let Some(zone) = self
+            .chain
+            .zone_id
+            .as_ref()
+            .filter(|zone| kanon_chain::account_bytes(zone).is_none())
+        {
+            return Err(ConfigError::ZoneIdMalformed(zone.clone()));
+        }
         // At load, for the reason `program_id` is: a limit above the cap is
         // refused at the door on every submission, and one of zero runs nothing,
         // and either way the daemon would look healthy while publishing nothing.
@@ -830,6 +961,21 @@ impl RelayerConfig {
             // and then cannot sign is a daemon that looks healthy while
             // publishing nothing.
             self.signing_key()?;
+            // A gateway key is sent as `x-api-key` on every request, so a
+            // configuration naming the signing key's file as one sends the
+            // signing key to the gateway. It passes the key reader: 64 hex
+            // characters at mode 0600 is one line of visible ASCII.
+            // iftech/qa-audits#432, K-01. Compared as files, so a symlink
+            // or a second hard link to it is the same file.
+            for gateway in &self.data_service.gateways {
+                if let GatewayEntry::Keyed(keyed) = gateway {
+                    if same_file(&keyed.api_key_file, &signer.key_file) {
+                        return Err(ConfigError::GatewayKeyIsSigningKey(
+                            keyed.api_key_file.clone(),
+                        ));
+                    }
+                }
+            }
         }
         if !is_transport_secure(&self.chain.sequencer_url) {
             return Err(ConfigError::InsecureSequencer(

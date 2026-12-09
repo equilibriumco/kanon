@@ -18,11 +18,9 @@ use crate::Failure;
 /// example configuration ships with.
 pub const DEFAULT_DATA_SERVICE: &str = "redstone-primary-prod";
 
-/// The most a gateway answer may weigh.
-///
-/// The live service serves about 1.8 MB for every feed it has. Eight megabytes
-/// is four times that and still nothing a one-shot command has to think about.
-pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
+/// The most a gateway answer may weigh: [`kanon_chain::GATEWAY_BODY_BYTES`],
+/// the bound the relayer holds its gateways to as well.
+pub const MAX_BODY_BYTES: usize = kanon_chain::GATEWAY_BODY_BYTES;
 
 /// Whether a gateway is one we will fetch from.
 ///
@@ -120,22 +118,15 @@ pub async fn fetch(
     // Bounded as it streams rather than after the fact, because after the fact is
     // too late to be a bound: `text()` buffers whatever arrives, and the gateway
     // is an operator-supplied endpoint.
-    let mut body: Vec<u8> = Vec::new();
-    let mut response = response;
-    while let Some(chunk) = response
-        .chunk()
+    let body = kanon_chain::read_limited(response, MAX_BODY_BYTES)
         .await
-        .map_err(|error| Failure::Chain(format!("{url}: {error}")))?
-    {
-        if body.len() + chunk.len() > MAX_BODY_BYTES {
-            return Err(Failure::Refused(format!(
-                "{url}: the answer passed {MAX_BODY_BYTES} bytes, which no gateway response \
-                 needs; it was abandoned rather than buffered. Check that --gateway points \
-                 at a gateway"
-            )));
-        }
-        body.extend_from_slice(&chunk);
-    }
+        .map_err(|error| match error {
+            kanon_chain::LimitedRead::Transport(error) => Failure::Chain(format!("{url}: {error}")),
+            kanon_chain::LimitedRead::TooLarge(limit) => Failure::Refused(format!(
+                "{url}: the answer passed {limit} bytes, which no gateway response needs; it \
+                 was abandoned rather than buffered. Check that --gateway points at a gateway"
+            )),
+        })?;
 
     String::from_utf8(body).map_err(|error| Failure::Chain(format!("{url}: not UTF-8: {error}")))
 }

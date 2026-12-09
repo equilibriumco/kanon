@@ -1208,5 +1208,84 @@ fn moving_an_authority_that_was_never_established_exits_three() {
 }
 
 fn chain_hex(bytes: &[u8; 32]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    kanon_chain::hex(bytes)
+}
+
+#[test]
+fn a_malformed_zone_is_refused_before_anything_is_asked() {
+    // As the relayer refuses a malformed `zone_id` at load: checked where it
+    // was used, `register` made its admin check and its registration read
+    // first. @diogofriggo on #149.
+    let path = key_file("register-bad-zone", KEY, 0o600);
+    let chain = serving_admin(None);
+    let output = kanon(&[
+        "register",
+        "BTC",
+        "--base",
+        &"aa".repeat(32),
+        "--quote",
+        &"bb".repeat(32),
+        "--decimals",
+        "8",
+        "--max-age-ms",
+        "180000",
+        "--signer",
+        SIGNER_A,
+        "--threshold",
+        "1",
+        "--key-file",
+        path.to_str().expect("a utf-8 path"),
+        "--sequencer",
+        &chain.url,
+        "--program",
+        PROGRAM,
+        "--zone",
+        "2c2c",
+    ]);
+    assert_eq!(code(&output), 2, "stderr: {}", stderr(&output));
+    assert!(stderr(&output).contains("zone id"), "{}", stderr(&output));
+    assert!(chain.methods().is_empty(), "asked {:?}", chain.methods());
+}
+
+#[test]
+fn submit_with_a_zone_the_sequencer_does_not_answer_signs_nothing() {
+    // Each signature covers the zone the sequencer answers, so a sequencer
+    // naming another chain's zone was handed a signature valid there. With
+    // `--zone`, a command that signs refuses unless that is the zone. QA #432.
+    // The same command with the zone the sequencer answers sends, so what is
+    // refused is the zone and nothing else.
+    let path = key_file("submit-zone", KEY, 0o600);
+    let run = |zone: [u8; 32]| {
+        let gateway = fake_gateway::serving(200, SERVED);
+        let chain = submit_chain(registered_feed(8), CAPTURED_AT_MS);
+        let zone = chain_hex(&zone);
+        let output = kanon(&[
+            "submit",
+            "BTC",
+            "--gateway",
+            &gateway.url,
+            "--key-file",
+            path.to_str().expect("a utf-8 path"),
+            "--sequencer",
+            &chain.url,
+            "--program",
+            PROGRAM,
+            "--zone",
+            &zone,
+        ]);
+        (output, chain.submissions().len())
+    };
+
+    let (output, sent) = run([0x2D; 32]);
+    assert_eq!(code(&output), 2, "stderr: {}", stderr(&output));
+    assert!(
+        stderr(&output).contains("nothing was signed"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(sent, 0, "signed for a zone other than --zone");
+
+    let (output, sent) = run(fake_sequencer::ZONE);
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    assert_eq!(sent, 1);
 }

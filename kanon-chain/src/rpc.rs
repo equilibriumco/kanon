@@ -496,10 +496,59 @@ async fn call(
 /// one field this type's doc comment says exists never to be empty.
 /// @diogofriggo on #85.
 pub fn client() -> Result<reqwest::Client, RpcError> {
+    // Redirects are not followed. `reqwest` strips `Authorization` and cookies
+    // on a hop to another host, not `x-api-key`, and the transport rule is
+    // checked on the configured URL and no later hop: a gateway's 302 sent the
+    // key to a host nobody named, in plaintext if the hop was `http://`, and
+    // took every read to an address nobody configured. A 3xx is a status like
+    // any other, which the relayer already classifies as a refusal.
+    // iftech/qa-audits#432, K-04.
     reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|source| RpcError::ClientUnbuildable(source.to_string()))
 }
+
+/// Why [`read_limited`] gave up.
+#[derive(Debug)]
+pub enum LimitedRead {
+    /// The connection failed part-way.
+    Transport(reqwest::Error),
+    /// The body passed this many bytes.
+    TooLarge(usize),
+}
+
+/// A response's body, refused once it passes `limit` bytes.
+///
+/// Bounded as it streams rather than after the fact, because after the fact is
+/// too late to be a bound: `Response::text()` buffers whatever arrives, and
+/// every endpoint this reads from is an operator's -- or, through the Logos
+/// Core module, a caller's -- choice. One reader for the sequencer's answers,
+/// the CLI's gateway fetch and the relayer's, which read unbounded until
+/// iftech/qa-audits#432 (K-05).
+///
+/// # Errors
+///
+/// [`LimitedRead`]: the transport's error, or the limit passed.
+pub async fn read_limited(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Result<Vec<u8>, LimitedRead> {
+    let mut body: Vec<u8> = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(LimitedRead::Transport)? {
+        if body.len() + chunk.len() > limit {
+            return Err(LimitedRead::TooLarge(limit));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+/// The most a gateway's `latest` answer may weigh.
+///
+/// The live service serves about 1.8 MB for every feed it has. Eight megabytes
+/// is four times that and still nothing a daemon has to think about holding.
+pub const GATEWAY_BODY_BYTES: usize = 8 * 1024 * 1024;
 
 /// The most an answer to this call may weigh.
 ///
@@ -515,27 +564,22 @@ const MAX_ANSWER_BYTES: usize = 64 * 1024;
 /// an arbitrarily large -- or chunked and endless -- body, once per tick, for as
 /// long as the daemon runs. The read is bounded as it streams rather than after
 /// the fact, because after the fact is too late to be a bound. Copilot on #81.
-async fn read_bounded(url: &str, mut response: reqwest::Response) -> Result<String, RpcError> {
-    let mut body: Vec<u8> = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
+async fn read_bounded(url: &str, response: reqwest::Response) -> Result<String, RpcError> {
+    let body = read_limited(response, MAX_ANSWER_BYTES)
         .await
-        .map_err(|source| RpcError::Transport {
-            url: url.to_owned(),
-            source,
-        })?
-    {
-        if body.len() + chunk.len() > MAX_ANSWER_BYTES {
-            return Err(RpcError::Malformed {
+        .map_err(|error| match error {
+            LimitedRead::Transport(source) => RpcError::Transport {
+                url: url.to_owned(),
+                source,
+            },
+            LimitedRead::TooLarge(limit) => RpcError::Malformed {
                 url: url.to_owned(),
                 detail: format!(
-                    "the answer passed {MAX_ANSWER_BYTES} bytes, which no answer on this \
-                     path needs; it was abandoned rather than buffered"
+                    "the answer passed {limit} bytes, which no answer on this path needs; it \
+                     was abandoned rather than buffered"
                 ),
-            });
-        }
-        body.extend_from_slice(&chunk);
-    }
+            },
+        })?;
 
     String::from_utf8(body).map_err(|error| RpcError::Malformed {
         url: url.to_owned(),

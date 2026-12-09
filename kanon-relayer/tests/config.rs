@@ -60,6 +60,24 @@ fn a_data_service_with_no_gateways_is_refused() {
 }
 
 #[test]
+fn a_gateway_with_a_query_or_a_fragment_is_refused() {
+    // The fetch appends `/data-packages/latest/<service>` to the URL as
+    // written, so `?x=` would carry that path into a query on whatever the
+    // URL names. iftech/qa-audits#432, K-06.
+    for url in [
+        "http://127.0.0.1:8080/admin/reset?x=",
+        "https://oracle-gateway-1.a.redstone.finance#here",
+    ] {
+        let text = valid().replace("https://oracle-gateway-1.a.redstone.finance", url);
+        assert_eq!(
+            RelayerConfig::parse(&text),
+            Err(ConfigError::GatewayUrlNotABase(url.to_owned())),
+            "{url}"
+        );
+    }
+}
+
+#[test]
 fn a_plaintext_gateway_is_refused_but_loopback_is_allowed() {
     let insecure = valid().replace(
         "https://oracle-gateway-1.a.redstone.finance",
@@ -512,5 +530,42 @@ fn a_feeds_own_zero_heartbeat_is_named_even_when_the_poll_is_derived() {
             feed: "ETH".to_owned(),
             error: Box::new(ConfigError::ZeroHeartbeat)
         })
+    );
+}
+
+#[test]
+fn the_endpoints_read_takes_two_fields_and_opens_nothing() {
+    // For the module's dashboard reads: no key file is opened and no other
+    // rule is checked, so a configuration the daemon would refuse for an
+    // unrelated reason still names its endpoints. @diogofriggo on #148.
+    let text = r#"
+[data_service]
+gateways = ["https://a.example", { url = "https://b.example/", api_key_file = "/nonexistent/key" }]
+
+[chain]
+sequencer_url = "http://sequencer.example"
+
+[signer]
+key_file = "/nonexistent/signing.key"
+"#;
+    assert_eq!(
+        RelayerConfig::endpoints(text),
+        Ok(kanon_relayer::Endpoints {
+            sequencer_url: "http://sequencer.example".to_owned(),
+            gateways: vec![
+                "https://a.example".to_owned(),
+                "https://b.example/".to_owned()
+            ],
+        })
+    );
+
+    // A gateway that is not a base URL is still refused: the fetch appends
+    // its path to the URL as written.
+    let query = text.replace("https://a.example", "https://a.example/?x=");
+    assert_eq!(
+        RelayerConfig::endpoints(&query),
+        Err(ConfigError::GatewayUrlNotABase(
+            "https://a.example/?x=".to_owned()
+        ))
     );
 }

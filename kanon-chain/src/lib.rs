@@ -25,10 +25,23 @@ pub mod submit;
 
 pub use gateway_key::{api_key_from_file, authorise, ApiKey, ApiKeyFileError, API_KEY_HEADER};
 pub use rpc::{
-    account_balance, account_data, account_nonces, account_view, client, send_transaction,
-    wire_account, zone_id, RpcError,
+    account_balance, account_data, account_nonces, account_view, client, read_limited,
+    send_transaction, wire_account, zone_id, LimitedRead, RpcError, GATEWAY_BODY_BYTES,
 };
 pub use submit::{key_from_file, KeyFileError};
+
+/// Bytes as lower-case hex, no prefix: [`account_bytes`]' inverse for an
+/// account id, and the one encoder the crates that use this one share.
+#[must_use]
+pub fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut out, byte| {
+            let _ = write!(out, "{byte:02x}");
+            out
+        })
+}
 
 /// An account id, from the hex a caller writes to the 32 bytes the chain uses.
 ///

@@ -52,7 +52,9 @@ pub use kanon_chain::{account_bytes, RpcError};
 /// wrapper rather than the relayer inside it.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub use config::{ConfigError, GatewayEntry, KeyedGateway, RelayerConfig, DEFAULT_DATA_SERVICE};
+pub use config::{
+    ConfigError, Endpoints, GatewayEntry, KeyedGateway, RelayerConfig, DEFAULT_DATA_SERVICE,
+};
 pub use gateway::{
     Answered, FetchError, Gateway, PackageError, Reconstructed, RoundFailed, SignedPackage,
 };
@@ -75,6 +77,14 @@ pub struct RoundOutcome {
     pub due: usize,
     /// Whether the fetch itself failed, so nothing could be assessed.
     pub fetch_failed: bool,
+    /// Due feeds left unsent because no gateway served a round the chain
+    /// would take: none complete, none newer than the published one, or none
+    /// that verifies against the registration and the chain's clock.
+    pub unusable: usize,
+    /// Whether a submission was due and the sequencer answered a zone other
+    /// than `[chain] zone_id`. Nothing can be sent to it, and nothing will
+    /// change that but the configuration: see [`Verdict::EndpointRefused`].
+    pub wrong_zone: bool,
     /// What kind of failure this was, and therefore what to do about it.
     pub verdict: Verdict,
 }
@@ -106,7 +116,11 @@ pub enum Verdict {
     /// The endpoint refused, for a reason no retry can change.
     ///
     /// Permanent about the *configuration*: a wrong URL, a revoked credential, a
-    /// path that no longer exists. This is the one worth stopping for, because
+    /// path that no longer exists -- or a sequencer answering a zone other than
+    /// `[chain] zone_id`, which after a devnet reset it does every round until
+    /// the configuration is updated. Counted a failure and not a skipped feed,
+    /// because a daemon that skipped it reported healthy rounds while
+    /// publishing nothing. @diogofriggo on #149. This is the one worth stopping for, because
     /// stopping is what surfaces it -- and even here not on the first round. See
     /// [`REFUSALS_BEFORE_STOPPING`].
     EndpointRefused,
@@ -152,9 +166,20 @@ impl RoundOutcome {
     /// second line of defence against a future caller that assesses feeds some
     /// other way, but nothing today reaches it -- @diogofriggo on #82 noticed the
     /// comment describing a guard that was doing nothing.
+    ///
+    /// A round whose every due feed was [`Self::unusable`] failed too. It sent
+    /// nothing and published nothing, and counting it good was how a gateway
+    /// stuck on an old round kept the daemon reporting healthy rounds, with no
+    /// back-off, while the feed went stale (iftech/qa-audits#432, K-02).
+    ///
+    /// So did a round whose sequencer answered the wrong zone, for the same
+    /// reason. See [`Self::wrong_zone`].
     #[must_use]
     pub const fn failed(self) -> bool {
-        self.fetch_failed || self.assessed == 0
+        self.fetch_failed
+            || self.assessed == 0
+            || (self.due > 0 && self.unusable >= self.due)
+            || self.wrong_zone
     }
 }
 
@@ -237,11 +262,7 @@ fn candidate_price(
 /// A signer address as an operator compares it against `FEEDS.md`: `0x` and
 /// forty lower-case hex digits.
 fn address_hex(address: &[u8; 20]) -> String {
-    use std::fmt::Write as _;
-    address.iter().fold(String::from("0x"), |mut out, byte| {
-        let _ = write!(out, "{byte:02x}");
-        out
-    })
+    format!("0x{}", chain::hex(address))
 }
 
 /// What is left of the round's budget, or `None` when it is spent.
@@ -308,6 +329,8 @@ enum Unready {
     Nonce,
     /// The zone every signature is bound to.
     Zone,
+    /// The sequencer answered a zone other than the configured one.
+    ZoneMismatch,
 }
 
 impl Unready {
@@ -315,6 +338,7 @@ impl Unready {
         match self {
             Self::Nonce => "no_nonce_this_round",
             Self::Zone => "no_zone_this_round",
+            Self::ZoneMismatch => "zone_mismatch",
         }
     }
 
@@ -325,6 +349,10 @@ impl Unready {
             }
             Self::Zone => {
                 "a submission is due and the chain's zone is unknown, so nothing was signed or sent"
+            }
+            Self::ZoneMismatch => {
+                "a submission is due and the sequencer's zone is not the configured one, so \
+                 nothing was signed or sent"
             }
         }
     }
@@ -371,6 +399,29 @@ struct Due<'a> {
     nonce: u128,
     /// The chain's zone, which the signature is bound to.
     zone: [u8; 32],
+}
+
+/// Why a due feed's round was not sent: the chain would have refused it, and
+/// charged for the refusal. See [`Relayer::usable_round`].
+#[derive(Debug, thiserror::Error)]
+enum UnusableRound {
+    #[error("no round was signed by as many of the roster as the threshold asks")]
+    NoCompleteRound,
+    #[error("the newest complete round ({round_ms}) is not newer than the published one ({published_ms})")]
+    NotNewer { round_ms: u64, published_ms: u64 },
+    #[error("the round does not verify (the chain's code {code}): {detail}")]
+    Unverifiable { code: u32, detail: String },
+}
+
+impl UnusableRound {
+    /// The `reason` field each is logged under, documented in `RELAYER.md`.
+    const fn code(&self) -> &'static str {
+        match self {
+            Self::NoCompleteRound => "no_complete_round",
+            Self::NotNewer { .. } => "round_not_newer",
+            Self::Unverifiable { .. } => "round_unverifiable",
+        }
+    }
 }
 
 /// The fraction of a round's budget the chain phase is guaranteed.
@@ -432,6 +483,8 @@ pub const ROUND_AGE_MS: u64 = 20_000;
 #[derive(Debug)]
 pub struct Relayer {
     config: RelayerConfig,
+    /// `[chain] zone_id`, decoded once: the configuration has validated it.
+    zone: Option<[u8; 32]>,
     /// Each gateway entry's key as the rounds have read it, by its position in
     /// the configuration, for a round whose re-read fails. See
     /// [`Self::round_gateways`].
@@ -519,8 +572,13 @@ impl KeyRead {
 impl Relayer {
     /// Takes a validated configuration.
     #[must_use]
-    pub const fn new(config: RelayerConfig) -> Self {
+    pub fn new(config: RelayerConfig) -> Self {
         Self {
+            zone: config
+                .chain
+                .zone_id
+                .as_deref()
+                .and_then(kanon_chain::account_bytes),
             config,
             keys: std::sync::Mutex::new(Vec::new()),
         }
@@ -771,424 +829,546 @@ impl Relayer {
         // many other gateways refused permanently.
         let mut unparseable = false;
 
-        let (winner, reconstructed) = loop {
-            if remaining.is_empty() {
-                // `DataUnusable` at worst, never `EndpointRefused`. Everything
-                // reaching here is about what the gateways *served*, not about
-                // whether they can be reached, so none of it is evidence that the
-                // configuration is wrong -- and the daemon must not exit over it.
-                //
-                // Weather still wins where anything could clear: an empty list of
-                // reasons is a feed simply not served this minute, and a body that
-                // would not parse may be a truncated response as easily as a
-                // changed API. `unparseable` is tracked separately for that, which
-                // is what makes the exemption hold however many *other* gateways
-                // recorded a permanent reason -- @diogofriggo on #82 caught the
-                // comment claiming it while the expression did not.
-                let verdict = if refusals.is_empty()
-                    || unparseable
-                    || refusals.iter().any(|reason| reason.is_transient())
-                {
-                    Verdict::Weather
-                } else {
-                    Verdict::DataUnusable
-                };
-                tracing::error!(
-                    reason = "no_gateway_served_a_usable_body",
-                    verdict = verdict.code(),
-                    refusals = refusals.len(),
-                    unparseable,
-                    "every gateway either failed or served something unreadable"
-                );
-                return RoundOutcome {
-                    fetch_failed: true,
-                    verdict,
-                    ..RoundOutcome::default()
-                };
-            }
+        // Carried across passes: what the round did, and the signer, whose
+        // nonce advances with each submission.
+        let mut outcome = RoundOutcome::default();
+        let mut signing = Signing::Unknown;
 
-            let left = gateway_deadline.saturating_duration_since(tokio::time::Instant::now());
-            if left.is_zero() {
-                // Weather, and deliberately: the round ran out of time, which
-                // says nothing about whether the gateways still standing are
-                // healthy. The back-off is the response.
-                tracing::error!(
-                    reason = "round_deadline_exhausted",
-                    untried = remaining.len(),
-                    "the round spent its whole timeout before any gateway served \
-                     something usable"
-                );
-                return RoundOutcome {
-                    fetch_failed: true,
-                    verdict: Verdict::Weather,
-                    ..RoundOutcome::default()
-                };
-            }
+        // A second pass, and more, is for the feeds whose round the winning
+        // gateway served unusable: see `unusable` below. `None` on the first.
+        let mut retry_only: Option<Vec<String>> = None;
+        let mut unusable: Vec<String> = Vec::new();
+        // The program and the chain's clock, read on the first pass that gets
+        // that far and kept for the others: a retry pass is for a gateway's
+        // round, and re-reading the clock spent the chain phase's budget on
+        // exactly the rounds already short of it. @diogofriggo on #147.
+        let mut chain_now = None;
 
-            let answered = match gateway::fetch_first_success(
-                client,
-                &remaining,
-                &self.config.data_service.name,
-                left,
-            )
-            .await
-            {
-                Ok(answered) => answered,
-                Err(round) => {
-                    // The one path that can reach `EndpointRefused`: nothing
-                    // answered usefully and the reasons are about the endpoints
-                    // themselves -- a wrong URL, a revoked credential, a path
-                    // that is gone. Even here it takes several consecutive rounds
-                    // to stop the daemon; see `REFUSALS_BEFORE_STOPPING`.
+        'pass: loop {
+            let first_pass = retry_only.is_none();
+            let (winner, winner_from, reconstructed) = loop {
+                if remaining.is_empty() {
+                    // `DataUnusable` at worst, never `EndpointRefused`. Everything
+                    // reaching here is about what the gateways *served*, not about
+                    // whether they can be reached, so none of it is evidence that the
+                    // configuration is wrong -- and the daemon must not exit over it.
                     //
-                    // What the round already learned is consulted first, and that
-                    // is the correction @diogofriggo brought on #82 with a repro.
-                    // The `unparseable` flag was written so the benefit of the
-                    // doubt would compose, and it reached only the other exit:
-                    // this arm decided from `round.failures` alone, so one
-                    // gateway serving an unreadable body and another returning
-                    // 403 -- a WAF's interstitial on one host and its refusal on
-                    // the other, which is *one* event -- read as a wrong URL and
-                    // ended the run.
-                    //
-                    // Stated generally, because the flag was the narrow case of
-                    // it: a gateway that was reached and served bytes this round
-                    // is evidence that the endpoints are reachable, whatever was
-                    // wrong with the bytes, and a later pass failing at the fetch
-                    // level does not retract that evidence. `refusals` is
-                    // non-empty only after a body parsed, so it carries the same
-                    // proof.
-                    let verdict = if unparseable
-                        || !refusals.is_empty()
-                        || round
-                            .failures
-                            .iter()
-                            .any(|error| reject::Reason::from(error).is_transient())
+                    // Weather still wins where anything could clear: an empty list of
+                    // reasons is a feed simply not served this minute, and a body that
+                    // would not parse may be a truncated response as easily as a
+                    // changed API. `unparseable` is tracked separately for that, which
+                    // is what makes the exemption hold however many *other* gateways
+                    // recorded a permanent reason -- @diogofriggo on #82 caught the
+                    // comment claiming it while the expression did not.
+                    let verdict = if refusals.is_empty()
+                        || unparseable
+                        || refusals.iter().any(|reason| reason.is_transient())
                     {
                         Verdict::Weather
                     } else {
-                        Verdict::EndpointRefused
+                        Verdict::DataUnusable
                     };
-                    reject::log_fetch_failures(&round);
+                    tracing::error!(
+                        reason = "no_gateway_served_a_usable_body",
+                        verdict = verdict.code(),
+                        refusals = refusals.len(),
+                        unparseable,
+                        "every gateway either failed or served something unreadable"
+                    );
+                    if !first_pass {
+                        break 'pass;
+                    }
                     return RoundOutcome {
                         fetch_failed: true,
                         verdict,
                         ..RoundOutcome::default()
                     };
                 }
-            };
 
-            match gateway::parse_latest(
-                &answered.body,
-                |feed_id| self.config.feeds.iter().any(|feed| feed.id == feed_id),
-                |feed_id| self.config.decimals_for(feed_id),
-            ) {
-                Ok(reconstructed) => {
-                    // A body that parses but carries no usable package for any
-                    // configured feed is as useless as one that does not parse,
-                    // and disqualifies its gateway the same way. Otherwise a
-                    // gateway whose packages all fail reconstruction wins the
-                    // race, cancels the healthy ones, and fails the round alone.
-                    // Copilot on #82.
-                    if self
-                        .config
-                        .feeds
-                        .iter()
-                        .any(|feed| reconstructed.kept.contains_key(&feed.id))
-                    {
-                        break (answered.gateway, reconstructed);
-                    }
-                    tracing::warn!(
-                        gateway = %answered.gateway,
-                        reason = "gateway_served_no_usable_feed",
-                        rejected = reconstructed.rejected.len(),
-                        "the gateway served nothing usable for any configured feed; trying the others"
+                let left = gateway_deadline.saturating_duration_since(tokio::time::Instant::now());
+                if left.is_zero() {
+                    // Weather, and deliberately: the round ran out of time, which
+                    // says nothing about whether the gateways still standing are
+                    // healthy. The back-off is the response.
+                    tracing::error!(
+                        reason = "round_deadline_exhausted",
+                        untried = remaining.len(),
+                        "the round spent its whole timeout before any gateway served \
+                     something usable"
                     );
-                    reject::log_rejections(&answered.gateway, &reconstructed.rejected);
-                    refusals.extend(
-                        reconstructed
-                            .rejected
+                    if !first_pass {
+                        break 'pass;
+                    }
+                    return RoundOutcome {
+                        fetch_failed: true,
+                        verdict: Verdict::Weather,
+                        ..RoundOutcome::default()
+                    };
+                }
+
+                let answered = match gateway::fetch_first_success(
+                    client,
+                    &remaining,
+                    &self.config.data_service.name,
+                    left,
+                )
+                .await
+                {
+                    Ok(answered) => answered,
+                    Err(round) => {
+                        // The one path that can reach `EndpointRefused`: nothing
+                        // answered usefully and the reasons are about the endpoints
+                        // themselves -- a wrong URL, a revoked credential, a path
+                        // that is gone. Even here it takes several consecutive rounds
+                        // to stop the daemon; see `REFUSALS_BEFORE_STOPPING`.
+                        //
+                        // What the round already learned is consulted first, and that
+                        // is the correction @diogofriggo brought on #82 with a repro.
+                        // The `unparseable` flag was written so the benefit of the
+                        // doubt would compose, and it reached only the other exit:
+                        // this arm decided from `round.failures` alone, so one
+                        // gateway serving an unreadable body and another returning
+                        // 403 -- a WAF's interstitial on one host and its refusal on
+                        // the other, which is *one* event -- read as a wrong URL and
+                        // ended the run.
+                        //
+                        // Stated generally, because the flag was the narrow case of
+                        // it: a gateway that was reached and served bytes this round
+                        // is evidence that the endpoints are reachable, whatever was
+                        // wrong with the bytes, and a later pass failing at the fetch
+                        // level does not retract that evidence. `refusals` is
+                        // non-empty only after a body parsed, so it carries the same
+                        // proof.
+                        let verdict = if unparseable
+                            || !refusals.is_empty()
+                            || round
+                                .failures
+                                .iter()
+                                .any(|error| reject::Reason::from(error).is_transient())
+                        {
+                            Verdict::Weather
+                        } else {
+                            Verdict::EndpointRefused
+                        };
+                        reject::log_fetch_failures(&round);
+                        if !first_pass {
+                            break 'pass;
+                        }
+                        return RoundOutcome {
+                            fetch_failed: true,
+                            verdict,
+                            ..RoundOutcome::default()
+                        };
+                    }
+                };
+
+                match gateway::parse_latest(
+                    &answered.body,
+                    |feed_id| self.config.feeds.iter().any(|feed| feed.id == feed_id),
+                    |feed_id| self.config.decimals_for(feed_id),
+                ) {
+                    Ok(reconstructed) => {
+                        // A body that parses but carries no usable package for any
+                        // configured feed is as useless as one that does not parse,
+                        // and disqualifies its gateway the same way. Otherwise a
+                        // gateway whose packages all fail reconstruction wins the
+                        // race, cancels the healthy ones, and fails the round alone.
+                        // Copilot on #82.
+                        if self
+                            .config
+                            .feeds
                             .iter()
-                            .map(|(_, error)| reject::Reason::from(error)),
-                    );
-                    remaining.retain(|gateway| *gateway != answered.from);
-                }
-                Err(error) => {
-                    tracing::warn!(
-                        gateway = %answered.gateway,
-                        reason = "gateway_body_malformed",
-                        detail = %error,
-                        "the gateway's response was not the documented shape; trying the others"
-                    );
-                    // Recorded, not merely omitted. Leaving it out of `refusals`
-                    // kept the round transient only while nothing *else* had
-                    // recorded a reason -- and the loop exists to visit several
-                    // gateways, so one truncated body plus one gateway serving
-                    // permanently-bad packages read as permanent. A truncated
-                    // response must not become permanent because a different
-                    // gateway was independently broken. @diogofriggo on #82.
-                    unparseable = true;
-                    remaining.retain(|gateway| *gateway != answered.from);
-                }
-            }
-        };
-
-        reject::log_rejections(&winner, &reconstructed.rejected);
-
-        let mut outcome = RoundOutcome::default();
-
-        // Everything the per-feed decision needs, read once for the round rather
-        // than once per feed: the program the accounts derive from, and the
-        // chain's own time. A round that cannot establish either assesses its
-        // feeds and decides none of them, which is honest -- and `assessed`
-        // still counts, so this is not mistaken for a round that fetched nothing.
-        let Some(program) = submit::program_id(&self.config.chain.program_id) else {
-            tracing::error!(
-                reason = "program_id_malformed",
-                "the configured program id is not 32 bytes of hex, so no account derives"
-            );
-            return outcome;
-        };
-        let Some(now_ms) = self.chain_now_ms(client, round_deadline).await else {
-            // A failed round rather than a successful one that decided nothing,
-            // and `assessed` deliberately stays zero. The packages reconstructed,
-            // but nothing was *assessed*: without the chain's time there is no
-            // heartbeat to compare against, so no feed got a decision. Counting
-            // it as a good round would clear an outage streak on a round that
-            // produced no price -- the same masquerade `RoundOutcome::failed`
-            // exists to refuse.
-            return outcome;
-        };
-
-        // One nonce read for the whole round, incremented locally as submissions
-        // are accepted. Read per feed, two feeds due in the same round collide:
-        // the first transaction is only in the mempool when the second read
-        // happens, so unless `getAccountsNonces` counts pending transactions the
-        // second reuses the nonce and the block builder drops it -- invisibly,
-        // because `Ok` from `sendTransaction` means queued rather than executed.
-        // Incrementing locally sidesteps the question of which way the sequencer
-        // behaves rather than betting on it. @diogofriggo on #84.
-        //
-        // It also takes two of the three per-feed round trips out of the round,
-        // which is half of why the round was no longer bounded by anything
-        // validation checks.
-        //
-        // `Unknown` until a feed is actually due: see [`Signing`].
-        let mut signing = Signing::Unknown;
-        for feed in &self.config.feeds {
-            let Some(packages) = reconstructed.kept.get(&feed.id) else {
-                tracing::warn!(
-                    feed = %feed.id,
-                    reason = "feed_not_served",
-                    "the gateway served no usable package for a configured feed"
-                );
-                continue;
-            };
-            outcome.assessed = outcome.assessed.saturating_add(1);
-
-            // `validate()` refuses an id past 32 bytes, so this cannot be
-            // `None` through `RelayerConfig::parse` -- logged and skipped rather
-            // than truncated, because `RelayerConfig`'s fields are public and a
-            // caller can assemble one that never went through validation. The
-            // copy that used to live here truncated silently, which would derive
-            // a different account and publish this feed's price onto it.
-            let Some(feed_id) = kanon_chain::padded_feed_id(&feed.id) else {
-                tracing::error!(
-                    feed = %feed.id,
-                    reason = "feed_id_too_long",
-                    "the feed id is longer than the 32 bytes it is padded into on chain"
-                );
-                continue;
-            };
-            let decimals = self.config.decimals_for(&feed.id);
-            let Some(candidate) = candidate_price(packages, &feed.id, decimals) else {
-                tracing::warn!(
-                    feed = %feed.id,
-                    reason = "no_candidate_price",
-                    "the packages carried no value for this feed that converts to a price"
-                );
-                continue;
-            };
-
-            // The decision the round used to fake. Copilot caught the previous
-            // version calling `decide` with a zero candidate, no published price
-            // and a zero clock, so every feed came back `FirstPublication`
-            // whatever the packages said. Both reads are real now.
-            //
-            // A read that *fails* skips the feed rather than deciding without it.
-            // `decide` maps a missing published price to `FirstPublication`, so
-            // treating an unreadable account as "nothing published" turns a
-            // sequencer wobble into a submission per feed per poll.
-            // @diogofriggo on #84.
-            let published = match self
-                .published(client, program, &feed_id, round_deadline)
-                .await
-            {
-                Ok(published) => published,
-                Err(error) => {
-                    tracing::warn!(
-                        feed = %feed.id,
-                        reason = error.code(),
-                        detail = %error,
-                        "the price account could not be read, so this feed is not decided \
-                         this round"
-                    );
-                    continue;
-                }
-            };
-            let decision = triggers::Triggers::for_feed(&self.config, feed)
-                .decide(published, candidate, now_ms);
-
-            if !decision.submits() {
-                tracing::info!(
-                    feed = %feed.id,
-                    decision = decision.code(),
-                    "holding"
-                );
-                continue;
-            }
-            outcome.due = outcome.due.saturating_add(1);
-
-            // The first feed that is due pays for the signer; the rest of the
-            // round reuses it.
-            if signing == Signing::Unknown {
-                signing = self.establish_signer(client, round_deadline).await;
-            }
-
-            // Three outcomes rather than two, and the distinction is the
-            // operator's: "no signer" is the configured default and "no nonce" is
-            // a sequencer they should go and look at. Collapsing them reported a
-            // fault for the ordinary case, which a test caught.
-            let (key, next, zone) = match signing {
-                Signing::Ready { key, nonce, zone } => (key, nonce, zone),
-                Signing::NotConfigured => {
-                    // No submission follows, but a heartbeat that outlasts
-                    // the feed's window is worth saying before submission is
-                    // switched on: observe mode is how a configuration gets
-                    // checked. One read, once per heartbeat per feed.
-                    // @diogofriggo on #108.
-                    if let Ok(registration) = self
-                        .registration(client, program, &feed_id, round_deadline)
-                        .await
-                    {
-                        self.check_window(feed, &registration);
+                            .any(|feed| reconstructed.kept.contains_key(&feed.id))
+                        {
+                            break (answered.gateway, answered.from, reconstructed);
+                        }
+                        tracing::warn!(
+                            gateway = %answered.gateway,
+                            reason = "gateway_served_no_usable_feed",
+                            rejected = reconstructed.rejected.len(),
+                            "the gateway served nothing usable for any configured feed; trying the others"
+                        );
+                        reject::log_rejections(&answered.gateway, &reconstructed.rejected);
+                        refusals.extend(
+                            reconstructed
+                                .rejected
+                                .iter()
+                                .map(|(_, error)| reject::Reason::from(error)),
+                        );
+                        remaining.retain(|gateway| *gateway != answered.from);
                     }
-                    tracing::info!(
-                        feed = %feed.id,
-                        decision = decision.code(),
-                        packages = packages.len(),
-                        reason = "no_signer_configured",
-                        "a submission is due and no [signer] is configured, so nothing was sent"
-                    );
-                    continue;
-                }
-                Signing::Unavailable(unready) => {
-                    tracing::warn!(
-                        feed = %feed.id,
-                        decision = decision.code(),
-                        reason = unready.code(),
-                        "{}",
-                        unready.message()
-                    );
-                    continue;
-                }
-                // Just established above, so this cannot be reached; `continue`
-                // rather than `unreachable!` because a daemon that panics stops
-                // publishing prices and a daemon that skips a feed does not.
-                Signing::Unknown => continue,
-            };
-
-            // The registration, read only once a submission is both due and
-            // signable: most rounds hold, and this is a round trip. A paused or
-            // retired feed is skipped here rather than sent, because the
-            // program would refuse it and v0.3 charges for a refused one.
-            let registration = match self
-                .registration(client, program, &feed_id, round_deadline)
-                .await
-            {
-                Ok(registration) if registration.paused => {
-                    tracing::info!(
-                        feed = %feed.id,
-                        decision = decision.code(),
-                        reason = "feed_paused",
-                        "a submission is due and the feed is paused, so nothing was sent"
-                    );
-                    continue;
-                }
-                Ok(registration) => registration,
-                Err(reason) => {
-                    tracing::warn!(
-                        feed = %feed.id,
-                        decision = decision.code(),
-                        reason,
-                        "a submission is due and the feed's registration could not be read, \
-                         so nothing was sent"
-                    );
-                    continue;
+                    Err(error) => {
+                        tracing::warn!(
+                            gateway = %answered.gateway,
+                            reason = "gateway_body_malformed",
+                            detail = %error,
+                            "the gateway's response was not the documented shape; trying the others"
+                        );
+                        // Recorded, not merely omitted. Leaving it out of `refusals`
+                        // kept the round transient only while nothing *else* had
+                        // recorded a reason -- and the loop exists to visit several
+                        // gateways, so one truncated body plus one gateway serving
+                        // permanently-bad packages read as permanent. A truncated
+                        // response must not become permanent because a different
+                        // gateway was independently broken. @diogofriggo on #82.
+                        unparseable = true;
+                        remaining.retain(|gateway| *gateway != answered.from);
+                    }
                 }
             };
 
-            self.check_window(feed, &registration);
+            reject::log_rejections(&winner, &reconstructed.rejected);
 
-            // Only the roster's packages are sent. The program refuses a whole
-            // payload over one stranger, and v0.3 charges for the refusal, so a
-            // signer RedStone adds would otherwise cost a refusal every round.
-            // Each stranger is named, because a signer the gateway serves and
-            // the roster lacks is a divergence an operator acts on.
+            // Everything the per-feed decision needs, read once for the round rather
+            // than once per feed: the program the accounts derive from, and the
+            // chain's own time. A round that cannot establish either assesses its
+            // feeds and decides none of them, which is honest -- and `assessed`
+            // still counts, so this is not mistaken for a round that fetched nothing.
+            if chain_now.is_none() {
+                let Some(program) = submit::program_id(&self.config.chain.program_id) else {
+                    tracing::error!(
+                        reason = "program_id_malformed",
+                        "the configured program id is not 32 bytes of hex, so no account derives"
+                    );
+                    return outcome;
+                };
+                let Some((now_ms, clock_data)) = self.chain_clock(client, round_deadline).await
+                else {
+                    // A failed round rather than a successful one that decided nothing,
+                    // and `assessed` deliberately stays zero. The packages reconstructed,
+                    // but nothing was *assessed*: without the chain's time there is no
+                    // heartbeat to compare against, so no feed got a decision. Counting
+                    // it as a good round would clear an outage streak on a round that
+                    // produced no price -- the same masquerade `RoundOutcome::failed`
+                    // exists to refuse.
+                    return outcome;
+                };
+                chain_now = Some((program, now_ms, clock_data));
+            }
+            let Some((program, now_ms, clock_data)) = chain_now.clone() else {
+                return outcome;
+            };
+
+            // One nonce read for the whole round, incremented locally as submissions
+            // are accepted. Read per feed, two feeds due in the same round collide:
+            // the first transaction is only in the mempool when the second read
+            // happens, so unless `getAccountsNonces` counts pending transactions the
+            // second reuses the nonce and the block builder drops it -- invisibly,
+            // because `Ok` from `sendTransaction` means queued rather than executed.
+            // Incrementing locally sidesteps the question of which way the sequencer
+            // behaves rather than betting on it. @diogofriggo on #84.
             //
-            // The candidate price above was taken over every package served,
-            // because the registration is read only once a feed is due, and
-            // reading it every poll is the cost this skip exists to avoid. What
-            // is published is the roster's median. The two can differ in a
-            // direction that matters: a move confined to the roster's signers
-            // can leave the all-signers median inside `deviation_bps`, so the
-            // deviation trigger stays quiet and the move waits for the
-            // heartbeat. A muted trigger, never a wrong price, and only while
-            // the gateway serves strangers -- which the warning below says.
-            // @diogofriggo on #110.
-            let on_roster = gateway::on_roster(packages, &registration.signers);
-            for stranger in &on_roster.strangers {
-                tracing::warn!(
-                    feed = %feed.id,
-                    signer = %address_hex(stranger),
-                    reason = "package_from_unregistered_signer",
-                    "the gateway served a package from a signer the feed's roster does not \
-                     hold; it is left out of the submission"
-                );
-            }
-            if on_roster.signers() < usize::from(registration.threshold) {
-                tracing::warn!(
-                    feed = %feed.id,
-                    decision = decision.code(),
-                    signers = on_roster.signers(),
-                    threshold = registration.threshold,
-                    reason = "roster_short_of_threshold",
-                    "a submission is due and too few of the roster's signers were served \
-                     to reach the threshold, so nothing was sent"
-                );
-                continue;
-            }
+            // It also takes two of the three per-feed round trips out of the round,
+            // which is half of why the round was no longer bounded by anything
+            // validation checks.
+            //
+            // `Unknown` until a feed is actually due: see [`Signing`].
+            for feed in self.config.feeds.iter().filter(|feed| {
+                retry_only
+                    .as_ref()
+                    .is_none_or(|only| only.contains(&feed.id))
+            }) {
+                // Marked again below only for what this gateway served: a feed
+                // skipped for the sequencer's sake (a price or registration it
+                // could not read) is no reason to drop another gateway.
+                // @diogofriggo on #147.
+                unusable.retain(|id| *id != feed.id);
+                let Some(packages) = reconstructed.kept.get(&feed.id) else {
+                    tracing::warn!(
+                        feed = %feed.id,
+                        reason = "feed_not_served",
+                        "the gateway served no usable package for a configured feed"
+                    );
+                    // On a retry pass this gateway was asked for the feed and
+                    // did not serve it, which is the gateway's.
+                    if !first_pass {
+                        unusable.push(feed.id.clone());
+                    }
+                    continue;
+                };
+                // Counted once: a later pass re-assesses a feed the first counted.
+                if first_pass {
+                    outcome.assessed = outcome.assessed.saturating_add(1);
+                }
 
-            let due = Due {
-                feed: &feed.id,
-                registration,
-                packages: &on_roster.kept,
-                decision,
-                key,
-                nonce: next,
-                zone,
-            };
-            if self.submit(client, program, &due, round_deadline).await {
-                // Only a transaction the sequencer took consumes one. A refused
-                // send left the nonce unspent, and skipping it would strand every
-                // later submission in the round behind a gap the chain will not
-                // accept.
-                signing = Signing::Ready {
+                // `validate()` refuses an id past 32 bytes, so this cannot be
+                // `None` through `RelayerConfig::parse` -- logged and skipped rather
+                // than truncated, because `RelayerConfig`'s fields are public and a
+                // caller can assemble one that never went through validation. The
+                // copy that used to live here truncated silently, which would derive
+                // a different account and publish this feed's price onto it.
+                let Some(feed_id) = kanon_chain::padded_feed_id(&feed.id) else {
+                    tracing::error!(
+                        feed = %feed.id,
+                        reason = "feed_id_too_long",
+                        "the feed id is longer than the 32 bytes it is padded into on chain"
+                    );
+                    continue;
+                };
+                let decimals = self.config.decimals_for(&feed.id);
+                let Some(candidate) = candidate_price(packages, &feed.id, decimals) else {
+                    tracing::warn!(
+                        feed = %feed.id,
+                        reason = "no_candidate_price",
+                        "the packages carried no value for this feed that converts to a price"
+                    );
+                    continue;
+                };
+
+                // The decision the round used to fake. Copilot caught the previous
+                // version calling `decide` with a zero candidate, no published price
+                // and a zero clock, so every feed came back `FirstPublication`
+                // whatever the packages said. Both reads are real now.
+                //
+                // A read that *fails* skips the feed rather than deciding without it.
+                // `decide` maps a missing published price to `FirstPublication`, so
+                // treating an unreadable account as "nothing published" turns a
+                // sequencer wobble into a submission per feed per poll.
+                // @diogofriggo on #84.
+                let published = match self
+                    .published(client, program, &feed_id, round_deadline)
+                    .await
+                {
+                    Ok(published) => published,
+                    Err(error) => {
+                        tracing::warn!(
+                            feed = %feed.id,
+                            reason = error.code(),
+                            detail = %error,
+                            "the price account could not be read, so this feed is not decided \
+                             this round"
+                        );
+                        continue;
+                    }
+                };
+                let decision = triggers::Triggers::for_feed(&self.config, feed)
+                    .decide(published, candidate, now_ms);
+
+                if !decision.submits() {
+                    tracing::info!(
+                        feed = %feed.id,
+                        decision = decision.code(),
+                        "holding"
+                    );
+                    continue;
+                }
+                if first_pass {
+                    outcome.due = outcome.due.saturating_add(1);
+                }
+
+                // The first feed that is due pays for the signer; the rest of the
+                // round reuses it.
+                if signing == Signing::Unknown {
+                    signing = self.establish_signer(client, round_deadline).await;
+                }
+
+                // Three outcomes rather than two, and the distinction is the
+                // operator's: "no signer" is the configured default and "no nonce" is
+                // a sequencer they should go and look at. Collapsing them reported a
+                // fault for the ordinary case, which a test caught.
+                let (key, next, zone) = match signing {
+                    Signing::Ready { key, nonce, zone } => (key, nonce, zone),
+                    Signing::NotConfigured => {
+                        // No submission follows, but a heartbeat that outlasts
+                        // the feed's window is worth saying before submission is
+                        // switched on: observe mode is how a configuration gets
+                        // checked. One read, once per heartbeat per feed.
+                        // @diogofriggo on #108.
+                        if let Ok(registration) = self
+                            .registration(client, program, &feed_id, round_deadline)
+                            .await
+                        {
+                            self.check_window(feed, &registration);
+                        }
+                        tracing::info!(
+                            feed = %feed.id,
+                            decision = decision.code(),
+                            packages = packages.len(),
+                            reason = "no_signer_configured",
+                            "a submission is due and no [signer] is configured, so nothing was sent"
+                        );
+                        continue;
+                    }
+                    Signing::Unavailable(unready) => {
+                        outcome.wrong_zone |= matches!(unready, Unready::ZoneMismatch);
+                        tracing::warn!(
+                            feed = %feed.id,
+                            decision = decision.code(),
+                            reason = unready.code(),
+                            "{}",
+                            unready.message()
+                        );
+                        continue;
+                    }
+                    // Just established above, so this cannot be reached; `continue`
+                    // rather than `unreachable!` because a daemon that panics stops
+                    // publishing prices and a daemon that skips a feed does not.
+                    Signing::Unknown => continue,
+                };
+
+                // The registration, read only once a submission is both due and
+                // signable: most rounds hold, and this is a round trip. A paused or
+                // retired feed is skipped here rather than sent, because the
+                // program would refuse it and v0.3 charges for a refused one.
+                let registration = match self
+                    .registration(client, program, &feed_id, round_deadline)
+                    .await
+                {
+                    Ok(registration) if registration.paused => {
+                        tracing::info!(
+                            feed = %feed.id,
+                            decision = decision.code(),
+                            reason = "feed_paused",
+                            "a submission is due and the feed is paused, so nothing was sent"
+                        );
+                        continue;
+                    }
+                    Ok(registration) => registration,
+                    Err(reason) => {
+                        tracing::warn!(
+                            feed = %feed.id,
+                            decision = decision.code(),
+                            reason,
+                            "a submission is due and the feed's registration could not be read, \
+                             so nothing was sent"
+                        );
+                        continue;
+                    }
+                };
+
+                self.check_window(feed, &registration);
+
+                // Only the roster's packages are sent. The program refuses a whole
+                // payload over one stranger, and v0.3 charges for the refusal, so a
+                // signer RedStone adds would otherwise cost a refusal every round.
+                // Each stranger is named, because a signer the gateway serves and
+                // the roster lacks is a divergence an operator acts on.
+                //
+                // The candidate price above was taken over every package served,
+                // because the registration is read only once a feed is due, and
+                // reading it every poll is the cost this skip exists to avoid. What
+                // is published is the roster's median. The two can differ in a
+                // direction that matters: a move confined to the roster's signers
+                // can leave the all-signers median inside `deviation_bps`, so the
+                // deviation trigger stays quiet and the move waits for the
+                // heartbeat. A muted trigger, never a wrong price, and only while
+                // the gateway serves strangers -- which the warning below says.
+                // @diogofriggo on #110.
+                //
+                // Since `usable_round`, rounds too: the candidate spans every
+                // round the gateway served, and what is sent is the newest one
+                // the roster completed. So a stale round served beside the
+                // current one can mute the trigger, or fire it spuriously, as
+                // strangers can; still never a wrong price, and the heartbeat
+                // still bounds it. Narrowing the candidate to the newest round
+                // without the roster would let one package, from anyone, with
+                // a newer timestamp set it alone, which is worse.
+                // @diogofriggo on #147.
+                let on_roster = gateway::on_roster(packages, &registration.signers);
+                for stranger in &on_roster.strangers {
+                    tracing::warn!(
+                        feed = %feed.id,
+                        signer = %address_hex(stranger),
+                        reason = "package_from_unregistered_signer",
+                        "the gateway served a package from a signer the feed's roster does not \
+                         hold; it is left out of the submission"
+                    );
+                }
+                if on_roster.signers() < usize::from(registration.threshold) {
+                    tracing::warn!(
+                        feed = %feed.id,
+                        decision = decision.code(),
+                        signers = on_roster.signers(),
+                        threshold = registration.threshold,
+                        reason = "roster_short_of_threshold",
+                        "a submission is due and too few of the roster's signers were served \
+                         to reach the threshold, so nothing was sent"
+                    );
+                    // A round the chain would refuse, like those `usable_round`
+                    // finds: another gateway may serve the whole of it.
+                    unusable.push(feed.id.clone());
+                    continue;
+                }
+
+                // The round the chain would take, or nothing: checked here, before
+                // signing, as `kanon submit` checks it. Without this the daemon
+                // signed whatever the gateway served -- packages from two rounds
+                // (603), the round already published (703), a round past the
+                // feed's window (reverted and charged its whole limit) -- and sent
+                // it again every poll, each one paid for, while the round counted
+                // as good. iftech/qa-audits#432, K-02, and #346 before it.
+                let round = match self.usable_round(
+                    &on_roster.kept,
+                    &registration,
+                    published,
+                    &clock_data,
+                ) {
+                    Ok(round) => round,
+                    Err(reason) => {
+                        tracing::warn!(
+                            feed = %feed.id,
+                            gateway = %winner,
+                            decision = decision.code(),
+                            reason = reason.code(),
+                            detail = %reason,
+                            "a submission is due and the gateway's round would be refused on chain, \
+                             so nothing was sent"
+                        );
+                        unusable.push(feed.id.clone());
+                        continue;
+                    }
+                };
+
+                let due = Due {
+                    feed: &feed.id,
+                    registration,
+                    packages: &round,
+                    decision,
                     key,
-                    nonce: next.saturating_add(1),
+                    nonce: next,
                     zone,
                 };
+                if self.submit(client, program, &due, round_deadline).await {
+                    // Only a transaction the sequencer took consumes one. A refused
+                    // send left the nonce unspent, and skipping it would strand every
+                    // later submission in the round behind a gap the chain will not
+                    // accept.
+                    signing = Signing::Ready {
+                        key,
+                        nonce: next.saturating_add(1),
+                        zone,
+                    };
+                }
             }
+
+            // One gateway stuck on an old round must not beat healthy ones every
+            // round: it won the race, so without this the others were never asked.
+            // Each pass drops the gateway that served the unusable round and asks
+            // the rest for those feeds alone, within the same deadline, until a
+            // round is usable or no gateway is left. iftech/qa-audits#432, K-02.
+            outcome.unusable = unusable.len();
+            if unusable.is_empty() {
+                break 'pass;
+            }
+            remaining.retain(|gateway| *gateway != winner_from);
+            if remaining.is_empty() {
+                break 'pass;
+            }
+            tracing::warn!(
+                gateway = %winner,
+                reason = "gateway_served_unusable_round",
+                feeds = ?unusable,
+                untried = remaining.len(),
+                "the gateway served a round the chain would refuse; asking the other gateways"
+            );
+            retry_only = Some(unusable.clone());
+        }
+
+        if outcome.due > 0 && outcome.unusable >= outcome.due {
+            outcome.verdict = Verdict::DataUnusable;
+        }
+        if outcome.wrong_zone {
+            outcome.verdict = Verdict::EndpointRefused;
         }
         outcome
     }
@@ -1303,6 +1483,20 @@ impl Relayer {
                 return Signing::Unavailable(Unready::Zone);
             }
         };
+        // A signature is valid on whichever chain its zone names, so a
+        // sequencer answering another chain's zone would be handed signatures
+        // valid there. The configuration's zone, when given, is the check.
+        // QA #432.
+        if let Some(expected) = self.zone.filter(|expected| *expected != zone) {
+            tracing::error!(
+                reason = Unready::ZoneMismatch.code(),
+                served = %chain::hex(&zone),
+                configured = %chain::hex(&expected),
+                "the sequencer answers a zone other than the configured one, so nothing is \
+                 signed for it"
+            );
+            return Signing::Unavailable(Unready::ZoneMismatch);
+        }
 
         match chain::account_nonces(
             client,
@@ -1430,11 +1624,14 @@ impl Relayer {
     /// The host's clock is not this. A price is stale against the chain's time,
     /// and a relayer deciding a heartbeat against its own would drift from the
     /// program that judges it -- ADR 13 is the whole argument.
-    async fn chain_now_ms(
+    ///
+    /// The account's bytes come back too, so a round is verified against the
+    /// clock the program will read (`usable_round`). iftech/qa-audits#432.
+    async fn chain_clock(
         &self,
         client: &reqwest::Client,
         deadline: tokio::time::Instant,
-    ) -> Option<u64> {
+    ) -> Option<(u64, Vec<u8>)> {
         let data = chain::account_data(
             client,
             &self.config.chain.sequencer_url,
@@ -1452,7 +1649,7 @@ impl Relayer {
         .ok()??;
 
         kanon_clock::LezClock::from_account(&kanon_clock::CLOCK_ACCOUNT_ID, &data)
-            .map(|clock| clock.timestamp_ms())
+            .map(|clock| (clock.timestamp_ms(), data))
             .map_err(|error| {
                 tracing::warn!(
                     reason = "clock_account_undecodable",
@@ -1461,6 +1658,62 @@ impl Relayer {
                 );
             })
             .ok()
+    }
+
+    /// The round a due feed's submission should carry, from the roster's
+    /// `kept` packages: the newest round enough of the roster signed, newer
+    /// than what is published, and verified as the program will verify it,
+    /// against the registration and the chain's clock. Why not, otherwise.
+    ///
+    /// `kanon submit` has checked this way since iftech/qa-audits#73; the
+    /// daemon did not, and sent what the chain refused (#432, K-02).
+    fn usable_round(
+        &self,
+        kept: &[gateway::SignedPackage],
+        registration: &aggregator_program::FeedAccount,
+        published: Option<triggers::Published>,
+        clock_data: &[u8],
+    ) -> Result<Vec<gateway::SignedPackage>, UnusableRound> {
+        let round = gateway::newest_round(kept, usize::from(registration.threshold))
+            .ok_or(UnusableRound::NoCompleteRound)?;
+        let round_ms = round.first().map_or(0, |package| package.timestamp_ms);
+        if let Some(published) = published {
+            if round_ms <= published.at_ms {
+                return Err(UnusableRound::NotNewer {
+                    round_ms,
+                    published_ms: published.at_ms,
+                });
+            }
+        }
+        let signers: Vec<verifier_core::SignerAddress> = registration
+            .signers
+            .iter()
+            .copied()
+            .map(verifier_core::SignerAddress)
+            .collect();
+        let checked = kanon_sdk::Feed {
+            feed_id: &registration.feed_id,
+            assets: verifier_core::AssetPair::new(
+                registration.base_asset,
+                registration.quote_asset,
+            ),
+            decimals: registration.decimals,
+            max_age_ms: registration.max_age_ms,
+            signers: &signers,
+            threshold: registration.threshold,
+        };
+        kanon_sdk::pull::verify(
+            &gateway::payload(&round),
+            &checked,
+            &self.config.data_service.name,
+            kanon_sdk::clock_actor().account_id.value(),
+            clock_data,
+        )
+        .map_err(|error| UnusableRound::Unverifiable {
+            code: aggregator_program::SubmitError::Verify(error).code(),
+            detail: error.to_string(),
+        })?;
+        Ok(round)
     }
 
     /// Says so when `feed`'s registered window is shorter than the heartbeat
@@ -1809,9 +2062,10 @@ impl Relayer {
                                 reason = "round_permanently_failing",
                                 refused_in_a_row,
                                 refused_for_ms = millis(refused_for),
-                                "every gateway refused for a reason no retry can clear, \
-                                 for at least a heartbeat and {REFUSALS_BEFORE_STOPPING} \
-                                 rounds running; stopping"
+                                "the endpoints refused, or the sequencer answered a zone \
+                                 other than the configured one, for at least a heartbeat and \
+                                 {REFUSALS_BEFORE_STOPPING} rounds running; no retry clears \
+                                 either, so stopping"
                             );
                             return RunOutcome {
                                 ticks,
