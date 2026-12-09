@@ -1782,6 +1782,7 @@ dependencies = [
  "logos-rust-sdk",
  "serde_json",
  "tokio",
+ "tracing",
  "tracing-subscriber 0.3.23",
  "verifier-core",
 ]

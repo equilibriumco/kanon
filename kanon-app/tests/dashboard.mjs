@@ -18,8 +18,10 @@
 //   nix build .#basecamp-test -L                       (Basecamp, hermetic)
 //   nix build .#test-framework -o result-mcp && node tests/dashboard.mjs   (against a running app)
 import { createServer } from "node:http";
+import { writeFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = process.env.LOGOS_QT_MCP || resolve(here, "../result-mcp");
@@ -68,6 +70,31 @@ const closed = await new Promise((ok) => {
     server.close(() => ok(`http://127.0.0.1:${port}`));
   });
 });
+
+// The module reads only from the sequencer and gateways the operator's relayer
+// configuration names (iftech/qa-audits#432, K-06), from the file
+// KANON_RELAYER_CONFIG names. Set before the app starts, so the module's
+// process inherits it, and rewritten when a test points the app elsewhere:
+// the module reads it on every call.
+process.env.KANON_RELAYER_CONFIG = join(mkdtempSync(join(tmpdir(), "kanon-ui-")), "relayer.toml");
+function operator(sequencerUrl) {
+  writeFileSync(process.env.KANON_RELAYER_CONFIG, `[data_service]
+name = "redstone-primary-prod"
+gateways = ["${gateway}"]
+
+[chain]
+sequencer_url = "${sequencerUrl}"
+program_id = "${chain.program_id}"
+
+[triggers]
+heartbeat_ms = 60000
+deviation_bps = 50
+
+[[feed]]
+id = "BTC"
+`);
+}
+operator(sequencer);
 
 // Every text is on screen. `expectTexts` also finds items that exist and are
 // hidden -- the dry run's three verdict notices are all always there, two of
@@ -197,6 +224,9 @@ test("a dry run of a payload the roster signed would verify", async (app) => {
 });
 
 test("a sequencer that is down is said so, and no price is shown", async (app) => {
+  // The operator's sequencer is the one that is down: an unconfigured one
+  // would be refused before anything is sent, which is not this test.
+  operator(closed);
   await connect(app, closed);
   await app.waitFor(
     async () => expectShown(app, ["The sequencer is not answering", "Unavailable"]),

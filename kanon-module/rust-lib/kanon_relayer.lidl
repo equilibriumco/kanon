@@ -136,13 +136,22 @@ module kanon_relayer {
   ; chain and the aggregator; a plaintext endpoint other than loopback is
   ; refused, as the CLI refuses it.
   ;
-  ; Both reads make requests to hosts the caller names, and the host does not
-  ; limit who the caller is: Logos's inter-module access policy is off by
-  ; default, so any module it has loaded may call these. What they send is fixed
-  ; (`getAccountView` calls; a GET for `data_service`'s latest packages, the id held
-  ; to letters, digits and dashes) and what comes back is decoded, never passed
-  ; on raw. A deployment that wants only the dashboard to reach them names it:
-  ; kanon-app/README.md gives the policy.
+  ; Both reads go only to endpoints the operator's relayer configuration names
+  ; (see validate_config for where it is): `sequencer_url` must be its
+  ; sequencer and `gateway` one of its gateways, compared as URLs, and the
+  ; configuration's own spelling is what is requested. Anything else is refused
+  ; before a request is made. The host does not limit who calls a module, and a
+  ; read that went wherever its caller said gave any loaded module requests to
+  ; any host, with the answer back (iftech/qa-audits#432, K-06). What is sent:
+  ; `getAccountView` calls, and a GET for `data_service`'s latest packages, the
+  ; id held to letters, digits and dashes. What comes back: the decoded fields
+  ; below, a registration only if it holds at most MAX_SIGNERS signers, and on
+  ; failure an error naming the endpoint and why, which may quote the
+  ; sequencer's JSON-RPC error or the HTTP status. Of the configuration the reads
+  ; take only `[chain] sequencer_url` and `[data_service] gateways`, and open no
+  ; key file it names; when it cannot be read, the error says where it is and
+  ; not why, which goes to the log. kanon-app/README.md gives the access policy
+  ; that limits the callers to the dashboard.
   method feed_status(sequencer_url: tstr, program_id: tstr, feed: tstr) -> FeedStatus
 
   ; Fetches the latest signed payload for `feed` from `gateway` and verifies it as

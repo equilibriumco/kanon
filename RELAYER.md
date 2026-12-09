@@ -94,7 +94,9 @@ takes one from a caller. That holds because a Logos host runs each module in a
 process of its own (`kanon-module/host-check.sh` sees one `logos_host` per
 load): the environment the module reads is the operator's, and another module
 cannot set it. A host that loaded modules into one process would share the
-environment, and this would no longer hold. @diogofriggo on #147.
+environment, and this would no longer hold. @diogofriggo on #147. The module's
+reads for the dashboard (`feed_status`, `dry_run`) go only to the sequencer
+and gateways this file names.
 
 ```sh
 nix build ./kanon-module#lgx                       # the package; result/ holds the .lgx

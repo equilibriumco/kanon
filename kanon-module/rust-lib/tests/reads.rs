@@ -298,11 +298,52 @@ fn published_chain(now_ms: u64) -> BTreeMap<[u8; 32], Account> {
     ])
 }
 
-fn status(sequencer: &str) -> serde_json::Value {
-    call(
-        "feed_status",
-        &serde_json::json!([sequencer, program_hex(), FEED]),
+/// A configuration naming `sequencer` and `gateways`, as an operator would
+/// write one. The reads go only to the endpoints it names
+/// (iftech/qa-audits#432, K-06).
+fn operator(sequencer: &str, gateways: &[&str]) -> String {
+    let gateways = if gateways.is_empty() {
+        vec!["\"https://gateway.example\"".to_owned()]
+    } else {
+        gateways.iter().map(|g| format!("\"{g}\"")).collect()
+    };
+    format!(
+        r#"
+[data_service]
+name = "redstone-primary-prod"
+gateways = [{}]
+
+[chain]
+sequencer_url = "{sequencer}"
+program_id = "{}"
+
+[triggers]
+heartbeat_ms = 60000
+deviation_bps = 50
+
+[[feed]]
+id = "{FEED}"
+"#,
+        gateways.join(", "),
+        program_hex(),
     )
+}
+
+/// Runs `read` with `sequencer` and `gateways` as the operator's
+/// configuration, holding the module's one configuration file for it.
+fn as_operator<T>(sequencer: &str, gateways: &[&str], read: impl FnOnce() -> T) -> T {
+    let _one = one_start_at_a_time();
+    operator_config::write(&operator(sequencer, gateways));
+    read()
+}
+
+fn status(sequencer: &str) -> serde_json::Value {
+    as_operator(sequencer, &[], || {
+        call(
+            "feed_status",
+            &serde_json::json!([sequencer, program_hex(), FEED]),
+        )
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -397,13 +438,152 @@ fn a_retired_feed_reads_as_retired_rather_than_as_never_registered() {
 }
 
 #[test]
+fn a_sequencer_the_operator_did_not_configure_is_not_read() {
+    // Any module the host has loaded can call this one, so a read that went
+    // wherever it was told was a request to any host, with the answer back
+    // (iftech/qa-audits#432, K-06). This chain would answer `fresh`.
+    let chain = sequencer(published_chain(SIGNED_AT + 5_000));
+    let configured = sequencer(published_chain(SIGNED_AT + 5_000));
+    let s = as_operator(&configured.url, &[], || {
+        call(
+            "feed_status",
+            &serde_json::json!([chain.url, program_hex(), FEED]),
+        )
+    });
+    assert_eq!(s["verdict"], "unavailable", "{s}");
+    assert_eq!(s["registered"], false, "{s}");
+    assert!(
+        s["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("is not the sequencer")),
+        "{s}"
+    );
+}
+
+#[test]
+fn a_registration_with_more_signers_than_any_feed_holds_is_not_echoed() {
+    // The roster comes back to the caller as hex. A sequencer serving a
+    // registration no aggregator could hold is serving bytes of its own
+    // choosing, so it is refused rather than rendered (iftech/qa-audits#432,
+    // K-06).
+    let crowd: Vec<SigningKey> = (1..=13u8)
+        .map(|i| SigningKey::from_bytes(&[i; 32].into()).expect("a valid scalar"))
+        .collect();
+    let feed_at = aggregator_program::feed_account_id(&AGG, &feed_id());
+    let chain = sequencer(BTreeMap::from([
+        (
+            *feed_at.value(),
+            aggregators(borsh::to_vec(&registration(&crowd, 3)).expect("serialises")),
+        ),
+        (clock_id(), clock_account(SIGNED_AT)),
+    ]));
+    let s = status(&chain.url);
+    assert_eq!(s["verdict"], "unavailable", "{s}");
+    assert_eq!(s["signers"], serde_json::json!([]), "{s}");
+    assert!(
+        s["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("13 signers")),
+        "{s}"
+    );
+}
+
+#[test]
+fn a_dry_run_refuses_a_registration_with_more_signers_than_any_feed_holds() {
+    // As `feed_status` does, so the two reads agree on what a registration
+    // is. @diogofriggo on #148. The gateway is never asked: the registration
+    // is read first.
+    let crowd: Vec<SigningKey> = (1..=13u8)
+        .map(|i| SigningKey::from_bytes(&[i; 32].into()).expect("a valid scalar"))
+        .collect();
+    let feed_at = aggregator_program::feed_account_id(&AGG, &feed_id());
+    let chain = sequencer(BTreeMap::from([
+        (
+            *feed_at.value(),
+            aggregators(borsh::to_vec(&registration(&crowd, 3)).expect("serialises")),
+        ),
+        (clock_id(), clock_account(SIGNED_AT)),
+    ]));
+    let served = gateway::serving(signed_body(&keys()));
+    let d = dry(&chain.url, &served.url);
+    assert_eq!(d["verified"], false, "{d}");
+    assert!(
+        d["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("13 signers")),
+        "{d}"
+    );
+    assert!(served.paths().is_empty(), "{:?}", served.paths());
+}
+
+#[test]
 fn a_plaintext_sequencer_that_is_not_loopback_is_refused_before_anything_is_sent() {
+    // The reads read only the endpoints from the operator's file, not its
+    // other rules, so a plaintext sequencer written there reaches the read's
+    // own transport rule, which refuses it. @diogofriggo on #148.
     let s = status("http://sequencer.example:3040");
     assert_eq!(s["verdict"], "unavailable", "{s}");
     assert!(
         s["error"].as_str().is_some_and(|e| e.contains("plaintext")),
         "{s}"
     );
+}
+
+#[test]
+fn a_plaintext_gateway_that_is_not_loopback_is_refused() {
+    let chain = sequencer(published_chain(SIGNED_AT + 5_000));
+    let d = dry(&chain.url, "http://gateway.example");
+    assert_eq!(d["verified"], false, "{d}");
+    assert!(
+        d["error"].as_str().is_some_and(|e| e.contains("plaintext")),
+        "{d}"
+    );
+}
+
+#[test]
+fn the_reads_need_only_the_endpoints_and_never_open_a_key() {
+    // Every read validated the whole configuration, signing key included:
+    // the key was read off disk on each poll, and a key mid-rotation or a
+    // trigger the daemon would refuse took the dashboard down with it.
+    // @diogofriggo on #148. Here the signing key's file does not exist and
+    // there is nothing else in the file, and the read still answers.
+    let chain = sequencer(published_chain(SIGNED_AT + 5_000));
+    let s = {
+        let _one = one_start_at_a_time();
+        operator_config::write(&format!(
+            "[data_service]\ngateways = [\"https://gateway.example\"]\n\n[chain]\n\
+             sequencer_url = \"{}\"\n\n[signer]\nkey_file = \"/nonexistent/signing.key\"\n",
+            chain.url
+        ));
+        call(
+            "feed_status",
+            &serde_json::json!([chain.url, program_hex(), FEED]),
+        )
+    };
+    assert_eq!(s["verdict"], "fresh", "{s}");
+}
+
+#[test]
+fn a_configuration_that_cannot_be_read_tells_the_caller_where_but_not_why() {
+    // Any module may call the reads, and why a configuration is unhappy can
+    // name files. The caller is told it could not be read and where it is;
+    // the reason goes to the log. @diogofriggo on #148.
+    let s = {
+        let _one = one_start_at_a_time();
+        operator_config::write("[chain]\nsequencer_url = 7 # /secret/signing.key\n");
+        call(
+            "feed_status",
+            &serde_json::json!(["https://sequencer.example", program_hex(), FEED]),
+        )
+    };
+    let error = s["error"].as_str().expect("a reason");
+    assert!(error.contains("could not be read"), "{error}");
+    assert!(
+        error.contains(&operator_config::path().display().to_string()),
+        "{error}"
+    );
+    assert!(!error.contains("secret"), "{error}");
+    assert!(!error.contains("invalid type"), "{error}");
 }
 
 #[test]
@@ -431,10 +611,13 @@ fn the_feed_account_is_the_one_the_aggregator_derives() {
         .local_addr()
         .expect("an address")
         .port();
-    let s = call(
-        "feed_status",
-        &serde_json::json!([format!("http://127.0.0.1:{port}"), hex(&[7; 32]), "BTC"]),
-    );
+    let closed = format!("http://127.0.0.1:{port}");
+    let s = as_operator(&closed, &[], || {
+        call(
+            "feed_status",
+            &serde_json::json!([closed, hex(&[7; 32]), "BTC"]),
+        )
+    });
     let pinned = bs58::encode(hex::decode(BTC_UNDER_7).expect("hex")).into_string();
     assert_eq!(s["verdict"], "unavailable", "{s}");
     assert_eq!(s["feed_account"], pinned, "{s}");
@@ -445,16 +628,18 @@ fn the_feed_account_is_the_one_the_aggregator_derives() {
 // ---------------------------------------------------------------------------
 
 fn dry(sequencer: &str, gateway: &str) -> serde_json::Value {
-    call(
-        "dry_run",
-        &serde_json::json!([
-            sequencer,
-            program_hex(),
-            FEED,
-            gateway,
-            "redstone-primary-prod"
-        ]),
-    )
+    as_operator(sequencer, &[gateway], || {
+        call(
+            "dry_run",
+            &serde_json::json!([
+                sequencer,
+                program_hex(),
+                FEED,
+                gateway,
+                "redstone-primary-prod"
+            ]),
+        )
+    })
 }
 
 #[test]
@@ -494,16 +679,18 @@ fn a_data_service_that_is_not_an_id_is_refused_before_anything_is_sent() {
     // A gateway that records what it is asked: nothing may reach it.
     let chain = sequencer(published_chain(SIGNED_AT + 5_000));
     let served = gateway::serving(signed_body(&keys()));
-    let d = call(
-        "dry_run",
-        &serde_json::json!([
-            chain.url,
-            program_hex(),
-            FEED,
-            served.url,
-            "prod/../other?x=1"
-        ]),
-    );
+    let d = as_operator(&chain.url, &[&served.url], || {
+        call(
+            "dry_run",
+            &serde_json::json!([
+                chain.url,
+                program_hex(),
+                FEED,
+                served.url,
+                "prod/../other?x=1"
+            ]),
+        )
+    });
     assert_eq!(d["verified"], false, "{d}");
     assert!(
         d.get("code").is_none(),
@@ -523,14 +710,65 @@ fn a_data_service_that_is_not_an_id_is_refused_before_anything_is_sent() {
 }
 
 #[test]
-fn a_plaintext_gateway_that_is_not_loopback_is_refused() {
+fn a_gateway_the_operator_did_not_configure_is_not_asked() {
+    // As for the sequencer: a gateway the caller names and the operator did
+    // not is never sent a request (iftech/qa-audits#432, K-06). This one
+    // would serve a payload that verifies.
     let chain = sequencer(published_chain(SIGNED_AT + 5_000));
-    let d = dry(&chain.url, "http://gateway.example");
+    let served = gateway::serving(signed_body(&keys()));
+    let configured = gateway::serving(signed_body(&keys()));
+    let d = as_operator(&chain.url, &[&configured.url], || {
+        call(
+            "dry_run",
+            &serde_json::json!([
+                chain.url,
+                program_hex(),
+                FEED,
+                served.url,
+                "redstone-primary-prod"
+            ]),
+        )
+    });
     assert_eq!(d["verified"], false, "{d}");
     assert!(
-        d["error"].as_str().is_some_and(|e| e.contains("plaintext")),
+        d["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("is not a gateway")),
         "{d}"
     );
+    assert!(
+        served.paths().is_empty(),
+        "the gateway was asked {:?}",
+        served.paths()
+    );
+}
+
+#[test]
+fn a_dry_run_on_the_configured_sequencer_with_an_unconfigured_one_named_is_refused() {
+    // The gateway is the operator's; the sequencer is not. Nothing is read.
+    let chain = sequencer(published_chain(SIGNED_AT + 5_000));
+    let configured = sequencer(published_chain(SIGNED_AT + 5_000));
+    let served = gateway::serving(signed_body(&keys()));
+    let d = as_operator(&configured.url, &[&served.url], || {
+        call(
+            "dry_run",
+            &serde_json::json!([
+                chain.url,
+                program_hex(),
+                FEED,
+                served.url,
+                "redstone-primary-prod"
+            ]),
+        )
+    });
+    assert_eq!(d["verified"], false, "{d}");
+    assert!(
+        d["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("is not the sequencer")),
+        "{d}"
+    );
+    assert!(served.paths().is_empty(), "{:?}", served.paths());
 }
 
 // ---------------------------------------------------------------------------
@@ -632,6 +870,15 @@ fn embedded(name: &str, block: &str) {
     );
 }
 
+/// Replaces `from` with `to` in an answer's `error`.
+fn replace_in_error(answer: &mut serde_json::Value, from: &str, to: &str) {
+    let error = answer["error"]
+        .as_str()
+        .expect("a reason")
+        .replace(from, to);
+    answer["error"] = serde_json::Value::String(error);
+}
+
 /// The clock the UI fixture's chain stands at: the committed RedStone capture's
 /// moment, 2026-08-14 12:29:55 UTC.
 const DASHBOARD_NOW: u64 = 1_786_710_595_000;
@@ -657,6 +904,7 @@ fn the_dashboards_fixtures_are_what_the_module_answers() {
             &serde_json::json!([chain.url, program_hex(), feed]),
         )
     };
+    let _one = one_start_at_a_time();
     let fresh_gateway = gateway::serving(btc_body(DASHBOARD_NOW - 2_000));
     // Ten maxAges old against the chain's clock: refused as stale.
     let stale_gateway = gateway::serving(btc_body(DASHBOARD_NOW - 10 * MAX_AGE_MS));
@@ -677,15 +925,25 @@ fn the_dashboards_fixtures_are_what_the_module_answers() {
             ]),
         )
     };
+    let closed_url = format!("http://127.0.0.1:{closed}");
+    operator_config::write(&operator(
+        &chain.url,
+        &[&fresh_gateway.url, &stale_gateway.url, &closed_url],
+    ));
     let answers = serde_json::json!({
         "fresh": read("BTC"),
         "stale": read("ETH"),
         "unpublished": read("SOL"),
         "unregistered": read("XMR"),
-        "unavailable": status("http://sequencer.example:3040"),
+        // A sequencer the operator did not configure, which is how a
+        // dashboard pointed at the wrong chain reads.
+        "unavailable": call(
+            "feed_status",
+            &serde_json::json!(["https://sequencer.example:3040", program_hex(), FEED]),
+        ),
         "dry_run_verified": run(&fresh_gateway.url),
         "dry_run_refused": run(&stale_gateway.url),
-        "dry_run_unchecked": run(&format!("http://127.0.0.1:{closed}")),
+        "dry_run_unchecked": run(&closed_url),
     });
     // The states are the point, so check them before trusting the file.
     assert_eq!(answers["fresh"]["verdict"], "fresh", "{answers}");
@@ -708,13 +966,19 @@ fn the_dashboards_fixtures_are_what_the_module_answers() {
         answers["dry_run_unchecked"].get("code").is_none(),
         "{answers}"
     );
-    // The loopback ports differ run to run; the fixture must not.
     let mut answers = answers;
-    let unchecked = answers["dry_run_unchecked"]["error"]
-        .as_str()
-        .expect("a reason")
-        .replace(&closed.to_string(), "PORT");
-    answers["dry_run_unchecked"]["error"] = serde_json::Value::String(unchecked);
+    // The loopback ports differ run to run; the fixture must not.
+    replace_in_error(
+        &mut answers["dry_run_unchecked"],
+        &closed.to_string(),
+        "PORT",
+    );
+    // So does the configuration file's name, which holds the process id.
+    replace_in_error(
+        &mut answers["unavailable"],
+        &operator_config::path().display().to_string(),
+        "relayer.toml",
+    );
     fixture("module-answers.json", &answers);
 
     // The chain itself, for the UI test's sequencer: what `getAccountView`

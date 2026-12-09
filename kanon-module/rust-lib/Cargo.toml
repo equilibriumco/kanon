@@ -68,6 +68,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros"] }
 # Where the relayer's structured logs go once it runs inside a host rather than
 # as the daemon, which installs its own subscriber in `main`.
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# And the module's own lines: why a dashboard read could not read the
+# operator's configuration, which is the operator's to see and not the
+# caller's. In the graph already through `kanon-relayer`.
+tracing = "0.1"
 
 [dev-dependencies]
 # `tests/reads.rs` serves a sequencer and a gateway on loopback, and builds what
