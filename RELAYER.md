@@ -85,16 +85,26 @@ Two environment variables, both optional:
 
 The same relayer runs inside a Logos Core host as the `kanon_relayer` module
 (`kanon-module/`), driven by `logosctl` rather than as its own process. The
-configuration is the same TOML, passed as a string.
+configuration is the same TOML, in a file the host's environment names:
+`KANON_RELAYER_CONFIG`, else `$XDG_CONFIG_HOME/kanon/relayer.toml`, else
+`~/.config/kanon/relayer.toml`. `start` and `validate_config` take no
+arguments. A configuration names key files and the hosts keys are sent to, and
+the host does not limit which module may call another, so the module never
+takes one from a caller. That holds because a Logos host runs each module in a
+process of its own (`kanon-module/host-check.sh` sees one `logos_host` per
+load): the environment the module reads is the operator's, and another module
+cannot set it. A host that loaded modules into one process would share the
+environment, and this would no longer hold. @diogofriggo on #147.
 
 ```sh
 nix build ./kanon-module#lgx                       # the package; result/ holds the .lgx
+export KANON_RELAYER_CONFIG=$PWD/relayer.toml      # before the host starts: its modules inherit it
 logosctl daemon start --detach                     # a headless Logos Core host
 logosctl package install --file "$(find result/ -name '*.lgx')" -y
 logosctl module load kanon_relayer
 
-logosctl call kanon_relayer validate_config "str:$(cat relayer.toml)" --json
-logosctl call kanon_relayer start "str:$(cat relayer.toml)" --json
+logosctl call kanon_relayer validate_config --json # answers the path it read
+logosctl call kanon_relayer start --json
 logosctl call kanon_relayer status --json          # running, ticks, last verdict
 logosctl call kanon_relayer stop --json            # status then says stopped: requested
 
@@ -275,7 +285,11 @@ Off unless `[signer]` is configured. See **Submitting, and how to turn it on**.
 | `feed_retired` | A submission was due and the feed was deregistered. | Register it again, or remove it from the configuration. |
 | `feed_account_undecodable` | The aggregator's state on the feed account holds bytes that are not a registration. | Check `program_id`. |
 | `package_from_unregistered_signer` | The gateway served a package for the feed from a signer its roster does not hold, named in `signer`. The package is left out; the rest are sent. | Compare `signer` with `FEEDS.md` and RedStone's roster. A signer RedStone added is a rotation to make (`RUNBOOK.md`, *Rotate a feed's signer set*); one nobody knows is worth asking RedStone about. Left out because the program refuses a whole payload over one package from outside the roster, and LEZ charges for the refusal. |
-| `roster_short_of_threshold` | A submission was due and, once strangers were left out, fewer of the roster's signers were served than the threshold needs, so nothing was sent. | Usually transient: the gateway served a thin round. If it persists, the roster has drifted from RedStone's; see `package_from_unregistered_signer` beside it. |
+| `roster_short_of_threshold` | A submission was due and, once strangers were left out, fewer of the roster's signers were served than the threshold needs, so nothing was sent. | Usually transient: the gateway served a thin round, and the other gateways are asked for the feed in the same round (`gateway_served_unusable_round`). If it persists, the roster has drifted from RedStone's; see `package_from_unregistered_signer` beside it. |
+| `no_complete_round` | A submission was due and no single round was signed by as many of the roster as the threshold needs: the gateway's "latest" mixes rounds, a signer lagging behind. Nothing was sent, since the program refuses packages from two rounds (603). | Usually transient. The other gateways are asked for the feed in the same round (`gateway_served_unusable_round`). |
+| `round_not_newer` | A submission was due and the gateway's newest complete round is no newer than the published one, so the program would refuse it (703). Nothing was sent. | A gateway stuck on an old round, or a cache. The other gateways are asked in the same round; if every one serves the old round, the round fails and backs off. |
+| `round_unverifiable` | A submission was due and the round does not verify against the registration and the chain's clock: most often a round outside the feed's window, which the chain reverts and charges at the whole gas limit. `detail` carries the chain's code. Nothing was sent. | Look at the gateway's freshness and at the feed's `max_age_ms`. The other gateways are asked in the same round. |
+| `gateway_served_unusable_round` | The gateway that won the round served a round the chain would refuse for one or more due feeds (`feeds`). It is dropped for the rest of the round and the other gateways are asked for those feeds. | Nothing, if another gateway serves a usable round. A gateway that does this every round is serving stale data: take it out of `gateways`. |
 
 ### Why a round failed
 
@@ -294,9 +308,10 @@ Off unless `[signer]` is configured. See **Submitting, and how to turn it on**.
 | `gateway_unreachable` | The connection could not be established. |
 | `gateway_timeout` | The gateway accepted the connection and then went quiet. |
 | `gateway_rejected` | A status that means "later": 408 or 429. |
-| `gateway_refused` | A status that does not: 401 and 403 (a key missing or not accepted), and 1xx/3xx. A heartbeat of it on every gateway stops the daemon. |
+| `gateway_refused` | A status that does not: 401 and 403 (a key missing or not accepted), and 1xx/3xx. A redirect is not followed, so a gateway's key never goes to a host nobody configured. A heartbeat of it on every gateway stops the daemon. |
 | `gateway_denied` | Any other 4xx, such as 404. Retried at the back-off and logged as an error; check the URL if it persists. |
 | `fetch_internal` | The fetch task itself did not run to completion. A bug here, not there. |
+| `gateway_oversized` | The answer passed 8 MiB, which no gateway response needs (the live service's is about 1.8 MB), and was abandoned rather than buffered. Retried; if it persists, the URL is not a gateway. |
 
 ### A package the gateway served
 

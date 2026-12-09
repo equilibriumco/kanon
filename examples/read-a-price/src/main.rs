@@ -104,10 +104,18 @@ async fn main() -> Result<(), String> {
     .timeout(TIMEOUT)
     .send()
     .await
-    .map_err(fail)?
-    .text()
-    .await
     .map_err(fail)?;
+    // Bounded, as every gateway read in this repository is: `text()` would
+    // hold whatever the gateway sent.
+    let body = kanon_chain::read_limited(body, kanon_chain::GATEWAY_BODY_BYTES)
+        .await
+        .map_err(|error| match error {
+            kanon_chain::LimitedRead::Transport(error) => fail(error),
+            kanon_chain::LimitedRead::TooLarge(limit) => {
+                format!("the gateway's answer passes {limit} bytes")
+            }
+        })?;
+    let body = String::from_utf8_lossy(&body);
     let served =
         payload::parse_latest(&body, |id| id == feed_name, |_| feed.decimals).map_err(fail)?;
     let packages = served
