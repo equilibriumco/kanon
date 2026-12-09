@@ -410,7 +410,7 @@ async fn after_an_outage_the_daemon_pushes_again() {
     // submission has to work -- a daemon that recovers and then cannot sign
     // clears its streak and leaves the chain untouched. Either failing leaves
     // `submissions()` empty.
-    let chain = fake_sequencer::at(1_800_000_000_000).await;
+    let chain = fake_sequencer::at(1_789_384_825_000).await;
     let gateway = fake_gateway::recovering(2, SERVED).await;
 
     let key = key_file("pushes-again");

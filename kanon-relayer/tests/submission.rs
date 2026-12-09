@@ -81,7 +81,10 @@ fn config(gateway: &str, sequencer: &str, signer: &str) -> String {
 [data_service]
 name = "redstone-primary-prod"
 gateways = ["{gateway}"]
-timeout_ms = 100
+# Room for the round's local verification of each due feed, which a debug
+# build does slowly: at 100 ms the chain phase had 25 ms, and the second feed's
+# reads timed out behind the first's signature recoveries.
+timeout_ms = 300
 
 [chain]
 sequencer_url = "{sequencer}"
@@ -102,6 +105,14 @@ id = "BTC"
     )
 }
 
+/// The chain's time in these tests: five seconds after the round the gateway
+/// capture carries (1789384820000), inside every window the fake registers.
+/// The daemon now verifies a round against the chain's clock before sending
+/// it, as the program will; at the 1800000000000 these tests used to run at,
+/// the capture's round was 123 days old and every send was one the chain
+/// would have reverted and charged (iftech/qa-audits#432, K-02).
+const CHAIN_NOW_MS: u64 = 1_789_384_825_000;
+
 #[tokio::test]
 async fn a_configured_signer_reads_a_nonce_and_then_sends() {
     // The order is the assertion. A submission that sent before reading a nonce
@@ -109,7 +120,7 @@ async fn a_configured_signer_reads_a_nonce_and_then_sends() {
     // nonce silently -- `Ok` from `sendTransaction` means queued, not executed.
     let path = key_file("sends", KEY, 0o600);
     let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
-    let chain = fake_sequencer::at(1_800_000_000_000).await;
+    let chain = fake_sequencer::at(CHAIN_NOW_MS).await;
     let text = config(
         &gateway.url,
         &chain.url,
@@ -166,7 +177,7 @@ async fn two_feeds_due_in_one_round_share_a_single_nonce_read() {
     // after. @diogofriggo on #84.
     let path = key_file("two-feeds", KEY, 0o600);
     let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
-    let chain = fake_sequencer::at(1_800_000_000_000).await;
+    let chain = fake_sequencer::at(CHAIN_NOW_MS).await;
     let text = config(
         &gateway.url,
         &chain.url,
@@ -218,7 +229,7 @@ async fn without_a_signer_a_due_feed_is_decided_and_not_sent() {
     // send still runs, and the daemon says why it stopped there rather than
     // going quiet.
     let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
-    let chain = fake_sequencer::at(1_800_000_000_000).await;
+    let chain = fake_sequencer::at(CHAIN_NOW_MS).await;
     let text = config(&gateway.url, &chain.url, "");
     let relayer = Relayer::new(RelayerConfig::parse(&text).expect("the fixture config is valid"));
 
@@ -250,7 +261,7 @@ async fn a_chain_without_a_zone_is_named_as_that_and_not_as_a_nonce() {
     // #141.
     let path = key_file("nozone", KEY, 0o600);
     let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
-    let chain = fake_sequencer::without_a_zone(1_800_000_000_000).await;
+    let chain = fake_sequencer::without_a_zone(CHAIN_NOW_MS).await;
     let text = config(
         &gateway.url,
         &chain.url,
@@ -290,7 +301,7 @@ async fn a_price_account_that_cannot_be_read_is_not_a_price_that_was_never_publi
     // was what it existed to avoid. @diogofriggo on #84.
     let path = key_file("badread", KEY, 0o600);
     let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
-    let chain = fake_sequencer::refusing_price_reads(1_800_000_000_000).await;
+    let chain = fake_sequencer::refusing_price_reads(CHAIN_NOW_MS).await;
     let text = config(
         &gateway.url,
         &chain.url,
@@ -412,7 +423,7 @@ async fn a_send_answered_without_a_hash_is_not_an_accepted_submission() {
     // rather than move to `n + 1`.
     let path = key_file("no-hash", KEY, 0o600);
     let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
-    let chain = fake_sequencer::answering_sends_without_a_hash(1_800_000_000_000).await;
+    let chain = fake_sequencer::answering_sends_without_a_hash(CHAIN_NOW_MS).await;
     let text = config(
         &gateway.url,
         &chain.url,
@@ -486,7 +497,7 @@ async fn a_gateway_may_not_spend_the_chain_phase_s_share_of_the_round() {
     let path = key_file("phase-split", KEY, 0o600);
     let gateway =
         fake_gateway::fixed(200, SERVED, Duration::from_millis(SPLIT_BUDGET_MS * 9 / 10)).await;
-    let chain = fake_sequencer::at(1_800_000_000_000).await;
+    let chain = fake_sequencer::at(CHAIN_NOW_MS).await;
     let text = config(
         &gateway.url,
         &chain.url,
@@ -534,7 +545,7 @@ async fn a_round_with_nothing_due_establishes_no_signer_at_all() {
     // where none is does not touch the key or the sequencer's nonce endpoint.
     let path = key_file("nothing-due", KEY, 0o600);
     let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
-    let chain = fake_sequencer::holding(1_800_000_000_000, 77_770).await;
+    let chain = fake_sequencer::holding(CHAIN_NOW_MS, 77_770).await;
     let text = config(
         &gateway.url,
         &chain.url,
@@ -580,7 +591,7 @@ async fn a_price_account_that_does_not_decode_is_not_a_price_that_was_never_publ
     // against an account that already holds a price.
     let path = key_file("undecodable", KEY, 0o600);
     let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
-    let chain = fake_sequencer::serving_undecodable_price_accounts(1_800_000_000_000).await;
+    let chain = fake_sequencer::serving_undecodable_price_accounts(CHAIN_NOW_MS).await;
     let text = config(
         &gateway.url,
         &chain.url,
@@ -652,7 +663,7 @@ async fn a_submission_pays_its_fee_and_is_sent_to_the_feed_it_read() {
     // only to size the gas and filter the roster.
     let path = key_file("fees", KEY, 0o600);
     let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
-    let chain = fake_sequencer::at(1_800_000_000_000).await;
+    let chain = fake_sequencer::at(CHAIN_NOW_MS).await;
     let text = config(
         &gateway.url,
         &chain.url,
@@ -721,7 +732,7 @@ async fn without_a_configured_limit_a_submission_declares_what_its_roster_needs(
     // serves the capture's five-signer registration.
     let path = key_file("roster-gas", KEY, 0o600);
     let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
-    let chain = fake_sequencer::at(1_800_000_000_000).await;
+    let chain = fake_sequencer::at(CHAIN_NOW_MS).await;
     let text = config(
         &gateway.url,
         &chain.url,
@@ -752,7 +763,7 @@ async fn a_paused_feed_is_decided_and_not_sent() {
     // the program would refuse (103).
     let path = key_file("paused", KEY, 0o600);
     let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
-    let chain = fake_sequencer::serving_paused_feeds(1_800_000_000_000).await;
+    let chain = fake_sequencer::serving_paused_feeds(CHAIN_NOW_MS).await;
     let text = config(
         &gateway.url,
         &chain.url,
@@ -811,7 +822,7 @@ async fn a_heartbeat_longer_than_the_feeds_window_is_said() {
     // goes: late is better than not at all.
     let path = key_file("window", KEY, 0o600);
     let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
-    let chain = fake_sequencer::serving_feeds_with_window(1_800_000_000_000, 10_000).await;
+    let chain = fake_sequencer::serving_feeds_with_window(CHAIN_NOW_MS, 10_000).await;
     let text = config(
         &gateway.url,
         &chain.url,
@@ -853,7 +864,7 @@ async fn warns_about_window_with(
         0o600,
     );
     let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
-    let chain = fake_sequencer::serving_feeds_with_window(1_800_000_000_000, max_age_ms).await;
+    let chain = fake_sequencer::serving_feeds_with_window(CHAIN_NOW_MS, max_age_ms).await;
     let extra = if signer {
         format!("\n[signer]\nkey_file = \"{}\"\n", path.display())
     } else {
@@ -973,7 +984,7 @@ async fn a_package_from_outside_the_roster_is_left_out_and_named() {
     let capture = capture::Capture::start();
     let path = key_file("stranger", KEY, 0o600);
     let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
-    let chain = fake_sequencer::serving_a_narrower_roster(1_800_000_000_000, 4, 3).await;
+    let chain = fake_sequencer::serving_a_narrower_roster(CHAIN_NOW_MS, 4, 3).await;
     let text = config(
         &gateway.url,
         &chain.url,
@@ -1009,7 +1020,7 @@ async fn a_roster_short_of_its_threshold_once_strangers_are_left_out_sends_nothi
     let capture = capture::Capture::start();
     let path = key_file("short", KEY, 0o600);
     let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
-    let chain = fake_sequencer::serving_a_narrower_roster(1_800_000_000_000, 2, 3).await;
+    let chain = fake_sequencer::serving_a_narrower_roster(CHAIN_NOW_MS, 2, 3).await;
     let text = config(
         &gateway.url,
         &chain.url,
@@ -1027,4 +1038,121 @@ async fn a_roster_short_of_its_threshold_once_strangers_are_left_out_sends_nothi
     let short = capture.reason("roster_short_of_threshold");
     assert_eq!(short.field("signers"), Some("2"), "{short:?}");
     assert_eq!(short.field("threshold"), Some("3"), "{short:?}");
+}
+
+/// The round the gateway capture carries: what a chain that already took it
+/// has published.
+const CAPTURED_ROUND_MS: u64 = 1_789_384_820_000;
+
+/// A relayer with a signer, asking `gateways` in the order given.
+fn signing_relayer(gateways: &[&str], sequencer: &str, name: &str) -> Relayer {
+    let path = key_file(name, KEY, 0o600);
+    let list = gateways
+        .iter()
+        .map(|url| format!("{url:?}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let text = config(
+        gateways[0],
+        sequencer,
+        &format!("\n[signer]\nkey_file = \"{}\"\n", path.display()),
+    )
+    .replace(
+        &format!("gateways = [{:?}]", gateways[0]),
+        &format!("gateways = [{list}]"),
+    );
+    Relayer::new(RelayerConfig::parse(&text).expect("the fixture config is valid"))
+}
+
+#[tokio::test]
+async fn a_round_no_newer_than_the_published_one_is_not_sent() {
+    // The heartbeat is due, and the gateway still serves the round the chain
+    // already holds. The program refuses it (703) after verifying it, and
+    // charges for that; the daemon sent it every poll and counted each round
+    // good. iftech/qa-audits#432, K-02.
+    let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
+    let chain = fake_sequencer::published_at(CHAIN_NOW_MS, CAPTURED_ROUND_MS, 77_000).await;
+    let relayer = signing_relayer(&[&gateway.url], &chain.url, "not-newer");
+    let captured = capture::Capture::start();
+
+    let outcome = relayer
+        .run(async { tokio::time::sleep(Duration::from_secs(1)).await })
+        .await;
+
+    assert!(outcome.stopped_on_request);
+    assert_eq!(
+        chain.submissions().len(),
+        0,
+        "the already-published round was sent"
+    );
+    let said = captured.reason("round_not_newer");
+    assert_eq!(said.field("feed"), Some("BTC"));
+    assert!(
+        outcome.failures > 0,
+        "rounds that sent nothing and published nothing were counted good"
+    );
+}
+
+#[tokio::test]
+async fn a_round_outside_the_feeds_window_is_not_sent() {
+    // The chain's clock 123 days past the capture's round: the window closed
+    // long ago, so the chain reverts the submission after running it and
+    // charges the whole declared limit. iftech/qa-audits#432, K-02 and K-03.
+    let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
+    let chain = fake_sequencer::at(1_800_000_000_000).await;
+    let relayer = signing_relayer(&[&gateway.url], &chain.url, "stale-window");
+    let captured = capture::Capture::start();
+
+    let outcome = relayer
+        .run(async { tokio::time::sleep(Duration::from_millis(300)).await })
+        .await;
+
+    assert!(outcome.stopped_on_request);
+    assert_eq!(chain.submissions().len(), 0, "a stale round was sent");
+    let said = captured.reason("round_unverifiable");
+    assert!(
+        said.field("detail")
+            .is_some_and(|detail| detail.contains("code")),
+        "the refusal should carry the chain's code: {said:?}"
+    );
+    assert!(outcome.failures > 0, "the round was counted good");
+}
+
+#[tokio::test]
+async fn a_gateway_serving_an_unusable_round_does_not_beat_a_healthy_one() {
+    // The first gateway answers at once with a round two of the roster
+    // signed, short of the threshold of three; the second answers 50 ms later
+    // with the whole round. The first won the race and the second was never
+    // asked, so one gateway serving a thin or old round kept the feed from
+    // updating however healthy the others were. iftech/qa-audits#432, K-02.
+    let mut thin: serde_json::Value = serde_json::from_str(SERVED).expect("the capture");
+    thin["BTC"]
+        .as_array_mut()
+        .expect("BTC's packages")
+        .truncate(2);
+    let thin: &'static str = Box::leak(thin.to_string().into_boxed_str());
+    let short = fake_gateway::fixed(200, thin, Duration::ZERO).await;
+    let whole = fake_gateway::fixed(200, SERVED, Duration::from_millis(50)).await;
+    let chain = fake_sequencer::at(CHAIN_NOW_MS).await;
+    let relayer = signing_relayer(&[&short.url, &whole.url], &chain.url, "fallback");
+    let captured = capture::Capture::start();
+
+    let outcome = relayer
+        .run(async { tokio::time::sleep(Duration::from_millis(300)).await })
+        .await;
+
+    assert!(outcome.stopped_on_request);
+    assert_eq!(
+        chain.submissions().len(),
+        1,
+        "the healthy gateway's round should have been sent: {:?}",
+        chain.methods()
+    );
+    let said = captured.reason("gateway_served_unusable_round");
+    assert!(
+        said.field("gateway")
+            .is_some_and(|gateway| gateway.contains(&short.url)),
+        "{said:?}"
+    );
+    assert_eq!(outcome.failures, 0);
 }

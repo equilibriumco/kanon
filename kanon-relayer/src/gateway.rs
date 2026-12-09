@@ -21,8 +21,8 @@
 //! change that is about where code lives.
 
 pub use kanon_sdk::payload::{
-    latest_url, on_roster, parse_latest, payload, OnRoster, PackageError, Reconstructed,
-    SignedPackage,
+    latest_url, newest_round, on_roster, parse_latest, payload, OnRoster, PackageError,
+    Reconstructed, SignedPackage,
 };
 
 pub use kanon_chain::ApiKey;
@@ -125,6 +125,12 @@ pub enum FetchError {
 
     #[error("{gateway}: the fetch did not run to completion: {detail}")]
     TaskFailed { gateway: String, detail: String },
+
+    #[error(
+        "{gateway}: the answer passed {limit} bytes, which no gateway response needs; it was \
+         abandoned rather than buffered"
+    )]
+    TooLarge { gateway: String, limit: usize },
 }
 
 /// Fetches one gateway's `latest` response.
@@ -171,13 +177,24 @@ pub async fn fetch_latest(
         });
     }
 
-    response
-        .text()
+    // Bounded as it streams: `text()` buffered whatever a gateway sent, and a
+    // gateway -- or, through the module's dry run, any host its caller names --
+    // could make the daemon or the Logos host hold as much as it liked for as
+    // long as the timeout allowed. iftech/qa-audits#432, K-05. Lossy, as
+    // `text()` was: a body that is not UTF-8 fails to parse next, and says so.
+    let body = kanon_chain::read_limited(response, kanon_chain::GATEWAY_BODY_BYTES)
         .await
-        .map_err(|source| FetchError::Transport {
-            gateway: gateway.name(),
-            source,
-        })
+        .map_err(|error| match error {
+            kanon_chain::LimitedRead::Transport(source) => FetchError::Transport {
+                gateway: gateway.name(),
+                source,
+            },
+            kanon_chain::LimitedRead::TooLarge(limit) => FetchError::TooLarge {
+                gateway: gateway.name(),
+                limit,
+            },
+        })?;
+    Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
 impl FetchError {
@@ -190,7 +207,8 @@ impl FetchError {
         match self {
             Self::Transport { gateway, .. }
             | Self::Status { gateway, .. }
-            | Self::TaskFailed { gateway, .. } => gateway,
+            | Self::TaskFailed { gateway, .. }
+            | Self::TooLarge { gateway, .. } => gateway,
         }
     }
 }

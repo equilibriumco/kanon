@@ -153,6 +153,13 @@ pub struct Reconstructed {
     pub rejected: Vec<(String, PackageError)>,
 }
 
+/// The most packages [`parse_latest`] reconstructs for one feed: four times
+/// the largest roster a feed may register. A gateway serves one package per
+/// signer per round, and a roster holds at most
+/// [`MAX_SIGNERS`](verifier_core::MAX_SIGNERS), so this is room for every
+/// signer `RedStone` has and several rounds besides.
+pub const MAX_PACKAGES_PER_FEED: usize = 4 * verifier_core::MAX_SIGNERS;
+
 /// Parses a gateway's `latest` response into packages with exact values.
 ///
 /// `decimals_for` resolves the scale **per feed** rather than per service. ADR 17
@@ -199,7 +206,12 @@ pub fn parse_latest(
         if !wanted(&feed_id) {
             continue;
         }
-        for raw in packages {
+        // At most `MAX_PACKAGES_PER_FEED`, the rest ignored: each package
+        // costs up to three signature recoveries, synchronously and outside
+        // the fetch's timeout, so a gateway serving a million under one feed
+        // held a round's thread for as long as that took.
+        // iftech/qa-audits#432, K-05.
+        for raw in packages.into_iter().take(MAX_PACKAGES_PER_FEED) {
             match reconstruct(&feed_id, &raw, &decimals_for, &backend) {
                 Ok(package) => kept.entry(feed_id.clone()).or_default().push(package),
                 Err(error) => rejected.push((feed_id.clone(), error)),
@@ -382,6 +394,37 @@ pub fn on_roster(packages: &[SignedPackage], roster: &[[u8; ADDRESS_BYTES]]) -> 
     OnRoster { kept, strangers }
 }
 
+/// The newest round in `packages` that `threshold` distinct signers signed,
+/// one package per signer, in the order served; `None` if no round reaches it.
+///
+/// The program refuses a payload whose packages carry more than one timestamp
+/// (603, `TimestampMismatch`), and a gateway's "latest" can span two rounds
+/// when a signer lags. Sending everything kept was refused, and charged, every
+/// round the lag lasted (iftech/qa-audits#346, and #432's K-02). A second
+/// package from a signer the round already has is left out: the program
+/// ignores it, and it would only cost cycles.
+#[must_use]
+pub fn newest_round(packages: &[SignedPackage], threshold: usize) -> Option<Vec<SignedPackage>> {
+    let mut stamps: Vec<u64> = packages
+        .iter()
+        .map(|package| package.timestamp_ms)
+        .collect();
+    stamps.sort_unstable_by(|a, b| b.cmp(a));
+    stamps.dedup();
+    stamps.into_iter().find_map(|stamp| {
+        let mut round: Vec<SignedPackage> = Vec::new();
+        for package in packages
+            .iter()
+            .filter(|package| package.timestamp_ms == stamp)
+        {
+            if !round.iter().any(|kept| kept.signer == package.signer) {
+                round.push(package.clone());
+            }
+        }
+        (threshold > 0 && round.len() >= threshold).then_some(round)
+    })
+}
+
 /// Assembles packages into a complete payload: packages, count, empty unsigned
 /// metadata, its size, and the marker.
 ///
@@ -508,6 +551,52 @@ mod tests {
         let on = super::on_roster(&served, &[[1; 20], [2; 20]]);
         assert_eq!(on.kept.len(), 3);
         assert_eq!(on.signers(), 2);
+    }
+
+    #[test]
+    fn no_more_than_the_cap_of_one_feeds_packages_is_opened() {
+        // Each package costs signature recoveries outside the fetch's timeout,
+        // so a gateway serving thousands under one feed held the round.
+        // iftech/qa-audits#432, K-05. These are malformed, so each one opened
+        // is a rejection: the count is how many were looked at.
+        let package = r#"{"timestampMilliseconds":1,"signature":"not base64","signerAddress":"0x00","dataPoints":[{"dataFeedId":"BTC","value":1}]}"#;
+        let body = format!(r#"{{"BTC":[{}]}}"#, vec![package; 1_000].join(","));
+        let parsed = super::parse_latest(&body, |_| true, |_| 8).expect("the shape parses");
+        assert_eq!(parsed.rejected.len(), super::MAX_PACKAGES_PER_FEED);
+        assert_eq!(super::MAX_PACKAGES_PER_FEED, 48);
+    }
+
+    #[test]
+    fn the_newest_round_with_enough_signers_is_taken_whole_and_alone() {
+        // Signer 3 lags a round: 20 has three signers, 30 only one.
+        let served = [
+            signed_by(1, 20),
+            signed_by(2, 20),
+            signed_by(3, 10),
+            signed_by(4, 30),
+            signed_by(3, 20),
+        ];
+        assert_eq!(
+            super::newest_round(&served, 3),
+            Some(vec![signed_by(1, 20), signed_by(2, 20), signed_by(3, 20)])
+        );
+        // With a threshold of one the newest round wins however thin.
+        assert_eq!(
+            super::newest_round(&served, 1),
+            Some(vec![signed_by(4, 30)])
+        );
+        assert_eq!(super::newest_round(&served, 4), None);
+        assert_eq!(super::newest_round(&served, 0), None);
+    }
+
+    #[test]
+    fn a_signer_counts_once_in_a_round() {
+        let served = [signed_by(1, 20), signed_by(1, 20), signed_by(2, 20)];
+        assert_eq!(super::newest_round(&served, 3), None);
+        assert_eq!(
+            super::newest_round(&served, 2),
+            Some(vec![signed_by(1, 20), signed_by(2, 20)])
+        );
     }
 
     #[test]

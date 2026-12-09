@@ -59,6 +59,7 @@ fn assert_inventory_is_complete(reason: Reason) {
         | Reason::GatewayDenied
         | Reason::GatewayTimeout
         | Reason::FetchInternal
+        | Reason::GatewayOversized
         | Reason::PackageSignatureMalformed
         | Reason::PackageSignerMalformed
         | Reason::PackageValueMalformed
@@ -78,19 +79,20 @@ fn the_inventory_covers_every_variant() {
     }
     assert_eq!(
         EVERY_REASON.len(),
-        10,
+        11,
         "a variant was added without extending the inventory"
     );
 }
 
 /// Every variant, so the tests below cannot quietly miss one.
-const EVERY_REASON: [Reason; 10] = [
+const EVERY_REASON: [Reason; 11] = [
     Reason::GatewayUnreachable,
     Reason::GatewayRejected,
     Reason::GatewayRefused,
     Reason::GatewayDenied,
     Reason::GatewayTimeout,
     Reason::FetchInternal,
+    Reason::GatewayOversized,
     Reason::PackageSignatureMalformed,
     Reason::PackageSignerMalformed,
     Reason::PackageValueMalformed,
@@ -111,6 +113,7 @@ fn the_codes_are_stable() {
             "gateway_denied",
             "gateway_timeout",
             "fetch_internal",
+            "gateway_oversized",
             "package_signature_malformed",
             "package_signer_malformed",
             "package_value_malformed",
@@ -184,6 +187,7 @@ fn only_the_gateway_reasons_are_transient() {
                 | Reason::GatewayRejected
                 | Reason::GatewayDenied
                 | Reason::GatewayTimeout
+                | Reason::GatewayOversized
         );
         assert_eq!(
             reason.is_transient(),

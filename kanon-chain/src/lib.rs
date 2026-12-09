@@ -25,8 +25,8 @@ pub mod submit;
 
 pub use gateway_key::{api_key_from_file, authorise, ApiKey, ApiKeyFileError, API_KEY_HEADER};
 pub use rpc::{
-    account_balance, account_data, account_nonces, account_view, client, send_transaction,
-    wire_account, zone_id, RpcError,
+    account_balance, account_data, account_nonces, account_view, client, read_limited,
+    send_transaction, wire_account, zone_id, LimitedRead, RpcError, GATEWAY_BODY_BYTES,
 };
 pub use submit::{key_from_file, KeyFileError};
 

@@ -147,6 +147,12 @@ pub async fn serving_undecodable_price_accounts(now_ms: u64) -> FakeSequencer {
 }
 
 pub async fn holding(now_ms: u64, price: u128) -> FakeSequencer {
+    published_at(now_ms, now_ms, price).await
+}
+
+/// A sequencer whose clock reads `now_ms` and whose price accounts hold
+/// `price`, published from the round stamped `published_ms`.
+pub async fn published_at(now_ms: u64, published_ms: u64, price: u128) -> FakeSequencer {
     use aggregator_program::kanon_idl::{AccountId, OraclePriceAccount};
     use borsh::BorshSerialize as _;
 
@@ -157,7 +163,7 @@ pub async fn holding(now_ms: u64, price: u128) -> FakeSequencer {
         base_asset: AccountId::new([0; 32]),
         quote_asset: AccountId::new([0; 32]),
         price: price << 64,
-        timestamp: now_ms,
+        timestamp: published_ms,
         source_id: AccountId::new([0; 32]),
         confidence_interval: 0,
     };

@@ -269,3 +269,64 @@ fn no_debug_print_carries_the_key() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_redirect_is_not_followed_so_the_key_goes_nowhere_else() {
+    // `reqwest` follows up to ten redirects by default and strips
+    // `Authorization` on a hop to another host, not `x-api-key`: a gateway's
+    // 302 sent the key to a host nobody configured, and the transport rule was
+    // never applied to the hop. iftech/qa-audits#432, K-04. The client every
+    // fetch uses follows none, so the 302 is the answer.
+    let elsewhere = fake_gateway::requiring_key(KEY, "{}").await;
+    let redirecting = fake_gateway::redirecting_to(format!("{}/stolen", elsewhere.url)).await;
+    let path = key_file("redirect.key", KEY, 0o600);
+    let text = config(&format!(
+        r#"{{ url = "https://gw.example", api_key_file = "{path}" }}"#
+    ));
+    let mut gateway = RelayerConfig::parse(&text)
+        .unwrap()
+        .gateways()
+        .unwrap()
+        .remove(0);
+    gateway.url.clone_from(&redirecting.url);
+    let client = kanon_relayer::chain::client().expect("a client");
+
+    let error = gateway::fetch_latest(&client, &gateway, "svc", TIMEOUT)
+        .await
+        .expect_err("a redirect is not a gateway's answer");
+
+    assert!(
+        matches!(error, FetchError::Status { status: 302, .. }),
+        "{error:?}"
+    );
+    assert_eq!(redirecting.served(), 1);
+    assert_eq!(
+        elsewhere.served(),
+        0,
+        "the redirect was followed, and the key with it"
+    );
+}
+
+#[tokio::test]
+async fn a_gateway_body_past_the_bound_is_abandoned_rather_than_buffered() {
+    // `text()` read whatever arrived; one gateway could make the daemon, or
+    // the Logos host through the module's dry run, hold as much as it liked.
+    // iftech/qa-audits#432, K-05.
+    let huge = fake_gateway::oversized(kanon_relayer::chain::GATEWAY_BODY_BYTES + 1).await;
+    let client = kanon_relayer::chain::client().expect("a client");
+
+    let error = gateway::fetch_latest(
+        &client,
+        &gateway::Gateway::open(huge.url.clone()),
+        "svc",
+        Duration::from_secs(10),
+    )
+    .await
+    .expect_err("past the bound");
+
+    assert!(matches!(error, FetchError::TooLarge { .. }), "{error:?}");
+    assert_eq!(
+        kanon_relayer::Reason::from(&error).code(),
+        "gateway_oversized"
+    );
+}
