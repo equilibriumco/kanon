@@ -104,7 +104,7 @@ program_id = "b0af31cbb9a97ec6ee829fcce6da0bac1de59a6f1d503635d43524c050748d43"
 # is asked of the sequencer every round, so a sequencer answering another
 # chain's zone would be handed signatures valid there. Set this and a round
 # whose sequencer answers any other zone signs nothing (`zone_mismatch`). A
-# devnet reset is a new zone: update this then, or the daemon stops signing.
+# devnet reset is a new zone: update this then, or the daemon stops (exit 3).
 # zone_id = "<64 hex>"
 
 [triggers]

@@ -207,6 +207,11 @@ fn main() -> ExitCode {
     };
 
     let result = runtime.block_on(async {
+        // Before any command runs, as the relayer refuses a malformed
+        // `zone_id` at load: checked where it is used, a typo cost a signing
+        // command its admin check and a registration read before it was
+        // caught. @diogofriggo on #149.
+        cli.endpoint.zone()?;
         match &cli.command {
             Command::Query(args) => query::run(args, &cli.endpoint, cli.json).await,
             Command::Program => program::run(&cli.endpoint, cli.json).await,

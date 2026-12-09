@@ -30,6 +30,19 @@ pub use rpc::{
 };
 pub use submit::{key_from_file, KeyFileError};
 
+/// Bytes as lower-case hex, no prefix: [`account_bytes`]' inverse for an
+/// account id, and the one encoder the crates that use this one share.
+#[must_use]
+pub fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut out, byte| {
+            let _ = write!(out, "{byte:02x}");
+            out
+        })
+}
+
 /// An account id, from the hex a caller writes to the 32 bytes the chain uses.
 ///
 /// `None` for anything that is not exactly 32 bytes of hex. Length is part of the

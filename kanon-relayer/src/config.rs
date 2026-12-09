@@ -145,6 +145,12 @@ pub enum ConfigError {
     )]
     SignerKeyMalformed(String),
 
+    #[error(
+        "the signer key file {0:?} is over a kilobyte, and a secp256k1 private key is 64 hex \
+         characters; is `[signer] key_file` the key, or some other file?"
+    )]
+    SignerKeyTooLarge(String),
+
     #[error("the wallet account is empty, so there is no balance to watch")]
     WalletAccountEmpty,
 
@@ -395,11 +401,20 @@ pub struct Chain {
     /// asked of the sequencer every round, so without this a sequencer that
     /// answers another chain's zone gets signatures valid there. With it, a
     /// round whose sequencer answers any other zone signs nothing
-    /// (`zone_mismatch`). Set it on a chain that is not reset; a devnet reset
-    /// is a new zone, and the daemon then stops signing until this is updated.
+    /// (`zone_mismatch`) and fails, and enough of them stop the daemon as an
+    /// endpoint refusal does. Set it on a chain that is not reset; a devnet
+    /// reset is a new zone, and the daemon then stops until this is updated.
     /// QA #432.
     #[serde(default)]
     pub zone_id: Option<String>,
+}
+
+/// Whether a gateway URL is one a path can be appended to: no query and no
+/// fragment, which would swallow it. Both [`RelayerConfig::parse`] and
+/// [`RelayerConfig::endpoints`] hold gateways to it, one rule in one place.
+/// @diogofriggo on #149.
+fn is_base_url(url: &str) -> bool {
+    !url.contains(['?', '#'])
 }
 
 /// The endpoints a configuration names: [`RelayerConfig::endpoints`].
@@ -621,6 +636,7 @@ impl RelayerConfig {
                 }
                 kanon_chain::KeyFileError::Exposed(path) => ConfigError::SignerKeyExposed(path),
                 kanon_chain::KeyFileError::Malformed(path) => ConfigError::SignerKeyMalformed(path),
+                kanon_chain::KeyFileError::TooLarge(path) => ConfigError::SignerKeyTooLarge(path),
             })
     }
 
@@ -808,7 +824,7 @@ impl RelayerConfig {
             .iter()
             .map(|entry| entry.url().to_owned())
             .collect();
-        if let Some(url) = gateways.iter().find(|url| url.contains(['?', '#'])) {
+        if let Some(url) = gateways.iter().find(|url| !is_base_url(url)) {
             return Err(ConfigError::GatewayUrlNotABase(url.clone()));
         }
         Ok(Endpoints {
@@ -828,7 +844,7 @@ impl RelayerConfig {
             // `latest_url` appends to the URL as written, so a query here
             // would swallow the path the fetch means to ask for.
             // iftech/qa-audits#432, K-06.
-            if gateway.url().contains(['?', '#']) {
+            if !is_base_url(gateway.url()) {
                 return Err(ConfigError::GatewayUrlNotABase(gateway.url().to_owned()));
             }
             if let GatewayEntry::Keyed(keyed) = gateway {

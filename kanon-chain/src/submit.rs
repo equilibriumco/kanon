@@ -88,6 +88,15 @@ pub enum KeyFileError {
 
     #[error("the signing key file {0:?} does not hold 64 hex characters")]
     Malformed(String),
+
+    /// Past [`KEY_FILE_BYTES`], so not read to the end: whatever it is, it is
+    /// not a key file, and "does not hold 64 hex characters" was true but did
+    /// not say so. @diogofriggo on #149.
+    #[error(
+        "the signing key file {0:?} is over {KEY_FILE_BYTES} bytes, and a key file is 64 hex \
+         characters; is `key_file` the key, or some other file?"
+    )]
+    TooLarge(String),
 }
 
 impl KeyFileError {
@@ -95,7 +104,7 @@ impl KeyFileError {
     #[must_use]
     pub const fn code(&self) -> &'static str {
         match self {
-            Self::Unreadable { .. } | Self::Exposed(_) | Self::Malformed(_) => {
+            Self::Unreadable { .. } | Self::Exposed(_) | Self::Malformed(_) | Self::TooLarge(_) => {
                 "signer_key_unusable"
             }
         }
@@ -143,7 +152,7 @@ pub fn key_from_file(path: &str) -> Result<[u8; 32], KeyFileError> {
         .read_to_string(&mut text)
         .map_err(unreadable)?;
     if text.len() as u64 > KEY_FILE_BYTES {
-        return Err(KeyFileError::Malformed(path.to_owned()));
+        return Err(KeyFileError::TooLarge(path.to_owned()));
     }
     crate::account_bytes(text.trim()).ok_or_else(|| KeyFileError::Malformed(path.to_owned()))
 }
@@ -442,7 +451,7 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(
             key_from_file(path_text),
-            Err(KeyFileError::Malformed(path_text.to_owned()))
+            Err(KeyFileError::TooLarge(path_text.to_owned()))
         );
 
         std::fs::remove_dir_all(&dir).unwrap();

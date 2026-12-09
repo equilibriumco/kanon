@@ -81,6 +81,10 @@ pub struct RoundOutcome {
     /// would take: none complete, none newer than the published one, or none
     /// that verifies against the registration and the chain's clock.
     pub unusable: usize,
+    /// Whether a submission was due and the sequencer answered a zone other
+    /// than `[chain] zone_id`. Nothing can be sent to it, and nothing will
+    /// change that but the configuration: see [`Verdict::EndpointRefused`].
+    pub wrong_zone: bool,
     /// What kind of failure this was, and therefore what to do about it.
     pub verdict: Verdict,
 }
@@ -112,7 +116,11 @@ pub enum Verdict {
     /// The endpoint refused, for a reason no retry can change.
     ///
     /// Permanent about the *configuration*: a wrong URL, a revoked credential, a
-    /// path that no longer exists. This is the one worth stopping for, because
+    /// path that no longer exists -- or a sequencer answering a zone other than
+    /// `[chain] zone_id`, which after a devnet reset it does every round until
+    /// the configuration is updated. Counted a failure and not a skipped feed,
+    /// because a daemon that skipped it reported healthy rounds while
+    /// publishing nothing. @diogofriggo on #149. This is the one worth stopping for, because
     /// stopping is what surfaces it -- and even here not on the first round. See
     /// [`REFUSALS_BEFORE_STOPPING`].
     EndpointRefused,
@@ -163,9 +171,15 @@ impl RoundOutcome {
     /// nothing and published nothing, and counting it good was how a gateway
     /// stuck on an old round kept the daemon reporting healthy rounds, with no
     /// back-off, while the feed went stale (iftech/qa-audits#432, K-02).
+    ///
+    /// So did a round whose sequencer answered the wrong zone, for the same
+    /// reason. See [`Self::wrong_zone`].
     #[must_use]
     pub const fn failed(self) -> bool {
-        self.fetch_failed || self.assessed == 0 || (self.due > 0 && self.unusable >= self.due)
+        self.fetch_failed
+            || self.assessed == 0
+            || (self.due > 0 && self.unusable >= self.due)
+            || self.wrong_zone
     }
 }
 
@@ -248,20 +262,7 @@ fn candidate_price(
 /// A signer address as an operator compares it against `FEEDS.md`: `0x` and
 /// forty lower-case hex digits.
 fn address_hex(address: &[u8; 20]) -> String {
-    use std::fmt::Write as _;
-    address.iter().fold(String::from("0x"), |mut out, byte| {
-        let _ = write!(out, "{byte:02x}");
-        out
-    })
-}
-
-/// A zone as `getZoneId` answers it: 64 lower-case hex digits.
-fn zone_hex(zone: &[u8; 32]) -> String {
-    use std::fmt::Write as _;
-    zone.iter().fold(String::new(), |mut out, byte| {
-        let _ = write!(out, "{byte:02x}");
-        out
-    })
+    format!("0x{}", chain::hex(address))
 }
 
 /// What is left of the round's budget, or `None` when it is spent.
@@ -482,6 +483,8 @@ pub const ROUND_AGE_MS: u64 = 20_000;
 #[derive(Debug)]
 pub struct Relayer {
     config: RelayerConfig,
+    /// `[chain] zone_id`, decoded once: the configuration has validated it.
+    zone: Option<[u8; 32]>,
     /// Each gateway entry's key as the rounds have read it, by its position in
     /// the configuration, for a round whose re-read fails. See
     /// [`Self::round_gateways`].
@@ -569,8 +572,13 @@ impl KeyRead {
 impl Relayer {
     /// Takes a validated configuration.
     #[must_use]
-    pub const fn new(config: RelayerConfig) -> Self {
+    pub fn new(config: RelayerConfig) -> Self {
         Self {
+            zone: config
+                .chain
+                .zone_id
+                .as_deref()
+                .and_then(kanon_chain::account_bytes),
             config,
             keys: std::sync::Mutex::new(Vec::new()),
         }
@@ -1182,6 +1190,7 @@ impl Relayer {
                         continue;
                     }
                     Signing::Unavailable(unready) => {
+                        outcome.wrong_zone |= matches!(unready, Unready::ZoneMismatch);
                         tracing::warn!(
                             feed = %feed.id,
                             decision = decision.code(),
@@ -1358,35 +1367,10 @@ impl Relayer {
         if outcome.due > 0 && outcome.unusable >= outcome.due {
             outcome.verdict = Verdict::DataUnusable;
         }
-        outcome
-    }
-
-    /// Whether `zone` is the one `[chain] zone_id` names, or none is named.
-    ///
-    /// A signature is valid on whichever chain its zone names, so a sequencer
-    /// answering another chain's zone would be handed signatures valid there.
-    /// The configuration's zone, when given, is the check. QA #432.
-    fn zone_is_configured_one(&self, zone: &[u8; 32]) -> bool {
-        let Some(expected) = self
-            .config
-            .chain
-            .zone_id
-            .as_deref()
-            .and_then(kanon_chain::account_bytes)
-        else {
-            return true;
-        };
-        if *zone == expected {
-            return true;
+        if outcome.wrong_zone {
+            outcome.verdict = Verdict::EndpointRefused;
         }
-        tracing::error!(
-            reason = Unready::ZoneMismatch.code(),
-            served = %zone_hex(zone),
-            configured = %zone_hex(&expected),
-            "the sequencer answers a zone other than the configured one, so nothing is signed \
-             for it"
-        );
-        false
+        outcome
     }
 
     /// Reads the wallet balance and says what an operator should make of it.
@@ -1499,7 +1483,18 @@ impl Relayer {
                 return Signing::Unavailable(Unready::Zone);
             }
         };
-        if !self.zone_is_configured_one(&zone) {
+        // A signature is valid on whichever chain its zone names, so a
+        // sequencer answering another chain's zone would be handed signatures
+        // valid there. The configuration's zone, when given, is the check.
+        // QA #432.
+        if let Some(expected) = self.zone.filter(|expected| *expected != zone) {
+            tracing::error!(
+                reason = Unready::ZoneMismatch.code(),
+                served = %chain::hex(&zone),
+                configured = %chain::hex(&expected),
+                "the sequencer answers a zone other than the configured one, so nothing is \
+                 signed for it"
+            );
             return Signing::Unavailable(Unready::ZoneMismatch);
         }
 
@@ -2067,9 +2062,10 @@ impl Relayer {
                                 reason = "round_permanently_failing",
                                 refused_in_a_row,
                                 refused_for_ms = millis(refused_for),
-                                "every gateway refused for a reason no retry can clear, \
-                                 for at least a heartbeat and {REFUSALS_BEFORE_STOPPING} \
-                                 rounds running; stopping"
+                                "the endpoints refused, or the sequencer answered a zone \
+                                 other than the configured one, for at least a heartbeat and \
+                                 {REFUSALS_BEFORE_STOPPING} rounds running; no retry clears \
+                                 either, so stopping"
                             );
                             return RunOutcome {
                                 ticks,

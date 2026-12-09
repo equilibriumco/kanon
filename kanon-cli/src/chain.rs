@@ -78,11 +78,6 @@ impl Endpoint {
         Ok(url)
     }
 
-    /// The program id.
-    ///
-    /// # Errors
-    ///
-    /// [`Failure::Refused`] when it is absent or is not 32 bytes of hex.
     /// The zone signing commands are held to, if one was given.
     ///
     /// # Errors
@@ -246,6 +241,8 @@ pub async fn sign_and_send(
     gas_limit: u64,
 ) -> Result<Accepted, Failure> {
     let endpoint = chain.sequencer()?;
+    // Checked by `main` before the command ran; asked again here because this
+    // is where it is used.
     let expected_zone = chain.zone()?;
     let signer = kanon_chain::submit::signing_account(&key)
         .map_err(|error| Failure::Refused(error.to_string()))?;
@@ -333,9 +330,5 @@ pub fn report_accepted(accepted: &Accepted, json: bool, what: &str) -> Result<()
 /// 32 bytes as the hex `TESTNET.md` publishes.
 #[must_use]
 pub fn hex(bytes: &[u8; 32]) -> String {
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        use std::fmt::Write as _;
-        write!(text, "{byte:02x}").expect("writing to a String");
-        text
-    })
+    kanon_chain::hex(bytes)
 }
