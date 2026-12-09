@@ -111,6 +111,12 @@ pub enum ConfigError {
     ProgramIdMalformed(String),
 
     #[error(
+        "the zone id {0:?} is not 32 bytes of hex: it is what `getZoneId` answers for the \
+         chain the relayer is meant to sign for"
+    )]
+    ZoneIdMalformed(String),
+
+    #[error(
         "gas_limit {0} is outside 1..={max}: LEZ refuses a transaction declaring more than a \
          block may execute, and one declaring none cannot run",
         max = MAX_GAS_LIMIT
@@ -138,6 +144,12 @@ pub enum ConfigError {
          secp256k1 private key is"
     )]
     SignerKeyMalformed(String),
+
+    #[error(
+        "the signer key file {0:?} is over a kilobyte, and a secp256k1 private key is 64 hex \
+         characters; is `[signer] key_file` the key, or some other file?"
+    )]
+    SignerKeyTooLarge(String),
 
     #[error("the wallet account is empty, so there is no balance to watch")]
     WalletAccountEmpty,
@@ -384,6 +396,25 @@ pub struct Chain {
     /// gas is charged the whole of it.
     #[serde(default)]
     pub gas_limit: Option<u64>,
+    /// The zone signatures are for, hex, as the sequencer's `getZoneId`
+    /// answers it. Optional. Each signature covers the zone, and the zone is
+    /// asked of the sequencer every round, so without this a sequencer that
+    /// answers another chain's zone gets signatures valid there. With it, a
+    /// round whose sequencer answers any other zone signs nothing
+    /// (`zone_mismatch`) and fails, and enough of them stop the daemon as an
+    /// endpoint refusal does. Set it on a chain that is not reset; a devnet
+    /// reset is a new zone, and the daemon then stops until this is updated.
+    /// QA #432.
+    #[serde(default)]
+    pub zone_id: Option<String>,
+}
+
+/// Whether a gateway URL is one a path can be appended to: no query and no
+/// fragment, which would swallow it. Both [`RelayerConfig::parse`] and
+/// [`RelayerConfig::endpoints`] hold gateways to it, one rule in one place.
+/// @diogofriggo on #149.
+fn is_base_url(url: &str) -> bool {
+    !url.contains(['?', '#'])
 }
 
 /// The endpoints a configuration names: [`RelayerConfig::endpoints`].
@@ -605,15 +636,21 @@ impl RelayerConfig {
                 }
                 kanon_chain::KeyFileError::Exposed(path) => ConfigError::SignerKeyExposed(path),
                 kanon_chain::KeyFileError::Malformed(path) => ConfigError::SignerKeyMalformed(path),
+                kanon_chain::KeyFileError::TooLarge(path) => ConfigError::SignerKeyTooLarge(path),
             })
     }
 
     /// The gateways to fetch from, each with its key read from its file.
     ///
-    /// Read every round rather than held, as the signing key is: a rotated key
-    /// is picked up without a restart, and nothing long-lived carries it. The
+    /// Read every round, so a rotated key is picked up without a restart. The
     /// daemon calls this once at startup too, so a missing or exposed file
     /// stops it there.
+    ///
+    /// Unlike the signing key, the last key that read is also held, for the
+    /// life of the process: a round falls back to it while a rotation leaves
+    /// the file unreadable (`Relayer::with_keys`, `key_fallback_window`). It
+    /// said nothing long-lived carried it, which stopped being true with the
+    /// fallback (QA #432).
     ///
     /// # Errors
     ///
@@ -787,7 +824,7 @@ impl RelayerConfig {
             .iter()
             .map(|entry| entry.url().to_owned())
             .collect();
-        if let Some(url) = gateways.iter().find(|url| url.contains(['?', '#'])) {
+        if let Some(url) = gateways.iter().find(|url| !is_base_url(url)) {
             return Err(ConfigError::GatewayUrlNotABase(url.clone()));
         }
         Ok(Endpoints {
@@ -807,7 +844,7 @@ impl RelayerConfig {
             // `latest_url` appends to the URL as written, so a query here
             // would swallow the path the fetch means to ask for.
             // iftech/qa-audits#432, K-06.
-            if gateway.url().contains(['?', '#']) {
+            if !is_base_url(gateway.url()) {
                 return Err(ConfigError::GatewayUrlNotABase(gateway.url().to_owned()));
             }
             if let GatewayEntry::Keyed(keyed) = gateway {
@@ -896,6 +933,14 @@ impl RelayerConfig {
             return Err(ConfigError::ProgramIdMalformed(
                 self.chain.program_id.clone(),
             ));
+        }
+        if let Some(zone) = self
+            .chain
+            .zone_id
+            .as_ref()
+            .filter(|zone| kanon_chain::account_bytes(zone).is_none())
+        {
+            return Err(ConfigError::ZoneIdMalformed(zone.clone()));
         }
         // At load, for the reason `program_id` is: a limit above the cap is
         // refused at the door on every submission, and one of zero runs nothing,

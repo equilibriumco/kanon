@@ -65,7 +65,7 @@ pub struct RevokeArgs {
 /// key; [`Failure::Chain`] when the sequencer would not answer.
 pub async fn init(args: &KeyArgs, endpoint: &Endpoint, json: bool) -> Result<(), Failure> {
     let program = endpoint.program()?;
-    let sequencer = endpoint.sequencer()?;
+    endpoint.sequencer()?;
     let key = args.key.read()?;
     let signer = AccountId::new(signing_account(&key)?);
 
@@ -78,7 +78,6 @@ pub async fn init(args: &KeyArgs, endpoint: &Endpoint, json: bool) -> Result<(),
 
     send(
         endpoint,
-        sequencer,
         &kanon_sdk::call::initialise_admin(&program, signer),
         key,
         json,
@@ -95,7 +94,7 @@ pub async fn init(args: &KeyArgs, endpoint: &Endpoint, json: bool) -> Result<(),
 /// key is not the admin; [`Failure::Absent`] when no authority is established.
 pub async fn nominate(args: &NominateArgs, endpoint: &Endpoint, json: bool) -> Result<(), Failure> {
     let program = endpoint.program()?;
-    let sequencer = endpoint.sequencer()?;
+    endpoint.sequencer()?;
     let successor = account("the successor", &args.successor)?;
     if successor == [0; 32] {
         return Err(Failure::Refused(
@@ -122,7 +121,6 @@ pub async fn nominate(args: &NominateArgs, endpoint: &Endpoint, json: bool) -> R
 
     send(
         endpoint,
-        sequencer,
         &kanon_sdk::call::nominate_admin(&program, signer, successor),
         key,
         json,
@@ -139,7 +137,7 @@ pub async fn nominate(args: &NominateArgs, endpoint: &Endpoint, json: bool) -> R
 /// [`Failure::Absent`] when no authority is established.
 pub async fn accept(args: &KeyArgs, endpoint: &Endpoint, json: bool) -> Result<(), Failure> {
     let program = endpoint.program()?;
-    let sequencer = endpoint.sequencer()?;
+    endpoint.sequencer()?;
     let key = args.key.read()?;
     let signer = AccountId::new(signing_account(&key)?);
 
@@ -161,7 +159,6 @@ pub async fn accept(args: &KeyArgs, endpoint: &Endpoint, json: bool) -> Result<(
 
     send(
         endpoint,
-        sequencer,
         &kanon_sdk::call::accept_admin(&program, signer),
         key,
         json,
@@ -185,7 +182,7 @@ pub async fn revoke(args: &RevokeArgs, endpoint: &Endpoint, json: bool) -> Resul
         ));
     }
     let program = endpoint.program()?;
-    let sequencer = endpoint.sequencer()?;
+    endpoint.sequencer()?;
     let key = args.key.read()?;
     let signer = AccountId::new(signing_account(&key)?);
 
@@ -195,7 +192,6 @@ pub async fn revoke(args: &RevokeArgs, endpoint: &Endpoint, json: bool) -> Resul
 
     send(
         endpoint,
-        sequencer,
         &kanon_sdk::call::revoke_admin(&program, signer),
         key,
         json,
@@ -291,14 +287,13 @@ fn describe(config: &aggregator_program::admin::AdminAccount) -> String {
 
 async fn send(
     endpoint: &Endpoint,
-    sequencer: &str,
     call: &kanon_sdk::Call,
     key: [u8; 32],
     json: bool,
     done: &str,
 ) -> Result<(), Failure> {
     let accepted = chain::sign_and_send(
-        sequencer,
+        endpoint,
         call,
         key,
         endpoint.gas_limit.unwrap_or(kanon_sdk::call::ADMIN_GAS),

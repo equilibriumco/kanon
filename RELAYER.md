@@ -153,7 +153,7 @@ Silence between rounds is correct: the loop sleeps until the next poll.
 | 0 | An operator asked it to stop, and it stopped cleanly. | no |
 | 1 | It stopped without being asked, or could not register its signal handlers. | **yes** |
 | 2 | The configuration file was refused, or could not be read. | no |
-| 3 | Every gateway refused, for at least a heartbeat and three consecutive rounds, for a reason no retry can change. | no |
+| 3 | Every gateway refused, or the sequencer answered a zone other than `[chain] zone_id`, for at least a heartbeat and three consecutive rounds: a reason no retry can change. | no |
 
 **A supervisor should restart on 1 and on nothing else.** The daemon
 distinguishes these deliberately: a configuration error is not something a
@@ -244,7 +244,7 @@ fails the build.
 | `gateway_served_no_usable_feed` | A gateway parsed but carried nothing for any configured feed. | As above. |
 | `no_gateway_served_a_usable_body` | Every gateway failed or served something unreadable. | Check `verdict` on the same line before acting. |
 | `round_deadline_exhausted` | The gateway phase spent its share of the round -- three quarters of `timeout_ms` -- before any gateway served something usable; or the chain phase ran out of the remaining quarter before a submission could be sent. | Raise `timeout_ms`, or find out why the gateways are slow. The `untried` field on the same line says whether any gateway was left. |
-| `round_permanently_failing` | Endpoint refusals for at least a heartbeat (`refused_for_ms`) and three consecutive rounds. The daemon is stopping, with exit code 3. | Check the gateway URLs. This is the one that means "your configuration is wrong". |
+| `round_permanently_failing` | Endpoint refusals, or `zone_mismatch`, for at least a heartbeat (`refused_for_ms`) and three consecutive rounds. The daemon is stopping, with exit code 3. | Check the gateway URLs, or `zone_id` against the chain. This is the one that means "your configuration is wrong". |
 
 ### The decision, per feed
 
@@ -257,6 +257,17 @@ clock and the feed's price account, then compares.
 | `heartbeat` | The heartbeat elapsed. Due whatever the price did. |
 | `deviation` | The price moved past `deviation_bps` before the heartbeat came round. |
 | `hold` | Neither. The line carries both numbers, so you can see how close it came. |
+
+**A gateway can hold back a deviation, not a heartbeat** (QA #432). The price a
+round compares is the median of every package the gateway served for the feed,
+whatever signed it: deciding `hold` reads no registration, so the daemon cannot
+tell the roster's packages from a stranger's until a feed is due. A gateway
+that adds packages at the published price can keep that median still and the
+`deviation` trigger quiet until the heartbeat, which publishes on time whatever
+it serves. The `package_from_unregistered_signer` line is logged only once a
+feed is due, so a feed held this way logs nothing but `hold`. The heartbeat is
+the bound; configure gateways you trust, and a heartbeat you can live with as
+the slowest a price follows the market.
 
 ### Deciding, and what stops it
 
@@ -276,6 +287,7 @@ Off unless `[signer]` is configured. See **Submitting, and how to turn it on**.
 | `no_signer_configured` | A submission was due and no `[signer]` is configured, so nothing was sent. | Nothing. This is the default. |
 | `no_nonce_this_round` | A submission was due and the signer's nonce could not be read, so nothing was sent. | Check the sequencer. The round logs the read's own reason beside this. |
 | `no_zone_this_round` | A submission was due and the chain's zone (`getZoneId`) could not be read, so nothing was signed or sent. Every signature is bound to the zone, so no submission can go out until it is. | Check that `sequencer_url` is a LEZ v0.4.1 sequencer: an older one does not answer `getZoneId`. The round logs the read's own reason beside this. |
+| `zone_mismatch` | A submission was due and the sequencer answered a zone other than `[chain] zone_id`, so nothing was signed or sent. Logged at error with `served` and `configured`. The round counts as failed: the daemon backs off, and stops with `round_permanently_failing` and exit code 3 if it persists. | Check that `sequencer_url` is the chain you meant. If the chain was reset, it is a new zone: set `zone_id` to what `getZoneId` now answers. |
 | `signer_key_unusable` | The key file could not be read, or is readable by somebody other than its owner. | Rotate the key, then `chmod 600`. |
 | `gateway_key_unusable` | A gateway's `api_key_file` could not be read, is readable by somebody other than its owner, or holds no key. The gateway keeps the key last read from the file for up to a poll, 30 s at most (`unusable_for_ms` says how long so far), never for an exposed file; one with no key to use is not asked. Only when no gateway is left does the round fetch nothing, and a heartbeat of such rounds then stops the daemon: about a heartbeat and the fallback after the file went. | Restore the file, or rotate the key if anyone else could read it, then `chmod 600`. |
 | `submission_key_invalid` | The key file's 32 bytes are not a key. Since LEZ v0.4.1 any 32 bytes are an account secret, so this is not expected; it stays so a refusal later is not a new code. | Generate a real key. |
@@ -388,6 +400,21 @@ chmod 600 /etc/kanon/relayer.key
 A path rather than the key inline, for the reason credentials are refused in a
 URL: a key in a configuration file reaches logs, process listings and backups.
 
+**Pin the zone you mean to sign for.** Each signature covers a zone, and is
+valid on the chain that zone names. The daemon asks the sequencer for it every
+round, so a sequencer answering another chain's zone would be handed
+signatures valid there. With `[chain] zone_id` set to what `getZoneId` answers
+for your chain, a round whose sequencer answers any other zone signs nothing
+and logs `zone_mismatch`. That round counts as failed, so the daemon backs off,
+and after a heartbeat and three such rounds it stops with exit code 3, as it does
+for a gateway that refuses: no retry changes the zone. A devnet reset is a new
+zone, so update it then (QA #432).
+
+```toml
+[chain]
+zone_id = "<64 hex, as getZoneId answers>"
+```
+
 **What a successful send means.** `submission accepted into the mempool` means
 the bytes were queued — not that they executed. A transaction that fails still
 returns a hash and leaves every account untouched. Whether a submission
@@ -427,6 +454,14 @@ panic, which it does not. The refusal's code is in the sequencer's log as
 `kanon:<code> <cause>`, and LEZ reports the exit code, the code divided by 100.
 The daemon still reads the registration first and does not send to a paused or
 retired feed, because a refusal is not free either.
+
+A round outside its feed's freshness window is **not** a refusal. The feed
+accepts it and states the window, LEZ checks the window after the program has
+run, and a transaction outside it is charged the whole limit (`COSTS.md`). So
+the daemon checks each round before signing it: newer than the published
+price, and verified against the registration and the chain's clock, as
+`kanon submit` does. A round that fails is not sent (`round_not_newer`,
+`round_unverifiable`).
 
 A value outside `1..=10000000` is refused at load: above it no block can run the
 transaction, and zero runs nothing.

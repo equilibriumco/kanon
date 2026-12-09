@@ -395,6 +395,18 @@ fn a_key_file_that_is_missing_empty_or_not_a_key_is_refused_at_load() {
             "{name:?} is not 64 hex characters"
         );
     }
+
+    // A file far past a key is said to be that, not that it lacks 64 hex
+    // characters, which is true and does not tell the operator what to fix.
+    // @diogofriggo on #149.
+    let path = key_file("large", &format!("{KEY}\n{}", " ".repeat(2048)), 0o600);
+    assert_eq!(
+        RelayerConfig::parse(&base(&format!(
+            "\n[signer]\nkey_file = \"{}\"\n",
+            path.display()
+        ))),
+        Err(ConfigError::SignerKeyTooLarge(path.display().to_string())),
+    );
 }
 
 #[test]
@@ -1179,4 +1191,67 @@ async fn a_gateway_serving_an_unusable_round_does_not_beat_a_healthy_one() {
         "{said:?}"
     );
     assert_eq!(outcome.failures, 0);
+}
+
+#[tokio::test]
+async fn a_sequencer_answering_another_zone_than_the_configured_one_is_signed_nothing() {
+    // A signature is valid on whichever chain its zone names, and the zone is
+    // the sequencer's answer: an endpoint naming another chain's zone was
+    // handed signatures valid there. A configured zone is checked first.
+    // QA #432. The same configuration with the zone the sequencer does answer
+    // sends, so the check is the zone and nothing else.
+    //
+    // And it is a failed round, not a skipped feed: no retry changes the zone,
+    // so the daemon stops as it does for a gateway that refuses, rather than
+    // reporting healthy rounds while publishing nothing. @diogofriggo on #149.
+    let path = key_file("zone-pinned", KEY, 0o600);
+    let run_with = |zone: [u8; 32], allowed: Duration| {
+        let path = path.clone();
+        async move {
+            let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
+            let chain = fake_sequencer::at(CHAIN_NOW_MS).await;
+            let hex = kanon_relayer::chain::hex(&zone);
+            let text = config(
+                &gateway.url,
+                &chain.url,
+                &format!("\n[signer]\nkey_file = \"{}\"\n", path.display()),
+            )
+            .replace("[chain]\n", &format!("[chain]\nzone_id = \"{hex}\"\n"));
+            let relayer =
+                Relayer::new(RelayerConfig::parse(&text).expect("the fixture config is valid"));
+            let capture = capture::Capture::start();
+            let outcome = relayer
+                .run(async { tokio::time::sleep(allowed).await })
+                .await;
+            (chain.submissions().len(), outcome, capture)
+        }
+    };
+
+    let (sent, outcome, capture) = run_with([0x2D; 32], Duration::from_secs(5)).await;
+    assert_eq!(sent, 0, "signed for a zone other than the configured one");
+    let said = capture.reason("zone_mismatch");
+    assert_eq!(said.level, tracing::Level::ERROR);
+    assert!(
+        !outcome.stopped_on_request && outcome.endpoints_refused,
+        "a sequencer answering another zone should stop the daemon: {outcome:?}"
+    );
+    let stopped = capture.reason("round_permanently_failing");
+    assert_eq!(stopped.level, tracing::Level::ERROR);
+
+    let (sent, outcome, _) = run_with(fake_sequencer::ZONE, Duration::from_millis(300)).await;
+    assert_eq!(sent, 1, "the configured zone, answered, was not signed for");
+    assert!(
+        outcome.stopped_on_request && outcome.failures == 0,
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn a_zone_id_that_is_not_32_bytes_of_hex_is_refused_at_load() {
+    let text = config("https://gw.example", "http://127.0.0.1:1", "")
+        .replace("[chain]\n", "[chain]\nzone_id = \"2c2c\"\n");
+    assert_eq!(
+        RelayerConfig::parse(&text),
+        Err(ConfigError::ZoneIdMalformed("2c2c".to_owned()))
+    );
 }

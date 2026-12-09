@@ -88,6 +88,15 @@ pub enum KeyFileError {
 
     #[error("the signing key file {0:?} does not hold 64 hex characters")]
     Malformed(String),
+
+    /// Past [`KEY_FILE_BYTES`], so not read to the end: whatever it is, it is
+    /// not a key file, and "does not hold 64 hex characters" was true but did
+    /// not say so. @diogofriggo on #149.
+    #[error(
+        "the signing key file {0:?} is over {KEY_FILE_BYTES} bytes, and a key file is 64 hex \
+         characters; is `key_file` the key, or some other file?"
+    )]
+    TooLarge(String),
 }
 
 impl KeyFileError {
@@ -95,7 +104,7 @@ impl KeyFileError {
     #[must_use]
     pub const fn code(&self) -> &'static str {
         match self {
-            Self::Unreadable { .. } | Self::Exposed(_) | Self::Malformed(_) => {
+            Self::Unreadable { .. } | Self::Exposed(_) | Self::Malformed(_) | Self::TooLarge(_) => {
                 "signer_key_unusable"
             }
         }
@@ -117,24 +126,40 @@ impl KeyFileError {
 ///
 /// [`KeyFileError`] naming the file and what was wrong with it.
 pub fn key_from_file(path: &str) -> Result<[u8; 32], KeyFileError> {
+    use std::io::Read as _;
+    let unreadable = |error: std::io::Error| KeyFileError::Unreadable {
+        path: path.to_owned(),
+        detail: error.to_string(),
+    };
+    // Opened once, and the permissions checked on that handle, as the gateway
+    // key reader does: checking the path and then opening it again let a
+    // rename swap a world-readable file in between, read past the check.
+    // QA #432.
+    let file = std::fs::File::open(path).map_err(unreadable)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        let meta = std::fs::metadata(path).map_err(|error| KeyFileError::Unreadable {
-            path: path.to_owned(),
-            detail: error.to_string(),
-        })?;
+        let meta = file.metadata().map_err(unreadable)?;
         if meta.permissions().mode() & 0o077 != 0 {
             return Err(KeyFileError::Exposed(path.to_owned()));
         }
     }
 
-    let text = std::fs::read_to_string(path).map_err(|error| KeyFileError::Unreadable {
-        path: path.to_owned(),
-        detail: error.to_string(),
-    })?;
+    // A key is 64 hex characters and a newline. A file far past that is not
+    // one, and is not read whole to find out.
+    let mut text = String::new();
+    file.take(KEY_FILE_BYTES + 1)
+        .read_to_string(&mut text)
+        .map_err(unreadable)?;
+    if text.len() as u64 > KEY_FILE_BYTES {
+        return Err(KeyFileError::TooLarge(path.to_owned()));
+    }
     crate::account_bytes(text.trim()).ok_or_else(|| KeyFileError::Malformed(path.to_owned()))
 }
+
+/// The most of a key file read: a key, a newline and room for stray
+/// whitespace.
+const KEY_FILE_BYTES: u64 = 1024;
 
 /// The account a key signs as.
 ///
@@ -397,5 +422,38 @@ mod tests {
         let second = signing_account(&key).expect("a valid key");
         assert_eq!(first, second);
         assert_ne!(first, key, "the account is derived, not the key");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_key_file_is_its_owners_alone_and_no_longer_than_a_key() {
+        use super::{key_from_file, KeyFileError};
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("kanon-signing-key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("signer.key");
+        let path_text = path.to_str().unwrap();
+        let key = "11".repeat(32);
+
+        std::fs::write(&path, format!("{key}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(key_from_file(path_text), Ok([0x11; 32]));
+
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        assert_eq!(
+            key_from_file(path_text),
+            Err(KeyFileError::Exposed(path_text.to_owned()))
+        );
+
+        // A key followed by more whitespace than any key file holds: refused
+        // whole, not read as far as the bound and accepted for its first line.
+        std::fs::write(&path, format!("{key}\n{}", " ".repeat(2048))).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(
+            key_from_file(path_text),
+            Err(KeyFileError::TooLarge(path_text.to_owned()))
+        );
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

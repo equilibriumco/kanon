@@ -103,6 +103,10 @@ SPEL has no v0.3 support. The code is authoritative where the LIP specification 
     (`validated_state_diff`'s metered execution). The programs refused with
     `panic!("kanon:<code> ...")`, so every refusal -- a 107 after a rotation
     race, `NotNewer`, a stale window -- cost the full limit.
+    - Amended for 0.4 (QA #432, K-03): a stale window is no longer a refusal
+      at all. The feed states a timestamp window, LEZ checks it after the
+      handlers run and charges `OutOfValidityWindow` the whole limit. This
+      decision still holds for every coded exit.
     - Each guest's `main` calls `try_plan` and `try_apply`; on a refusal it logs
       `kanon:<code> <cause>` (`pull:`, `read:` for the consumers) and exits with
       `exit_code(code)`, the code divided by 100, never zero. An exit code is a

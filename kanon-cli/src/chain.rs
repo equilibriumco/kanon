@@ -43,6 +43,15 @@ pub struct Endpoint {
     /// reserves for the transaction and what running out of gas is charged.
     #[arg(long, env = "KANON_GAS_LIMIT", global = true)]
     pub gas_limit: Option<u64>,
+
+    /// The zone a signing command may sign for, hex, as the sequencer's
+    /// `getZoneId` answers it.
+    ///
+    /// Each signature covers the zone the sequencer answers, so a sequencer
+    /// naming another chain's zone gets a signature valid there. With this
+    /// set, a command that signs refuses unless the sequencer answers it.
+    #[arg(long, env = "KANON_ZONE_ID", global = true)]
+    pub zone: Option<String>,
 }
 
 impl Endpoint {
@@ -69,7 +78,23 @@ impl Endpoint {
         Ok(url)
     }
 
-    /// The program id.
+    /// The zone signing commands are held to, if one was given.
+    ///
+    /// # Errors
+    ///
+    /// [`Failure::Refused`] when it is not 32 bytes of hex.
+    pub fn zone(&self) -> Result<Option<[u8; 32]>, Failure> {
+        self.zone
+            .as_deref()
+            .map(|hex| {
+                kanon_chain::account_bytes(hex).ok_or_else(|| {
+                    Failure::Refused(format!("the zone id {hex:?} is not 32 bytes of hex"))
+                })
+            })
+            .transpose()
+    }
+
+    /// The program id, checked.
     ///
     /// # Errors
     ///
@@ -210,11 +235,15 @@ pub struct Accepted {
 /// [`Failure::Chain`] when the sequencer would not answer, and
 /// [`Failure::Refused`] when the key will not sign or the call will not encode.
 pub async fn sign_and_send(
-    endpoint: &str,
+    chain: &Endpoint,
     call: &kanon_sdk::Call,
     key: [u8; 32],
     gas_limit: u64,
 ) -> Result<Accepted, Failure> {
+    let endpoint = chain.sequencer()?;
+    // Checked by `main` before the command ran; asked again here because this
+    // is where it is used.
+    let expected_zone = chain.zone()?;
     let signer = kanon_chain::submit::signing_account(&key)
         .map_err(|error| Failure::Refused(error.to_string()))?;
 
@@ -242,6 +271,16 @@ pub async fn sign_and_send(
     let zone = kanon_chain::zone_id(&client, endpoint, TIMEOUT)
         .await
         .map_err(|error| Failure::Chain(error.to_string()))?;
+    // A signature is valid wherever its zone is, so with `--zone` given, a
+    // sequencer answering any other is not signed for. QA #432.
+    if let Some(expected) = expected_zone.filter(|expected| *expected != zone) {
+        return Err(Failure::Refused(format!(
+            "the sequencer {endpoint} answers zone {}, not the {} --zone names; nothing was \
+             signed",
+            hex(&zone),
+            hex(&expected)
+        )));
+    }
 
     // The signing key pays, and signs whether or not the call names it.
     let transaction = kanon_chain::submit::signed(
@@ -291,9 +330,5 @@ pub fn report_accepted(accepted: &Accepted, json: bool, what: &str) -> Result<()
 /// 32 bytes as the hex `TESTNET.md` publishes.
 #[must_use]
 pub fn hex(bytes: &[u8; 32]) -> String {
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        use std::fmt::Write as _;
-        write!(text, "{byte:02x}").expect("writing to a String");
-        text
-    })
+    kanon_chain::hex(bytes)
 }
