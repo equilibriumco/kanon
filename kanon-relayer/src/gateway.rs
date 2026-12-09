@@ -113,7 +113,15 @@ pub enum FetchError {
         source: reqwest::Error,
     },
 
-    #[error("{gateway}: answered {status}{}", if *keyed { "" } else { " (sent no key)" })]
+    #[error(
+        "{gateway}: answered {status}{}{}",
+        if *keyed { "" } else { " (sent no key)" },
+        if (300..400).contains(status) {
+            ", a redirect, which is not followed: configure the URL it points to"
+        } else {
+            ""
+        }
+    )]
     Status {
         gateway: String,
         status: u16,

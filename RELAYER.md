@@ -90,8 +90,13 @@ configuration is the same TOML, in a file the host's environment names:
 `~/.config/kanon/relayer.toml`. `start` and `validate_config` take no
 arguments. A configuration names key files and the hosts keys are sent to, and
 the host does not limit which module may call another, so the module never
-takes one from a caller. The module's reads for the dashboard (`feed_status`,
-`dry_run`) go only to the sequencer and gateways this file names.
+takes one from a caller. That holds because a Logos host runs each module in a
+process of its own (`kanon-module/host-check.sh` sees one `logos_host` per
+load): the environment the module reads is the operator's, and another module
+cannot set it. A host that loaded modules into one process would share the
+environment, and this would no longer hold. @diogofriggo on #147. The module's
+reads for the dashboard (`feed_status`, `dry_run`) go only to the sequencer
+and gateways this file names.
 
 ```sh
 nix build ./kanon-module#lgx                       # the package; result/ holds the .lgx

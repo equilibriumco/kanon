@@ -1046,6 +1046,16 @@ const CAPTURED_ROUND_MS: u64 = 1_789_384_820_000;
 
 /// A relayer with a signer, asking `gateways` in the order given.
 fn signing_relayer(gateways: &[&str], sequencer: &str, name: &str) -> Relayer {
+    signing_relayer_with(gateways, sequencer, name, |text| text)
+}
+
+/// As [`signing_relayer`], with the configuration's text passed through `edit`.
+fn signing_relayer_with(
+    gateways: &[&str],
+    sequencer: &str,
+    name: &str,
+    edit: impl FnOnce(String) -> String,
+) -> Relayer {
     let path = key_file(name, KEY, 0o600);
     let list = gateways
         .iter()
@@ -1061,7 +1071,7 @@ fn signing_relayer(gateways: &[&str], sequencer: &str, name: &str) -> Relayer {
         &format!("gateways = [{:?}]", gateways[0]),
         &format!("gateways = [{list}]"),
     );
-    Relayer::new(RelayerConfig::parse(&text).expect("the fixture config is valid"))
+    Relayer::new(RelayerConfig::parse(&edit(text)).expect("the fixture config is valid"))
 }
 
 #[tokio::test]
@@ -1110,10 +1120,17 @@ async fn a_round_outside_the_feeds_window_is_not_sent() {
     assert!(outcome.stopped_on_request);
     assert_eq!(chain.submissions().len(), 0, "a stale round was sent");
     let said = captured.reason("round_unverifiable");
+    // The chain's own number for a package older than `maxAge`, not merely
+    // the word "code", which the message carries whatever the number.
+    // @diogofriggo on #147.
+    let stale = aggregator_program::SubmitError::Verify(
+        aggregator_program::verifier_core::error::VerifyError::StalePackage,
+    )
+    .code();
     assert!(
         said.field("detail")
-            .is_some_and(|detail| detail.contains("code")),
-        "the refusal should carry the chain's code: {said:?}"
+            .is_some_and(|detail| detail.contains(&format!("the chain's code {stale})"))),
+        "the refusal should carry the chain's code {stale}: {said:?}"
     );
     assert!(outcome.failures > 0, "the round was counted good");
 }
@@ -1134,11 +1151,18 @@ async fn a_gateway_serving_an_unusable_round_does_not_beat_a_healthy_one() {
     let short = fake_gateway::fixed(200, thin, Duration::ZERO).await;
     let whole = fake_gateway::fixed(200, SERVED, Duration::from_millis(50)).await;
     let chain = fake_sequencer::at(CHAIN_NOW_MS).await;
-    let relayer = signing_relayer(&[&short.url, &whole.url], &chain.url, "fallback");
+    // A round with room to spare, so a loaded runner does not turn the 50 ms
+    // stagger into a missed deadline, and a poll long enough that the one
+    // round is all the run holds. @diogofriggo on #147.
+    let relayer = signing_relayer_with(&[&short.url, &whole.url], &chain.url, "fallback", |text| {
+        text.replace("timeout_ms = 300", "timeout_ms = 2000")
+            .replace("heartbeat_ms = 400", "heartbeat_ms = 60000")
+            .replace("poll_ms = 400", "poll_ms = 60000")
+    });
     let captured = capture::Capture::start();
 
     let outcome = relayer
-        .run(async { tokio::time::sleep(Duration::from_millis(300)).await })
+        .run(async { tokio::time::sleep(Duration::from_millis(1500)).await })
         .await;
 
     assert!(outcome.stopped_on_request);
