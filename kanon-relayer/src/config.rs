@@ -402,6 +402,15 @@ pub struct Chain {
     pub zone_id: Option<String>,
 }
 
+/// The endpoints a configuration names: [`RelayerConfig::endpoints`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Endpoints {
+    /// `[chain] sequencer_url`, as written.
+    pub sequencer_url: String,
+    /// `[data_service] gateways`' URLs, as written, in order.
+    pub gateways: Vec<String>,
+}
+
 /// The most a transaction may declare: LEZ's `MAX_GAS_EXEC`.
 pub const MAX_GAS_LIMIT: u64 = 10_000_000;
 
@@ -757,6 +766,55 @@ impl RelayerConfig {
             toml::from_str(toml_text).map_err(|error| ConfigError::Syntax(error.to_string()))?;
         config.validate()?;
         Ok(config)
+    }
+
+    /// The sequencer and gateways a configuration names, and nothing else read
+    /// or checked.
+    ///
+    /// For the module's dashboard reads, which may go only to these
+    /// (iftech/qa-audits#432, K-06). [`Self::parse`] validates the whole
+    /// configuration, signing key included, so every read loaded the signing
+    /// key and failed for reasons unrelated to reading: a key mid-rotation, a
+    /// trigger typo. @diogofriggo on #148. No key file is opened here. Each
+    /// read still applies the transport rule to what it is about to contact;
+    /// a gateway with a query or a fragment is refused, as [`Self::parse`]
+    /// refuses it, because the fetch appends its path to the URL as written.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::Syntax`] when the text is not TOML or lacks
+    /// `[chain] sequencer_url`; [`ConfigError::GatewayUrlNotABase`] as above.
+    pub fn endpoints(toml_text: &str) -> Result<Endpoints, ConfigError> {
+        #[derive(Deserialize)]
+        struct Partial {
+            data_service: PartialDataService,
+            chain: PartialChain,
+        }
+        #[derive(Deserialize)]
+        struct PartialDataService {
+            #[serde(default)]
+            gateways: Vec<GatewayEntry>,
+        }
+        #[derive(Deserialize)]
+        struct PartialChain {
+            sequencer_url: String,
+        }
+
+        let partial: Partial =
+            toml::from_str(toml_text).map_err(|error| ConfigError::Syntax(error.to_string()))?;
+        let gateways: Vec<String> = partial
+            .data_service
+            .gateways
+            .iter()
+            .map(|entry| entry.url().to_owned())
+            .collect();
+        if let Some(url) = gateways.iter().find(|url| url.contains(['?', '#'])) {
+            return Err(ConfigError::GatewayUrlNotABase(url.clone()));
+        }
+        Ok(Endpoints {
+            sequencer_url: partial.chain.sequencer_url,
+            gateways,
+        })
     }
 
     fn validate(&self) -> Result<(), ConfigError> {

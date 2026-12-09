@@ -147,8 +147,11 @@ module kanon_relayer {
   ; id held to letters, digits and dashes. What comes back: the decoded fields
   ; below, a registration only if it holds at most MAX_SIGNERS signers, and on
   ; failure an error naming the endpoint and why, which may quote the
-  ; sequencer's JSON-RPC error or the HTTP status. kanon-app/README.md gives the
-  ; access policy that limits the callers to the dashboard.
+  ; sequencer's JSON-RPC error or the HTTP status. Of the configuration the reads
+  ; take only `[chain] sequencer_url` and `[data_service] gateways`, and open no
+  ; key file it names; when it cannot be read, the error says where it is and
+  ; not why, which goes to the log. kanon-app/README.md gives the access policy
+  ; that limits the callers to the dashboard.
   method feed_status(sequencer_url: tstr, program_id: tstr, feed: tstr) -> FeedStatus
 
   ; Fetches the latest signed payload for `feed` from `gateway` and verifies it as
