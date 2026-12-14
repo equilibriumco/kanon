@@ -75,6 +75,7 @@ readonly DENY_WORKSPACES=(
   kanon-chain
   kanon-cli
   examples/read-a-price
+  test-gateway
 )
 
 # The program guests' workspaces, and the guests themselves as

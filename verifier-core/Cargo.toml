@@ -18,7 +18,9 @@ license.workspace = true
 # Exposes `test_support`, the signed-payload builder `decode` and `feed` use in
 # their own unit tests, to other crates' tests. Off by default and never enabled
 # by a shipped crate: it turns on `extern crate std` in a `no_std` library and
-# pulls in a signing key, neither of which belongs in a guest.
+# pulls in a signing key, neither of which belongs in a guest. The one normal
+# (non-dev) edge is `kanon-test-gateway`, a demonstration binary that signs with
+# the test keys by design: its own workspace, `publish = false`, not a guest.
 #
 # It exists because two tasks need a payload nobody captured. M2-16 needs a
 # package carrying a zero or negative value, which cannot be signed by RedStone
