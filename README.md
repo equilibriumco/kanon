@@ -298,6 +298,7 @@ delivered here.
 | `examples/` | runnable examples for the documented developer journeys |
 | `traceability/` | the RFP-020 requirement matrix and the check that keeps it true |
 | `e2e/` | the end-to-end tests against a standalone sequencer. A workspace of its own, see below |
+| `test-gateway/` | `kanon-test-gateway`: a RedStone-shaped gateway serving recent prices signed by public test keys, for demonstrating on a public chain. Test data only. A workspace of its own, see below |
 | `ops/` | the monthly operating report's template, which `scripts/monthly-report.py` fills |
 | `adr/` | the architecture decision records: why the repository is shaped the way it is |
 | `scripts/` | `lez-sequencer.sh` for integration tests, `deploy-aggregator.sh` for a deployment, `audit-bundle.sh` for the audit bundle, `fund-from-bedrock.py` to fund a LEZ account from Bedrock, `fee-ledger.py` and `monthly-report.py` for the fee ledger and the monthly operating report, `lez.py` for the URL and account-id rules those scripts share, and three by-hand captures: the committed vectors, `FEEDS.md`'s roster and round gap, and how old a round is when a gateway first serves it (`capture-round-lag.py`, into `captures/`) |
@@ -321,8 +322,8 @@ comment.
 
 ### Workspaces
 
-Five, plus the guests. Each split is there for a reason rather than for tidiness,
-and the reason differs in each case.
+Seven, plus the guests and the two below the table. Each split is there for a
+reason rather than for tidiness, and the reason differs in each case.
 
 | workspace | lockfile | what it is for |
 |---|---|---|
@@ -332,6 +333,7 @@ and the reason differs in each case.
 | `kanon-chain/` | its own | the sequencer transport: `reqwest` and `lee`, neither reachable from anything Kanon ships on chain |
 | `kanon-relayer/` | its own | the daemon. An async runtime and a TLS stack, for the same reason |
 | `kanon-cli/` | its own | the command line. Reaches a sequencer through `kanon-chain`, so it inherits that boundary |
+| `test-gateway/` | its own | the test gateway. `reqwest` and an async runtime, and `verifier-core`'s `test-fixtures` on a normal edge, none of which anything shipped should resolve against |
 | each `*/guest/` | its own | cross-compiles to `riscv32im-risc0-zkvm-elf`, with its own `[patch.crates-io]` |
 
 M0's figures are a property of an exact toolchain, so one shared lockfile would mean
@@ -341,11 +343,18 @@ sequencer was a whole third-party node, which would have doubled the lockfile of
 everything that ships and brought git sources the licence gate does not allow a
 deliverable (`[M2-19:01]`). Since v0.3 it reaches the chain through `kanon-chain`
 instead, but it still links the relayer and the program loader, which nothing
-on chain needs. The last three are separate for a third: reaching a sequencer at all
-needs an HTTP stack and `lee`, and nothing Kanon puts on chain can see either.
+on chain needs. `kanon-chain`, the relayer and the CLI are separate for a third:
+reaching a sequencer at all needs an HTTP stack and `lee`, and nothing Kanon puts on
+chain can see either. `test-gateway/` reaches a price API rather than a sequencer,
+but the reason is the same, and its lockfile still resolves LEZ through
+`verifier-core`, so a LEZ pin move updates it too (`traceability/tests/one_lez.rs`
+names any lockfile left behind). Two more carry lockfiles for the same reason:
+`examples/read-a-price/`, built as an integrator would build it, and
+`kanon-module/rust-lib/`, the module's Rust half, which the Logos builder compiles.
 Separate lockfiles let each side move on its own terms. The cost is that `cargo test
---workspace` no longer runs everything: `ci.yml` covers the product, `e2e/` and the
-three beside it, `guardrails.yml` covers `m0/`.
+--workspace` no longer runs everything: `ci.yml` covers the product, `e2e/`, the
+three beside it, `test-gateway/` and the two below the table, `guardrails.yml`
+covers `m0/`.
 
 The LEZ revision cannot drift between the product and `e2e/`:
 `scripts/lez-sequencer.sh` reads it out of every non-`m0` `Cargo.lock` and refuses to
