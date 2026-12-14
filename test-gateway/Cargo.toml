@@ -1,0 +1,48 @@
+# A RedStone-shaped gateway serving recent market prices signed by test keys.
+#
+# For demonstrating the adaptor on a public chain without RedStone's signatures:
+# their gateways now need an API key, and a captured payload cannot be
+# submitted again once it is older than the feed's window. This signs a current
+# price, from a public price API, with keys anyone can derive, and answers
+# exactly as a RedStone gateway does, so `kanon-relayer` and `kanon submit` use
+# it unchanged. A feed only accepts it if it was registered with these keys as
+# its roster: the five feeds registered against RedStone's signers refuse it.
+#
+# Never a source of real prices. The keys are public, so anyone can sign
+# anything with them.
+#
+# # Its own workspace
+#
+# For the reason `kanon-relayer` gives: it reaches the network, so `reqwest` is
+# in its graph, and nothing Kanon ships on chain should resolve against it.
+[workspace]
+members = ["."]
+
+[package]
+name = "kanon-test-gateway"
+description = "A RedStone-shaped gateway serving recent prices signed by test keys"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[[bin]]
+name = "kanon-test-gateway"
+path = "src/main.rs"
+
+[dependencies]
+# The signed-payload builder the conformance suite and the end-to-end tests sign
+# with, so the bytes signed here are the bytes the decoder reads.
+verifier-core = { path = "../verifier-core", version = "0.1.0", features = ["test-fixtures"] }
+k256 = { version = "=0.13.3", default-features = false, features = ["ecdsa", "arithmetic"] }
+base64 = "0.22"
+hex = "0.4"
+clap = { version = "4", features = ["derive", "env"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "time", "sync", "signal"] }
+
+[dev-dependencies]
+# What every client of this gateway parses its answers with, so the tests read
+# them as the relayer and the CLI will.
+kanon-sdk = { path = "../kanon-sdk", version = "0.1.0", features = ["payload"] }
