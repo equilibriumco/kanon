@@ -94,7 +94,7 @@ What the run showed:
 
 Anyone can repeat this with a funded key, which is the point of the test
 signers: `kanon-test-gateway`, then `kanon submit TEST-BTC --gateway
-http://127.0.0.1:8090`.
+http://127.0.0.1:8090 --key-file <key>`.
 
 ### Checking it
 
