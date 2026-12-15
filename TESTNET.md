@@ -38,9 +38,63 @@ frozen, so the header key can still replace it.
 | XMR | `1defd2438aeef565eb6b1d3df04c6144abdbb4fa108866e61c5f93110015e515` |
 | ZEC | `4cb575a18d7c1bea92fa1dd5abf52f1d0309f4e9551f224af70e3c9687a9b028` |
 
-**No prices are published yet.** RedStone's gateways now refuse requests
-without an API key, and the relayer runs once a key is arranged. Until then each
-price account is unwritten, which `kanon query` reports as such.
+**No RedStone price is published on these five yet.** RedStone's gateways now
+refuse requests without an API key, and the relayer runs once a key is arranged.
+Until then each price account is unwritten, which `kanon query` reports as such.
+
+### Test feeds, and the first prices on the public chain
+
+To show submission working on the public chain while the key is arranged, five
+more feeds were registered on 2026-12-14 on the same program, with **test
+signers**: the keys `verifier_core::test_support::signing_key` derives from
+seeds 1 to 5, which anyone can derive. They carry test data and nothing else, and
+the `TEST-` prefix says so. Prices were then submitted through
+`kanon-test-gateway` (`test-gateway/README.md`), which answers as a RedStone
+gateway does, with CoinGecko prices signed by those keys. The five feeds above
+refuse these packages: their rosters are RedStone's.
+
+Each is registered with threshold 3, 8 decimals, quote USD, the feed id in ASCII
+as the base asset, and a 900,000 ms window. The signers are
+`0x1a642f0e3c3af545e7acbd38b07251b3990914f1`,
+`0x5050a4f4b3f9338c3472dcc01a87c76a144b3c9c`,
+`0x3325a78425f17a7e487eb5666b2bfd93abb06c70`,
+`0xc48b812bb43401392c037381aca934f4069c0517` and
+`0xd09ad14080d4b257a819a4f579b8485be88f086c` (`kanon-test-gateway --roster`).
+
+| feed | price account | registered (admin) | first price, submitted (payer) | price | readable after |
+| --- | --- | --- | --- | ---: | ---: |
+| TEST-BTC | `93c9a7bd20d3ecfe185729ef41ae6ee2eccc2ee7f59ff1613ec9f8ad43d5124e` | `8ef81720d4e28dfd3d3c8b9654707c274b7b83b74ee7ae0b0864f798da03a75c` | `e8fe663256409ab4f266eea4e6265d27faf56ca1354b7c3f5a366a76b10cbe04` | 46,793 | 70 s |
+| TEST-ETH | `94b77fccad064d04771466ec79b7bee78970c894e2f8cec4125652c4caf39ca4` | `5d597f4d586d5c3278d375da702cdb19cdf09a2bbd5f666fa257fbf1b84bedd8` | `e3a50df28e0c03779a4d4150290f73ba842111f379eae042bd3f584cb64e35fe` | 1,453.28 | 120 s |
+| TEST-SOL | `11171efece72f929e5978f8510eef4309e4b446313b339cca48fa60285340b8c` | `88c80510459f3d3e32e8c59c516c951c8c6167cca7895ab144521391e4e2c03a` | `8c533901084f2ae6cf496aad4f20d1831f211ba7918a03acc5abf6594539d1ba` | 57.31 | 99 s |
+| TEST-XMR | `6de91ba6296268575bb67cc1ee781a7567d02c9b8f3b3738880540e8975edc7c` | `83f0e853b69b5fd885c64165fda22956b8fbeac905fe95620923e2c660b4cf2e` | `2be1cd0733b7a7971c7b977174decfdc5ffc8e29689252c4081d944b2a1c1c09` | 346.18 | 179 s |
+| TEST-ZEC | `ceaf5b1cd03bf2e35e270a0c091c62877787143857845a82b2edc70be6e2e5e5` | `db0e9405e845b8bb8981171542f682b880251800cd8c0ba1965c339a0815411f` | `9eff7ee91db183f71690d4b9bd899ce57e7f9f848f99f7103aeca079cebfb1d2` | 706.06 | 126 s |
+
+What the run showed:
+
+- **Every submission executed**, each with all five packages verified, and each
+  price reads back with the signed value and the package's time.
+- **Latency is the block cadence.** From submission to a readable price took 70
+  to 179 s, polled every 10 s, against 15 s on the local deployment. The
+  registrations took 75 to 240 s.
+- **The clock can stand still.** The chain's clock is its last block's time, and
+  during the session it did not move for about six minutes (12:01:36 to
+  12:07:42 UTC), so a package signed *now* was more than `MAX_AHEAD_MS` (three
+  minutes) ahead of it and refused off chain (606) until the next block. The
+  gateway therefore dated its packages four minutes back (`--behind-secs 240`),
+  which the 900,000 ms window leaves room for. A RedStone payload cannot be
+  back-dated, so on this chain a real feed would be refused during such a gap
+  until the next block; the relayer retries on its next tick.
+- **Fees match the model.** The payer paid 24,410,304 base units for TEST-BTC
+  and 24,518,164 on average for the other four, against `COSTS.md`'s 24,635,248
+  for the captured BTC payload at the minimum base fee: under 1% apart.
+- **Refusals were shown off chain**, with `kanon dry-run` against the chain's
+  clock and registration: signed by seeds 1 and 2 only, refused for the
+  threshold (602); signed by seeds 4, 6 and 7, the two outside the roster named
+  and left out, then 602.
+
+Anyone can repeat this with a funded key, which is the point of the test
+signers: `kanon-test-gateway`, then `kanon submit TEST-BTC --gateway
+http://127.0.0.1:8090`.
 
 ### Checking it
 
@@ -53,6 +107,7 @@ export KANON_SEQUENCER_URL=https://testnet.lez.logos.co
 export KANON_PROGRAM_ID=b0af31cbb9a97ec6ee829fcce6da0bac1de59a6f1d503635d43524c050748d43
 kanon program          # prints the image id above, and whether it is frozen
 kanon query BTC        # names the price account; exit 3 until a price is published
+kanon query TEST-BTC   # the test feed's latest price, its time and its account
 ```
 
 ## M5: LEZ 0.4, on a local sequencer

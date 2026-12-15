@@ -157,8 +157,17 @@ Accepted, documented, and not bugs to report. Each is argued where it is linked.
   roster's packages and name each signer they leave out. Which twelve is the
   operator's choice, and the program cannot tell. [ADR M5-00:01][m500],
   decision 10.
-- **Submission is permissionless,** and on LEZ v0.3 a refused one is charged to
-  whoever sent it. `MANIPULATION-ANALYSIS.md`, *Signer compromise*.
+- **Submission is permissionless,** and a refused one is charged, for what it
+  ran, to whoever sent it. `MANIPULATION-ANALYSIS.md`, *Signer compromise*.
+- **A private transaction's timestamp window is public, and it dates the
+  round.** LEZ checks the window in the clear, and the pull library sets it to
+  exactly the payload's fresh range, `[at - MAX_AHEAD_MS, at + max_age_ms]`
+  (`fresh_while`). An observer reads off the RedStone round to the millisecond
+  and the consumer's `max_age_ms`, and with a guess at the feed, the price the
+  transaction used, since RedStone publishes every round. A push read leaks the
+  same of the published price. A window coarser than the fresh range but inside
+  it would hide the exact round; it is not offered yet. `doc-packets/sdk.md`,
+  *Privacy caveat*.
 - **RedStone's own price formation is trusted.** Kanon checks that a quorum
   signed, not that what they signed was right.
 

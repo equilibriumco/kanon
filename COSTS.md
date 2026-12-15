@@ -31,7 +31,10 @@ plus at least 729 storage gas (its message: the payload),
 so **24,635,248 base units** at the minimum base fee, for the captured BTC
 payload: recovery costs what the signatures make it, so another payload runs a
 fraction of a percent either side (`the_table_is_not_particular_to_one_feed`
-bounds the other captured feeds within 1%). F7's five
+bounds the other captured feeds within 1%). On the public v0.4.1 testnet five
+five-signer submissions, signed by test keys, paid 24,410,304 base units for
+BTC and 24,518,164 on average for the other four (2026-12-14, `TESTNET.md`),
+within 1% of this. F7's five
 feeds, registered with a fifteen-minute window and relayed on the example
 configuration's fourteen-minute heartbeat, are 514 submissions a day:
 **12,662,517,472 base units a day**, before any deviation-triggered update, and

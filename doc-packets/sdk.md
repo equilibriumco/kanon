@@ -242,6 +242,18 @@ the program checks the signatures whoever carried the bytes. Push readers do
 not have this exposure: they read the price account, and only the relayer
 talks to a gateway.
 
+**Privacy caveat: the timestamp window dates the round.** A private LEZ
+transaction hides its accounts and amounts, but not its timestamp validity
+window, which the sequencer checks in the clear. Pull mode sets that window to
+exactly the payload's fresh range, from three minutes before the round's
+timestamp to `max_age_ms` after it, so anyone watching can read off the exact
+round, to the millisecond, and the consumer's `max_age_ms`. RedStone publishes
+every round, so whoever guesses the feed knows the price the transaction
+settled at. A push read through the aggregator leaks the same about the price it
+read. A window coarser than the fresh range, still inside it, would hide the
+exact round; the library does not offer one yet (`AUDIT.md`, *Known
+weaknesses*).
+
 ### Combining sources: the consumer owns the policy
 
 **Cross-source policy is owned by the consumer protocol, not by this

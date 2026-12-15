@@ -82,11 +82,13 @@ the round gap above: it was measured through `oracle-gateway-1`, which skipped
 sixteen rounds in thirty minutes that `oracle-gateway-2` served, so part of that
 gap is the gateway's rather than RedStone's.
 
-**Submission latency is still unmeasured on a public chain**: fetch, assemble,
-submit, and wait for execution, on a chain with real traffic. On the local M5-01
-deployment it was 14.5 to 15.5 s from submission to a readable price, which is
-the local chain's block cadence (`TESTNET.md`): a floor, not the figure. The
-figure comes with the public deployment, after the port to LEZ v0.4.
+**Submission latency is measured on the public chain, and it is the block
+cadence.** On the local M5-01 deployment it was 14.5 to 15.5 s from submission to
+a readable price, the local chain's block cadence. On the public v0.4.1 testnet,
+on 2026-12-14, five submissions took 70 to 179 s, and the chain's clock once
+stood still for about six minutes between blocks (`TESTNET.md`, *Test feeds*).
+The packages were signed by test keys, which changes nothing here: the time is
+the chain's.
 
 The three-minute forward tolerance remains RedStone's own default for the other
 side of the window. It records what they judged adequate for skew. It is not a
@@ -102,6 +104,13 @@ a bound repeats the mistake this document corrects about the fifteen minutes.
 > 120,000 for submission latency. A smaller value
 > risks refusing honest updates. A larger value widens the window that section
 > "Replay of stale packages" describes.
+
+**On the public testnet as it runs today, 120,000 ms is not enough.** The 90
+seconds it leaves for submission were 70 to 179 s there, and a six-minute stop
+between blocks refuses a package that is not yet in a block when its window
+closes. Until block times settle, register feeds there with the ceiling,
+900,000 ms, as the M5-01 deployment's are. The provisional minimum stands for a
+chain producing blocks steadily, which is what it was derived for.
 
 For pull, part of the second term disappears and part of it does not. The consumer
 fetches the payload and verifies it in its own transaction, so the relayer's
