@@ -266,8 +266,9 @@ includes it, charges for it and applies nothing. Fetch closer to sending.
 ### Where it is deployed
 
 On the public LEZ v0.4.1 testnet since 2026-12-02: `TESTNET.md` records the
-deployment and its addresses, with F7's five feeds registered and no prices
-published yet. It also keeps the local 0.4 and v0.3.0 deployments, with the
+deployment and its addresses, with F7's five feeds registered and no RedStone
+price published yet, and five test feeds, signed by public test keys, that carry
+prices. It also keeps the local 0.4 and v0.3.0 deployments, with the
 relayer runs made against them, and the 2026-09-11 deployment on the v0.2
 testnet, which no longer exists there.
 
@@ -307,7 +308,7 @@ delivered here.
 | `FEEDS.md` | the five feeds F7 names, who signs them, and how often a round lands |
 | `TESTNET.md` | the deployments, newest first, and how to check each: today M5 on a local 0.4 sequencer, then v0.3.0, then the v0.2 public-testnet rehearsal |
 | `RELAYER.md` | running the daemon: configuration, every code it logs, and what to do about each |
-| `IDL.md` | the IDLs of the aggregator and both consumers, in Kanon's LEZ 0.4 format since SPEL has no 0.4 support: what they say, what keeps them true, and the `kanon-idl` CLI |
+| `IDL.md` | the IDLs of the aggregator and both consumers, in Kanon's LEZ 0.4 format, since SPEL had no 0.4 support while Kanon was ported: what they say, what keeps them true, and the `kanon-idl` CLI |
 | `CLI.md` | every `kanon` command, the exit codes they use, and what `--json` promises |
 | `CENTRALISATION.md` | what one operator, one key or one data provider controls, and where to check each claim |
 | `MANIPULATION-ANALYSIS.md` | the `maxAge` recommendation for both modes, and what signer compromise, replay and roster lag can and cannot do |

@@ -44,10 +44,11 @@ ones quoted here to it.
 ### 2. Scope
 
 - **Repositories:** `https://github.com/equilibriumco/kanon` at
-  `aedf72bf5ee6`; and LEZ on `dev` at `f6afdd28` (0.4), as `cli.md` says.
+  `aedf72bf5ee6`; and LEZ at `v0.4.1`, as `cli.md` says. The capture below was
+  made earlier, on `dev` at `f6afdd28`.
 - **Runtime target:** local (a standalone LEZ 0.4 sequencer), where the
   capture below was made. The public v0.4.1 testnet carries a deployment too
-  (`TESTNET.md`), with no prices published on it yet.
+  (`TESTNET.md`), with no RedStone price published on it yet.
 - **Prerequisites:** `cli.md`'s, and a feed registered and published as its
   steps 1 to 6 leave one. The capture below is a separate run of those steps,
   so its program id is not the one `cli.md` shows.

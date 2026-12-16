@@ -31,8 +31,8 @@ measure a cycle apart.
 | crate | what it is |
 | --- | --- |
 | `verifier-core` | decoding, signature recovery, the threshold, the median, freshness and value rules. Both modes call it. |
-| `aggregator-program` | the push program: `plan` and `apply` for submission, registration, rotation, pause, retirement, and the admin authority |
-| `methods/guest` | the guest binary that hands the program to LEZ's `run_program`, and the genesis key it is built with |
+| `aggregator-program` | the push program: one message handler over three kinds of actor (the admin config, each feed, each price), for submission, registration, rotation, pause, retirement, and the admin authority |
+| `methods/guest` | the guest binary that hands the handler to LEZ's `actor_entrypoint!`, and the genesis key it is built with |
 | `pull-lib` | pull mode: one call over `verifier-core`, with the consumer's own roster |
 | `reference-consumers/pull` | a consumer that verifies inline, and the trust it keeps |
 | `reference-consumers/aggregator-read` | a consumer that reads the push program's price account |
@@ -173,10 +173,11 @@ Accepted, documented, and not bugs to report. Each is argued where it is linked.
 
 ## Where we would look first
 
-- The claim-and-check split (6): every field `plan` trusts, and whether each
-  `apply` compares all of it.
-- Retirement: a shard cannot be handed back on v0.3, so a `RETIRED` marker stands
-  in, and re-registration under the same pair is allowed (decision 4).
+- The sender checks (6): every message the program sends its own actors, and
+  whether each actor accepts it from its one sender and no other.
+- Retirement: an empty state is the only unregistered one, so a `RETIRED` marker
+  stands in, and re-registration under the same pair is allowed (ADR M5-00:01,
+  decision 4).
 - The decoder's length arithmetic in `verifier-core/src/decode.rs`, against the
   32 KiB cap.
 - The round grouping and median in `verifier-core/src/feed.rs`: which package

@@ -40,7 +40,7 @@ is needed. 0.4 is the actor model merged into LEZ `dev` by PR #935
    by `rev`, since a tag can be moved and a commit cannot. What the move changed
    for Kanon was the clock: LEZ #988 left one clock account,
    `/LEZ/ClockProgramAccount/0000000`, where there had been three.
-   *Moved 2026-12-01* to the release `v0.4.1` (`34782113`), the version the
+   *Moved 2026-11-30* to the release `v0.4.1` (`34782113`), the version the
    public 0.4 testnet runs. What that move changed for Kanon:
    - **A signature grants only the root call** (LEZ #1144). Each actor a
      transaction declares carries an authority, and a program passes authority
