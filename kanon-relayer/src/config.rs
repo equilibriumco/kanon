@@ -788,7 +788,7 @@ impl RelayerConfig {
     /// or checked.
     ///
     /// For the module's dashboard reads, which may go only to these
-    /// (iftech/qa-audits#432, K-06). [`Self::parse`] validates the whole
+    /// (logos-co/audit-reports#432, K-06). [`Self::parse`] validates the whole
     /// configuration, signing key included, so every read loaded the signing
     /// key and failed for reasons unrelated to reading: a key mid-rotation, a
     /// trigger typo. @diogofriggo on #148. No key file is opened here. Each
@@ -843,7 +843,7 @@ impl RelayerConfig {
             }
             // `latest_url` appends to the URL as written, so a query here
             // would swallow the path the fetch means to ask for.
-            // iftech/qa-audits#432, K-06.
+            // logos-co/audit-reports#432, K-06.
             if !is_base_url(gateway.url()) {
                 return Err(ConfigError::GatewayUrlNotABase(gateway.url().to_owned()));
             }
@@ -965,7 +965,7 @@ impl RelayerConfig {
             // configuration naming the signing key's file as one sends the
             // signing key to the gateway. It passes the key reader: 64 hex
             // characters at mode 0600 is one line of visible ASCII.
-            // iftech/qa-audits#432, K-01. Compared as files, so a symlink
+            // logos-co/audit-reports#432, K-01. Compared as files, so a symlink
             // or a second hard link to it is the same file.
             for gateway in &self.data_service.gateways {
                 if let GatewayEntry::Keyed(keyed) = gateway {

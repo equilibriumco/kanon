@@ -141,7 +141,7 @@ const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 /// the key files the relayer reads and the hosts it sends keys to; the host
 /// does not limit which module may call this one, so any loaded module could
 /// name the signing key's file as a gateway key and a host of its own as the
-/// gateway, and receive the key on the first round. iftech/qa-audits#432,
+/// gateway, and receive the key on the first round. logos-co/audit-reports#432,
 /// K-01. `validate_config` took text too, and its errors said which paths
 /// held keys.
 fn config_path() -> Result<std::path::PathBuf, String> {
@@ -235,7 +235,7 @@ fn operator_endpoints() -> Result<(std::path::PathBuf, kanon_relayer::Endpoints)
 /// The reads took any URL from their caller, and the host does not limit which
 /// module may call this one, so any loaded module had requests to any HTTPS
 /// host or loopback port, with a path and query of its choosing, and the
-/// answer's status and error text back (iftech/qa-audits#432, K-06). The
+/// answer's status and error text back (logos-co/audit-reports#432, K-06). The
 /// operator's configuration is the one list of hosts this machine is meant to
 /// reach for Kanon. Nothing is sent before this passes. URLs match as
 /// [`kanon_relayer::gateway::same_url`] says.

@@ -114,7 +114,7 @@ module kanon_relayer {
   ; it. A configuration names key files and the hosts keys are sent to, and the
   ; host does not limit who calls a module, so taking it from the caller let
   ; any loaded module send the signing key to a host of its choosing
-  ; (iftech/qa-audits#432, K-01). On failure, `error` is the refusal the daemon
+  ; (logos-co/audit-reports#432, K-01). On failure, `error` is the refusal the daemon
   ; would have given at start-up.
   method validate_config() -> result
 
@@ -142,7 +142,7 @@ module kanon_relayer {
   ; configuration's own spelling is what is requested. Anything else is refused
   ; before a request is made. The host does not limit who calls a module, and a
   ; read that went wherever its caller said gave any loaded module requests to
-  ; any host, with the answer back (iftech/qa-audits#432, K-06). What is sent:
+  ; any host, with the answer back (logos-co/audit-reports#432, K-06). What is sent:
   ; `getAccountView` calls, and a GET for `data_service`'s latest packages, the
   ; id held to letters, digits and dashes. What comes back: the decoded fields
   ; below, a registration only if it holds at most MAX_SIGNERS signers, and on

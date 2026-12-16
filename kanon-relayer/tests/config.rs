@@ -63,7 +63,7 @@ fn a_data_service_with_no_gateways_is_refused() {
 fn a_gateway_with_a_query_or_a_fragment_is_refused() {
     // The fetch appends `/data-packages/latest/<service>` to the URL as
     // written, so `?x=` would carry that path into a query on whatever the
-    // URL names. iftech/qa-audits#432, K-06.
+    // URL names. logos-co/audit-reports#432, K-06.
     for url in [
         "http://127.0.0.1:8080/admin/reset?x=",
         "https://oracle-gateway-1.a.redstone.finance#here",

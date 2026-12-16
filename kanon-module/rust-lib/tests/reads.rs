@@ -300,7 +300,7 @@ fn published_chain(now_ms: u64) -> BTreeMap<[u8; 32], Account> {
 
 /// A configuration naming `sequencer` and `gateways`, as an operator would
 /// write one. The reads go only to the endpoints it names
-/// (iftech/qa-audits#432, K-06).
+/// (logos-co/audit-reports#432, K-06).
 fn operator(sequencer: &str, gateways: &[&str]) -> String {
     let gateways = if gateways.is_empty() {
         vec!["\"https://gateway.example\"".to_owned()]
@@ -441,7 +441,7 @@ fn a_retired_feed_reads_as_retired_rather_than_as_never_registered() {
 fn a_sequencer_the_operator_did_not_configure_is_not_read() {
     // Any module the host has loaded can call this one, so a read that went
     // wherever it was told was a request to any host, with the answer back
-    // (iftech/qa-audits#432, K-06). This chain would answer `fresh`.
+    // (logos-co/audit-reports#432, K-06). This chain would answer `fresh`.
     let chain = sequencer(published_chain(SIGNED_AT + 5_000));
     let configured = sequencer(published_chain(SIGNED_AT + 5_000));
     let s = as_operator(&configured.url, &[], || {
@@ -464,7 +464,7 @@ fn a_sequencer_the_operator_did_not_configure_is_not_read() {
 fn a_registration_with_more_signers_than_any_feed_holds_is_not_echoed() {
     // The roster comes back to the caller as hex. A sequencer serving a
     // registration no aggregator could hold is serving bytes of its own
-    // choosing, so it is refused rather than rendered (iftech/qa-audits#432,
+    // choosing, so it is refused rather than rendered (logos-co/audit-reports#432,
     // K-06).
     let crowd: Vec<SigningKey> = (1..=13u8)
         .map(|i| SigningKey::from_bytes(&[i; 32].into()).expect("a valid scalar"))
@@ -712,7 +712,7 @@ fn a_data_service_that_is_not_an_id_is_refused_before_anything_is_sent() {
 #[test]
 fn a_gateway_the_operator_did_not_configure_is_not_asked() {
     // As for the sequencer: a gateway the caller names and the operator did
-    // not is never sent a request (iftech/qa-audits#432, K-06). This one
+    // not is never sent a request (logos-co/audit-reports#432, K-06). This one
     // would serve a payload that verifies.
     let chain = sequencer(published_chain(SIGNED_AT + 5_000));
     let served = gateway::serving(signed_body(&keys()));

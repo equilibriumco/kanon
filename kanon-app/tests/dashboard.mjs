@@ -72,7 +72,7 @@ const closed = await new Promise((ok) => {
 });
 
 // The module reads only from the sequencer and gateways the operator's relayer
-// configuration names (iftech/qa-audits#432, K-06), from the file
+// configuration names (logos-co/audit-reports#432, K-06), from the file
 // KANON_RELAYER_CONFIG names. Set before the app starts, so the module's
 // process inherits it, and rewritten when a test points the app elsewhere:
 // the module reads it on every call.
