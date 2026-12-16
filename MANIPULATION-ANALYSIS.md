@@ -97,9 +97,10 @@ fifteen minutes is: someone who works with these signers picked it. Treating it 
 a bound repeats the mistake this document corrects about the fifteen minutes.
 
 > **Provisional recommendation: a minimum of 120,000 ms (two minutes) for push.**
-> This figure is a starting point and not a derivation. The round gap and the age
-> of a round when served are measured now, and submission latency is not, so it can
-> still move in either direction. What is measured is the small part: a 20,000 ms gap
+> This figure is a starting point and not a derivation. The round gap, the age of
+> a round when served and submission latency are all measured now, but latency only
+> on a local chain and in one public session, so it can still move in either
+> direction. The first two are the small part: a 20,000 ms gap
 > and a round about 10,000 ms old when first served leave about 90 seconds of the
 > 120,000 for submission latency. A smaller value
 > risks refusing honest updates. A larger value widens the window that section
@@ -115,13 +116,14 @@ chain producing blocks steadily, which is what it was derived for.
 For pull, part of the second term disappears and part of it does not. The consumer
 fetches the payload and verifies it in its own transaction, so the relayer's
 scheduling overhead is gone: no heartbeat interval, no deviation trigger, no retry
-back-off. Transaction latency stays. `verify_feed` reads the clock while the
-program runs, so the package keeps ageing through submission and inclusion until
-the moment it executes.
+back-off. Transaction latency stays. The transaction's timestamp window is
+checked when it executes, so the package keeps ageing through submission and
+inclusion until that moment.
 
 The measurement a pull consumer needs is therefore fetch-to-execution, not
 fetch-to-submit. A pull consumer can run tighter than push once it knows that
-figure. Until then the same 120,000 ms applies, with the same uncertainty.
+figure. Until then the same applies as for push: 120,000 ms on a chain producing
+blocks steadily, and the ceiling on the public testnet as it runs today.
 
 A pull consumer must not treat `maxAge` as a formality because its own fetch was
 recent. Kanon verifies the timestamp of the signer, not the timestamp of the fetch.
