@@ -31,7 +31,8 @@ it, so it waits for that branch to merge and ships with a program upgrade.
 ## Why not SPEL
 
 Up to LEZ v0.2 the IDLs were SPEL's, generated from the guest source, and
-SPEL's `spel` CLI read them (M4-12). SPEL has no LEZ 0.3 or 0.4 support, and
+SPEL's `spel` CLI read them (M4-12). SPEL had no LEZ 0.3 or 0.4 support while
+Kanon was ported (v0.8, built on 0.4, came after and retired the macro M4 used), and
 the client advised going without it for now (2026-10-21). SPEL's format also no longer fits: it describes
 instructions over a list of accounts, and on LEZ 0.4 a program is an actor
 per account that receives one message.

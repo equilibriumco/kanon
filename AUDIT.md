@@ -31,8 +31,8 @@ measure a cycle apart.
 | crate | what it is |
 | --- | --- |
 | `verifier-core` | decoding, signature recovery, the threshold, the median, freshness and value rules. Both modes call it. |
-| `aggregator-program` | the push program: `plan` and `apply` for submission, registration, rotation, pause, retirement, and the admin authority |
-| `methods/guest` | the guest binary that hands the program to LEZ's `run_program`, and the genesis key it is built with |
+| `aggregator-program` | the push program: one message handler over three kinds of actor (the admin config, each feed, each price), for submission, registration, rotation, pause, retirement, and the admin authority |
+| `methods/guest` | the guest binary that hands the handler to LEZ's `actor_entrypoint!`, and the genesis key it is built with |
 | `pull-lib` | pull mode: one call over `verifier-core`, with the consumer's own roster |
 | `reference-consumers/pull` | a consumer that verifies inline, and the trust it keeps |
 | `reference-consumers/aggregator-read` | a consumer that reads the push program's price account |
@@ -157,17 +157,27 @@ Accepted, documented, and not bugs to report. Each is argued where it is linked.
   roster's packages and name each signer they leave out. Which twelve is the
   operator's choice, and the program cannot tell. [ADR M5-00:01][m500],
   decision 10.
-- **Submission is permissionless,** and on LEZ v0.3 a refused one is charged to
-  whoever sent it. `MANIPULATION-ANALYSIS.md`, *Signer compromise*.
+- **Submission is permissionless,** and a refused one is charged, for what it
+  ran, to whoever sent it. `MANIPULATION-ANALYSIS.md`, *Signer compromise*.
+- **A private transaction's timestamp window is public, and it dates the
+  round.** LEZ checks the window in the clear, and the pull library sets it to
+  exactly the payload's fresh range, `[at - MAX_AHEAD_MS, at + max_age_ms]`
+  (`fresh_while`). An observer reads off the RedStone round to the millisecond
+  and the consumer's `max_age_ms`, and with a guess at the feed, the price the
+  transaction used, since RedStone publishes every round. A push read leaks the
+  same of the published price. A window coarser than the fresh range but inside
+  it would hide the exact round; it is not offered yet. `doc-packets/sdk.md`,
+  *Privacy caveat*.
 - **RedStone's own price formation is trusted.** Kanon checks that a quorum
   signed, not that what they signed was right.
 
 ## Where we would look first
 
-- The claim-and-check split (6): every field `plan` trusts, and whether each
-  `apply` compares all of it.
-- Retirement: a shard cannot be handed back on v0.3, so a `RETIRED` marker stands
-  in, and re-registration under the same pair is allowed (decision 4).
+- The sender checks (6): every message the program sends its own actors, and
+  whether each actor accepts it from its one sender and no other.
+- Retirement: an empty state is the only unregistered one, so a `RETIRED` marker
+  stands in, and re-registration under the same pair is allowed (ADR M5-00:01,
+  decision 4).
 - The decoder's length arithmetic in `verifier-core/src/decode.rs`, against the
   32 KiB cap.
 - The round grouping and median in `verifier-core/src/feed.rs`: which package

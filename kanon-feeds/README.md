@@ -11,8 +11,9 @@ They are two crates, not one, because of F9: a program that uses only pull must
 not depend on any aggregator crate. `kanon-feeds-pull` depends on none, and CI's
 `pull has no aggregator dependency` job checks its closure.
 
-Up to LEZ v0.2 these were SPEL extensions (M4-17). SPEL has no 0.3 or 0.4
-support, and on 0.4 a program is a handler of messages, so they are now plain
+Up to LEZ v0.2 these were SPEL extensions (M4-17). SPEL had no 0.3 or 0.4
+support while Kanon was ported (v0.8 came after, and retired the macro they
+used), and on 0.4 a program is a handler of messages, so they are now plain
 libraries: a dependency and one call in the program's handler.
 
 ## Hooking a program in

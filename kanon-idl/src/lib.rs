@@ -19,7 +19,7 @@
 //!
 //! `aggregator-idl.json` is the adaptor's own IDL, and the one artefact here that
 //! this repository defines. It is in Kanon's `kanon-lez-0.4` format, written by
-//! hand, because SPEL, which generated it up to LEZ v0.2, has no 0.4 support.
+//! hand: SPEL, which generated it up to v0.2, had no 0.4 support at the port.
 //! `kanon-idl-cli` reads it, and the tests there hold it to the program: every
 //! call against `kanon-sdk`'s builder, every type against its Rust type.
 //!

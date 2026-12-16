@@ -959,7 +959,7 @@ fn pause_and_unpause_send_the_lever_for_the_feed_named() {
 
 #[test]
 fn every_feed_command_by_a_key_that_is_not_the_admin_is_refused_before_anything_is_sent() {
-    // The courtesy check reaches the feed commands too: on v0.3 being told no
+    // The courtesy check reaches the feed commands too: on LEZ being told no
     // on chain is charged. All five, not one: with the check removed from four
     // of them, a test running only `deregister` stayed green. @diogofriggo on
     // #100.
