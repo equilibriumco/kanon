@@ -370,7 +370,7 @@ impl OnRoster {
 /// Keeps the packages `roster` signed, for a payload the feed will verify.
 ///
 /// The program refuses a whole payload over one package from a signer outside
-/// the roster, even when the rest reach the threshold (SEC1), and on LEZ v0.3 a
+/// the roster, even when the rest reach the threshold (SEC1), and on LEZ a
 /// refusal is charged. A gateway serves every signer the data service has, so
 /// the day RedStone adds one, a submitter that forwards everything pays for a
 /// refusal every round -- and a service with more signers than a roster may hold

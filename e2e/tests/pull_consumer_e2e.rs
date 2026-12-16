@@ -32,12 +32,12 @@
 //! fixed, because the guest compiles the authority's account in, and funded
 //! from a genesis account each run, because every transaction pays.
 //!
-//! # What v0.3 changed about settling
+//! # What a settlement carries
 //!
-//! A settlement carries the order and the feed's trust as the caller read
-//! them, and the consumer's `plan` verifies against those; each account's
-//! `apply` refuses anything but what is stored. This suite settles with what it
-//! reads back from the chain, which is what a real caller does.
+//! On LEZ 0.4 a settlement carries the order id and the payload, and nothing
+//! the caller read: it goes to the order, which asks the feed's trust actor to
+//! verify, and the trust verifies against its own roster, never the caller's.
+//! This suite then waits for the filled order to appear on chain.
 #[path = "support/chain.rs"]
 mod chain;
 use chain::{account_of, chain_now_ms, decode, deploy, fresh_key, fund, send, shard_when};

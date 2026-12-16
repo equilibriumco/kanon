@@ -435,8 +435,9 @@ on 1.
    non-zero `dropped` beside a silent signer may be a scale or format problem
    rather than a removal.
 
-Out of scope for this release: the testnet deployment. The v0.4 testnet is up
-since 2026-12-01, and Kanon's deployment on it is the next step. The IDL-driven CLI, `kanon-idl`, builds any call from the program's
+Out of scope for this release: relaying RedStone's prices on the public testnet.
+Kanon is deployed there since 2026-12-02 (`TESTNET.md`), and the relayer runs once
+a RedStone API key is arranged. The IDL-driven CLI, `kanon-idl`, builds any call from the program's
 IDL without signing it; `IDL.md` documents it. A service
 that signs with more than twelve is served by registering twelve of them:
 `submit` sends only the roster's packages.

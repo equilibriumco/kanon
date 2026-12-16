@@ -10,7 +10,7 @@
 //!
 //! # Each command reads the config first
 //!
-//! On LEZ v0.3 a refused transaction is still charged, so where the stored
+//! On LEZ a refused transaction is still charged, so where the stored
 //! config already shows the program will refuse -- an authority that is
 //! already established, a signer that is not the admin, a signer that is not
 //! the nominee -- the command refuses here instead, before anything is signed.

@@ -171,8 +171,8 @@ takes them from an account it owns and governs itself, never from the payload.
    `MANIPULATION-ANALYSIS.md`).
 
 Out of scope: rosters over twelve signers. SPEL, which carried the modes as
-extensions up to LEZ v0.2, does not support 0.4; `kanon-feeds` replaces those
-extensions.
+extensions up to LEZ v0.2, had no 0.4 support while Kanon was ported (v0.8 came
+after); `kanon-feeds` replaces those extensions.
 
 ### 7. Additional context
 
