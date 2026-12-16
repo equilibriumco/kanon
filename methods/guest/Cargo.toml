@@ -20,8 +20,8 @@ verifier-core = { path = "../../verifier-core", version = "0.1.0" }
 kanon-idl = { path = "../../kanon-idl", version = "0.1.0" }
 
 # The aggregator program. The instruction set and the feed state live there so
-# the host can test them; this binary hands its `plan` and `apply` to LEZ's
-# `run_program`, because the guest is what LEZ executes.
+# the host can test them; this binary hands its handler to LEZ's
+# `actor_entrypoint!`, because the guest is what LEZ executes.
 aggregator-program = { path = "../../aggregator-program", version = "0.1.0" }
 
 # LEZ, spelled with the `rev` the root workspace uses: cargo only unifies the two

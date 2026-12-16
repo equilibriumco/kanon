@@ -84,8 +84,8 @@ pub fn publish(
 }
 
 /// [`publish`], given the account a first write would have created from the
-/// verified feed. The form LEZ v0.3's price-account `apply` takes, since `plan`
-/// built that account and `apply` sees only the stored one.
+/// verified feed: what the price actor runs on a `Publish` from its feed when
+/// it already holds a price; an empty actor takes the new account whole.
 ///
 /// # Errors
 ///

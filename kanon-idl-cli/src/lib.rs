@@ -10,8 +10,8 @@
 //! each actor's state and of each event, so what the chain hands back can be
 //! read by the same file.
 //!
-//! SPEL's IDL described LEZ 0.2's instructions over account lists, and SPEL has
-//! no 0.3 or 0.4 support, so this format is Kanon's own.
+//! SPEL's IDL described LEZ 0.2's instructions over account lists, and SPEL had
+//! no 0.3 or 0.4 support while Kanon was ported, so this format is Kanon's own.
 //! It keeps SPEL's spelling of types (`{"array": ["u8", 32]}`, `{"vec": ..}`,
 //! `{"option": ..}`, `{"defined": ..}`) so a reader of one reads the other.
 //!

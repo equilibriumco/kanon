@@ -267,8 +267,8 @@ pub fn verify_price<B: VerifierBackend>(
 /// Verifies a payload at the moment it was signed, for a chain that enforces
 /// freshness itself.
 ///
-/// LEZ v0.3 is one: a program verifies in its `plan`, which reads no account,
-/// so there is no clock to pass [`verify_price`]. This checks everything
+/// LEZ since v0.3 is one: a program is given no clock account to read, so
+/// there is no clock to pass [`verify_price`]. This checks everything
 /// [`verify_price`] does except staleness, and returns the staleness rule as
 /// [`AsSigned::fresh`], the chain times at which the payload is fresh under
 /// the consumer's own `max_age_ms`. The consumer states it as the

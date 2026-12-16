@@ -186,7 +186,7 @@ pub enum SettleError {
     /// and this carries it rather than flattening it, which is what leaves an
     /// unauthorised signer distinguishable from a malformed payload at the
     /// program's boundary. Staleness is not among them since v0.3: the chain
-    /// refuses a stale settlement before any account's `apply` runs.
+    /// refuses a stale settlement before anything is applied.
     Verify(VerifyError),
     /// The verified price has not reached the order's limit.
     ///

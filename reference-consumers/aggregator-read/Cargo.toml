@@ -1,7 +1,7 @@
 # Reference consumer A: the aggregator-read half.
 #
 # The logic is here so the host workspace can test it; the guest binary under
-# `guest/` hands its `plan` and `apply` to LEZ, because that is what LEZ executes. The same split
+# `guest/` hands its handler to LEZ's `actor_entrypoint!`, because that is what LEZ executes. The same split
 # `aggregator-program` and reference consumer B both use.
 #
 # `kanon-idl` is the point of this crate rather than an incidental dependency.
