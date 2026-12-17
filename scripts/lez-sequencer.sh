@@ -659,6 +659,30 @@ start_host() {
   )
 }
 
+# LEZ's Bedrock resolver runs `cargo metadata --locked` over LEZ's workspace, so
+# it needs LEZ's sources. A checkout `build` made has them; one `fetch` extracted
+# from the image holds only the binaries and `bedrock/`. Runners that share a home
+# never noticed, because the image workflow's build checkout was already there; a
+# fresh runner (GitHub's own, every time) failed here with "could not find
+# `Cargo.toml`". The pinned revision's tree is laid over the payload, keeping
+# every file the image put there, and without a `.git`, so `fetch` still owns the
+# directory.
+lez_sources_for_resolver() {
+  local root tmp rev
+  root="$(checkout_dir)"
+  [ ! -f "$root/Cargo.toml" ] || return 0
+  rev="$(lez_rev)"
+  log "fetching LEZ's sources at $rev for the bedrock resolver"
+  tmp="$(mktemp -d)"
+  git -C "$tmp" init -q
+  git -C "$tmp" fetch -q --depth 1 "$LEZ_REPO_URL" "$rev" \
+    || { rm -rf "$tmp"; die "could not fetch LEZ at $rev"; }
+  git -C "$tmp" archive FETCH_HEAD | tar -x -C "$root" --skip-old-files \
+    || { rm -rf "$tmp"; die "could not lay LEZ's sources over $root"; }
+  rm -rf "$tmp"
+  [ -f "$root/Cargo.toml" ] || die "LEZ's sources at $rev have no Cargo.toml"
+}
+
 # LEZ's single-node Bedrock, for an indexed stack: its compose file in the
 # container runtime, as before LEZ 0.4, and the node binary `build` resolved in
 # the host runtime, run from a copy of the same two configs under the state
@@ -675,6 +699,7 @@ bedrock_up() {
     # build of the Cargo-resolved Logos revision. LEZ's own resolver does that;
     # it is run once per checkout and its output reused.
     if [ ! -x "$dir/.resolved/logos-blockchain-node" ]; then
+      lez_sources_for_resolver
       log "resolving the bedrock node binary (first run builds or downloads it)"
       bash "$dir/tools/resolve_bedrock_node_in_docker.sh"
     fi
