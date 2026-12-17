@@ -1,0 +1,156 @@
+{
+ "BTC": [
+  {
+   "dataFeedId": "BTC",
+   "dataPackageId": "BTC",
+   "dataPoints": [
+    {
+     "dataFeedId": "BTC",
+     "value": 77769.9382256
+    }
+   ],
+   "dataServiceId": "redstone-primary-prod",
+   "isSignatureValid": true,
+   "signature": "xyztjw4TaUeS/VamDrQQkyFqlGXiQcDdgcBaA4Oiiod92NtQXGu3ZAc0i057a3LpUJHYbT9+6NdSxr1zYhgNoBs=",
+   "signerAddress": "0xDD682daEC5A90dD295d14DA4b0bec9281017b5bE",
+   "timestampMilliseconds": 1789384820000
+  },
+  {
+   "dataFeedId": "BTC",
+   "dataPackageId": "BTC",
+   "dataPoints": [
+    {
+     "dataFeedId": "BTC",
+     "value": 77772.08849976
+    }
+   ],
+   "dataServiceId": "redstone-primary-prod",
+   "isSignatureValid": true,
+   "signature": "yzccrnVg9zdL2LJNsAjjCQ8bpDW72dBHywm5DRR4K+Upt3+yht7gMijCxs+LCk4N0plkoVRCeZrbEq1L1uiEGhw=",
+   "signerAddress": "0x8BB8F32Df04c8b654987DAaeD53D6B6091e3B774",
+   "timestampMilliseconds": 1789384820000
+  },
+  {
+   "dataFeedId": "BTC",
+   "dataPackageId": "BTC",
+   "dataPoints": [
+    {
+     "dataFeedId": "BTC",
+     "value": 77772.695
+    }
+   ],
+   "dataServiceId": "redstone-primary-prod",
+   "isSignatureValid": true,
+   "signature": "54+7yXgSjj8qkEzMUhYb9yLVBCHq6+7Zb6h83vpV1ignDMT/YqRHfy0r1+Rn29a9op3HhkU6UkasH1/8H2P3Bhw=",
+   "signerAddress": "0x51Ce04Be4b3E32572C4Ec9135221d0691Ba7d202",
+   "timestampMilliseconds": 1789384820000
+  },
+  {
+   "dataFeedId": "BTC",
+   "dataPackageId": "BTC",
+   "dataPoints": [
+    {
+     "dataFeedId": "BTC",
+     "value": 77772.695
+    }
+   ],
+   "dataServiceId": "redstone-primary-prod",
+   "isSignatureValid": true,
+   "signature": "q+z8zCN+u4XFhf1JcUHuU7oULTLBd/jLRmXXGFs7nosZEyV3UWSmPVsbcLGn9/QAbEjFtVONDnueiCSb0fXliBw=",
+   "signerAddress": "0x9c5AE89C4Af6aA32cE58588DBaF90d18a855B6de",
+   "timestampMilliseconds": 1789384820000
+  },
+  {
+   "dataFeedId": "BTC",
+   "dataPackageId": "BTC",
+   "dataPoints": [
+    {
+     "dataFeedId": "BTC",
+     "value": 77774.38788125
+    }
+   ],
+   "dataServiceId": "redstone-primary-prod",
+   "isSignatureValid": true,
+   "signature": "PZLhrBqAPOlh5N8PlBOjmu+Mp9Zpk6u/ZGS74PkrFpZ7RLdEONr8Hl+mKw4vivCw1sikYPR1wxuM5hHpoxo25hw=",
+   "signerAddress": "0xdEB22f54738d54976C4c0fe5ce6d408E40d88499",
+   "timestampMilliseconds": 1789384820000
+  }
+ ],
+ "ETH": [
+  {
+   "dataFeedId": "ETH",
+   "dataPackageId": "ETH",
+   "dataPoints": [
+    {
+     "dataFeedId": "ETH",
+     "value": 2512.0146875
+    }
+   ],
+   "dataServiceId": "redstone-primary-prod",
+   "isSignatureValid": true,
+   "signature": "KmNrijObgZiKKhwZClN6Fq89bwlkSPPwt3CA8S/fqAEMq11dDjGAwdKjy36F5gpBmW8G4el0bAcu0V5P+3X7mRs=",
+   "signerAddress": "0xDD682daEC5A90dD295d14DA4b0bec9281017b5bE",
+   "timestampMilliseconds": 1789384820000
+  },
+  {
+   "dataFeedId": "ETH",
+   "dataPackageId": "ETH",
+   "dataPoints": [
+    {
+     "dataFeedId": "ETH",
+     "value": 2512.00840916
+    }
+   ],
+   "dataServiceId": "redstone-primary-prod",
+   "isSignatureValid": true,
+   "signature": "qgqUQNmZlGyawCiNhEI+Hl6Ms1rQ7q/xn91U4PyfJRYKVbPCkBPrxKtivM6gzJwUQ0l/O5iKNGQYiHdd8Xkp4Rw=",
+   "signerAddress": "0x8BB8F32Df04c8b654987DAaeD53D6B6091e3B774",
+   "timestampMilliseconds": 1789384820000
+  },
+  {
+   "dataFeedId": "ETH",
+   "dataPackageId": "ETH",
+   "dataPoints": [
+    {
+     "dataFeedId": "ETH",
+     "value": 2512.197063
+    }
+   ],
+   "dataServiceId": "redstone-primary-prod",
+   "isSignatureValid": true,
+   "signature": "rr0US2haLIZBz3yZzCX65nwZ6YcgxAqJuyv2YGYM7W1b8gZclQ2TUCQF5mMrGG7nuPrJNr+gbWaXhfWdKaTYThs=",
+   "signerAddress": "0x51Ce04Be4b3E32572C4Ec9135221d0691Ba7d202",
+   "timestampMilliseconds": 1789384820000
+  },
+  {
+   "dataFeedId": "ETH",
+   "dataPackageId": "ETH",
+   "dataPoints": [
+    {
+     "dataFeedId": "ETH",
+     "value": 2512.1870674
+    }
+   ],
+   "dataServiceId": "redstone-primary-prod",
+   "isSignatureValid": true,
+   "signature": "yw2jQHitHk5+vuMUyprAwToirjS9RUbItmTkSiwf6d42Sw2ekGM2fS1CWt0zyvoV4hh8OFiD631M/+rzaYcuZxs=",
+   "signerAddress": "0x9c5AE89C4Af6aA32cE58588DBaF90d18a855B6de",
+   "timestampMilliseconds": 1789384820000
+  },
+  {
+   "dataFeedId": "ETH",
+   "dataPackageId": "ETH",
+   "dataPoints": [
+    {
+     "dataFeedId": "ETH",
+     "value": 2512.197063
+    }
+   ],
+   "dataServiceId": "redstone-primary-prod",
+   "isSignatureValid": true,
+   "signature": "dduFoP219FdlV7fYbHHZ2DOSuKIWPuPtFaEO0kz/rclgTJmcggHRQRBmMCPm99+PJvopA+YLP0PKYUnpe2AghRs=",
+   "signerAddress": "0xdEB22f54738d54976C4c0fe5ce6d408E40d88499",
+   "timestampMilliseconds": 1789384820000
+  }
+ ]
+}

@@ -1,0 +1,6 @@
+# Materialised by `nix run .#generate`, for bare `cargo` in rust-lib/.
+rust-lib/generated/
+logos-rust-sdk-src/
+rust-lib/target/
+result
+result-*

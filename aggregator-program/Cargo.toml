@@ -1,0 +1,52 @@
+# The push-mode aggregator: the messages it accepts, the state it keeps, and the
+# handler that runs each delivery.
+#
+# The program LEZ executes is the guest binary under `methods/guest/src/bin/`.
+# This crate is what the guest delegates to, which is what makes the logic
+# testable on the host.
+[package]
+name = "aggregator-program"
+description = "Push-mode LEZ aggregator: verifies RedStone packages and writes the canonical price account"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+verifier-core.workspace = true
+
+# The canonical price account this program exists to populate, and the
+# `AccountId` its identifier fields are made of. Through `kanon-idl` rather than
+# from upstream directly, so "re-exported, not forked" has one place it happens.
+kanon-idl.workspace = true
+
+# LEZ's actor types and executor, at the one revision every manifest spells
+# (ADR 31's argument for spelling the pin once).
+lee_core.workspace = true
+
+# The hash the PDA seeds are made with (`address.rs`).
+sha2.workspace = true
+
+# The derives the messages and the stored state need on the wire.
+borsh = { workspace = true, features = ["derive"] }
+serde = { workspace = true }
+
+[dev-dependencies]
+# The pull path, for `tests/error_parity.rs` alone. This direction is the one that
+# costs nothing: a dev-dependency is outside `--edges normal,build`, so it cannot
+# appear in `pull-lib`'s build closure. The `pull-independence` job pins that
+# closure and runs against this edge; the reverse dependency is what it exists to
+# refuse. `[M3-04:01]` records why the test has to live on this side.
+pull-lib.workspace = true
+# The committed RedStone capture is JSON, read through `verifier-core`'s own
+# `tests/support/vectors.rs`.
+serde_json = "1"
+# What the committed RedStone capture is encoded in. The fixture reader is
+# `verifier-core/tests/support/vectors.rs`, included by path rather than shared
+# through a crate, so its dependencies are declared by each consumer.
+hex = "0.4"
+# The signed-payload builder, for the one S3 dimension no captured payload can
+# reach: a package carrying a zero or negative value. The captures committed here
+# contain none, so this test signs its own deterministic fixture --
+# `[M2-16:01]` records it. Dev-only, and `verifier-core/tests/feature_edges.rs`
+# is what keeps it off a normal edge.
+verifier-core = { workspace = true, features = ["test-fixtures"] }

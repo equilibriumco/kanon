@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kanon feeds overview</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#171717;font-family:'Public Sans',sans-serif;color:#FFFFFF}
+a{color:#ED7B58}a:hover{color:#F55702}
+</style>
+</helmet>
+<div style="width: 1280px; height: 800px; box-sizing: border-box; padding: 32px 40px; display: flex; flex-direction: column; gap: 24px; background: #171717; color: #FFFFFF; font-family: 'Public Sans', sans-serif;">
+
+  <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 24px;">
+    <div style="display: flex; flex-direction: column; gap: 4px;">
+      <div style="font-size: 12px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: #ED7B58;">Kanon · RedStone on LEZ</div>
+      <h1 style="margin: 0; font-size: 30px; font-weight: 700;">Feeds</h1>
+    </div>
+    <div style="display: flex; align-items: center; gap: 12px;">
+      <div style="display: flex; flex-direction: column; gap: 2px; align-items: flex-end;">
+        <div style="font-size: 12px; color: #A4A4A4;">Sequencer</div>
+        <div style="font-size: 14px; font-family: monospace;">testnet.lez.logos.co</div>
+      </div>
+      <div style="width: 1px; height: 32px; background: #333333;"></div>
+      <div style="display: flex; flex-direction: column; gap: 2px; align-items: flex-end;">
+        <div style="font-size: 12px; color: #A4A4A4;">Aggregator</div>
+        <div style="font-size: 14px; font-family: monospace;">9166c6f3…c166823e8ae113c1f7</div>
+      </div>
+      <a href="Connection.dc.html" style="display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; border: 1px solid #434343; border-radius: 8px; color: #FFFFFF; text-decoration: none; font-size: 14px; font-weight: 500; background: #2F2F2F;">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+        Connection
+      </a>
+    </div>
+  </div>
+
+  <div style="display: flex; gap: 12px;">
+    <div style="flex: 1 1 0; padding: 16px; background: #1C1C1C; border: 1px solid #333333; border-radius: 8px; display: flex; flex-direction: column; gap: 6px;">
+      <div style="font-size: 12px; color: #A4A4A4;">Chain clock</div>
+      <div style="font-size: 24px; font-weight: 700;">12:29:54 UTC</div>
+      <div style="font-size: 12px; color: #969696;">2026-08-14 · read from the clock account</div>
+    </div>
+    <div style="flex: 1 1 0; padding: 16px; background: #1C1C1C; border: 1px solid #333333; border-radius: 8px; display: flex; flex-direction: column; gap: 6px;">
+      <div style="font-size: 12px; color: #A4A4A4;">Fresh</div>
+      <div style="font-size: 24px; font-weight: 700;">2 <span style="font-size: 14px; font-weight: 400; color: #969696;">of 5 feeds</span></div>
+      <div style="font-size: 12px; color: #969696;">Within the registered maxAge</div>
+    </div>
+    <div style="flex: 1 1 0; padding: 16px; background: #1C1C1C; border: 1px solid #333333; border-radius: 8px; display: flex; flex-direction: column; gap: 6px;">
+      <div style="font-size: 12px; color: #A4A4A4;">Need attention</div>
+      <div style="font-size: 24px; font-weight: 700; color: #FEBC2E;">3</div>
+      <div style="font-size: 12px; color: #969696;">Stale, unpublished or unregistered</div>
+    </div>
+    <div style="flex: 1 1 0; padding: 16px; background: #1C1C1C; border: 1px solid #333333; border-radius: 8px; display: flex; flex-direction: column; gap: 6px;">
+      <div style="font-size: 12px; color: #A4A4A4;">Refreshed</div>
+      <div style="font-size: 24px; font-weight: 700;">4 s ago</div>
+      <div style="font-size: 12px; color: #969696;">Every 10 s, one RedStone round</div>
+    </div>
+  </div>
+
+  <div style="flex-grow: 1; background: #1C1C1C; border: 1px solid #333333; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden;">
+    <div style="display: grid; grid-template-columns: 1.1fr 1.6fr 1.3fr 1.6fr 1fr 1.3fr 44px; gap: 16px; align-items: center; padding: 12px 20px; border-bottom: 1px solid #333333; font-size: 12px; font-weight: 500; color: #A4A4A4;">
+      <div>Feed</div><div style="text-align: right;">Price (USD)</div><div>Observed</div><div>Age / maxAge</div><div>Quorum</div><div>Status</div><div></div>
+    </div>
+    <sc-for list="{{rows}}" as="row" hint-placeholder-count="5">
+      <a href="FeedDetail.dc.html" style="display: grid; grid-template-columns: 1.1fr 1.6fr 1.3fr 1.6fr 1fr 1.3fr 44px; gap: 16px; align-items: center; padding: 0 20px; min-height: 64px; border-bottom: 1px solid #2B303B; color: #FFFFFF; text-decoration: none;">
+        <div style="display: flex; flex-direction: column; gap: 2px;">
+          <div style="font-size: 16px; font-weight: 700;">{{row.feed}}</div>
+          <div style="font-size: 12px; color: #969696;">{{row.pair}}</div>
+        </div>
+        <div style="text-align: right; font-size: 16px; font-weight: 500; font-variant-numeric: tabular-nums;">{{row.price}}</div>
+        <div style="font-size: 14px; color: #A4A4A4; font-variant-numeric: tabular-nums;">{{row.observed}}</div>
+        <div style="display: flex; flex-direction: column; gap: 6px;">
+          <div style="font-size: 12px; color: #A4A4A4; font-variant-numeric: tabular-nums;">{{row.age}}</div>
+          <div style="height: 4px; border-radius: 999px; background: #333333; overflow: hidden;">
+            <div style="{{row.barStyle}}"></div>
+          </div>
+        </div>
+        <div style="font-size: 14px; color: #A4A4A4;">{{row.quorum}}</div>
+        <div>
+          <span style="{{row.badgeStyle}}">
+            <span style="{{row.dotStyle}}"></span>{{row.status}}
+          </span>
+        </div>
+        <div style="display: flex; justify-content: flex-end; color: #969696;" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+        </div>
+      </a>
+    </sc-for>
+    <div style="margin-top: auto; padding: 12px 20px; display: flex; justify-content: space-between; align-items: center; border-top: 1px solid #333333; font-size: 12px; color: #969696;">
+      <div>Read from the chain; nothing here needs the relayer running or a key.</div>
+      <a href="DryRun.dc.html" style="display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; border-radius: 8px; background: #ED7B58; color: #171717; text-decoration: none; font-size: 14px; font-weight: 700;">
+        Pull dry run
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
+      </a>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const badge = (fg, border) => 'display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px; border-radius: 999px; font-size: 12px; font-weight: 700; border: 1px solid ' + border + '; color: ' + fg + ';';
+    const dot = (c) => 'width: 8px; height: 8px; border-radius: 999px; background: ' + c + ';';
+    const bar = (pct, c) => 'width: ' + pct + '%; height: 4px; background: ' + c + ';';
+    const fresh = { badgeStyle: badge('#49F563', 'rgba(73,245,99,0.4)'), dotStyle: dot('#49F563'), status: 'Fresh' };
+    return {
+      rows: [
+        { feed: 'BTC', pair: 'BTC / USD', price: '62,818.95637347', observed: '12:29:50', age: '4 s of 60 s', barStyle: bar(7, '#49F563'), quorum: '3 of 5', ...fresh },
+        { feed: 'ETH', pair: 'ETH / USD', price: '1,876.376858', observed: '12:29:50', age: '4 s of 60 s', barStyle: bar(7, '#49F563'), quorum: '3 of 5', ...fresh },
+        { feed: 'SOL', pair: 'SOL / USD', price: '75.46000129', observed: '12:27:40', age: '2 min 14 s of 60 s', barStyle: bar(100, '#FEBC2E'), quorum: '3 of 5', badgeStyle: badge('#FEBC2E', 'rgba(254,188,46,0.4)'), dotStyle: dot('#FEBC2E'), status: 'Stale' },
+        { feed: 'XMR', pair: 'XMR / USD', price: '—', observed: '—', age: 'never published', barStyle: bar(0, '#333333'), quorum: '3 of 5', badgeStyle: badge('#A4A4A4', '#434343'), dotStyle: dot('#969696'), status: 'Unpublished' },
+        { feed: 'ZEC', pair: 'not registered', price: '—', observed: '—', age: '—', barStyle: bar(0, '#333333'), quorum: '—', badgeStyle: badge('#A4A4A4', '#434343'), dotStyle: 'width: 8px; height: 8px; border-radius: 999px; border: 1px solid #969696;', status: 'Unregistered' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

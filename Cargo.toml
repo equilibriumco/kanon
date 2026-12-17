@@ -1,38 +1,86 @@
-# Root workspace.
+# The product workspace: `verifier-core` and the crates around it, which are what
+# ships.
 #
-# The repository holds two host-side projects under `m0/`: `cost-baseline/` (bare
-# RISC Zero) and `lez-probe/` (the same workload inside a LEZ program). They live in
-# their own directory because they are M0's measurement harnesses rather than product
-# code, and M1 adds the product crates at the root. They share a risc0 pin and the
-# host-side signing crates, and are one workspace so `cargo test --workspace` runs every
-# guardrail in one command.
+# `m0/` is a workspace of its own, and the separation is load-bearing rather than
+# tidiness. The measurement workspace is delivered: its figures are published,
+# and they are a property of
+# an exact toolchain, so its pins must never move. Product pins must move, because
+# the product tracks a live LEZ and a live SPEL. Sharing one lockfile means the two
+# constrain each other -- a product bump is a re-measurement risk, and a frozen
+# freeze is a ceiling on the product. Two lockfiles let each move on its own terms.
+#
+# The cost is that `cargo test --workspace` no longer runs everything. CI runs both,
+# `guardrails.yml` for `m0/` and `ci.yml` for here, which is the split those two
+# workflows already had.
 #
 # Guest crates are deliberately absent from `members`. Each cross-compiles to
 # riscv32im-risc0-zkvm-elf and carries its own `[patch.crates-io]` and its own
-# lockfile, which is the mechanism that distinguishes the software, accelerated and
-# mixed configurations from one another. They are built by `risc0-build` from the
-# `methods-*` build scripts, under their own resolution, and must stay that way:
-# folding them in here would collapse the three configurations into one.
+# lockfile, which under `m0/` is the mechanism that distinguishes the software,
+# accelerated and mixed configurations from one another. They are built by
+# `risc0-build` from the `methods*` build scripts, under their own resolution, and
+# must stay that way: folding them in would collapse the three configurations into
+# one.
 [workspace]
 resolver = "2"
 members = [
-  "m0/cost-baseline/host",
-  "m0/cost-baseline/methods-software",
-  "m0/cost-baseline/methods-accelerated",
-  "m0/cost-baseline/methods-mixed",
-  "m0/lez-probe/host",
-  "m0/lez-probe/methods-accelerated",
-  "m0/lez-probe/methods-mixed",
+  # Product crates. Each carries a doc comment
+  # naming the tasks that fill it, and `TRACEABILITY.md` maps them to
+  # requirements.
+  "verifier-core",
+  "methods",
+  "pull-lib",
+  "aggregator-program",
+  "kanon-clock",
+  "kanon-idl",
+  # The IDL-driven CLI over `kanon-idl`'s artefacts (M4-12), and the parity
+  # tests that hold each IDL to its program.
+  "kanon-idl-cli",
+  "kanon-sdk",
+  # Kanon's two modes as libraries any LEZ 0.4 program hooks in (U5), and a
+  # program built on both.
+  "kanon-feeds/pull",
+  "kanon-feeds/push",
+  "kanon-feeds/sample",
+  "reference-consumers/aggregator-read",
+  "reference-consumers/pull",
+  "traceability",
 ]
 exclude = [
-  # Compiled by the guests via a path dependency, under the guests' own
-  # resolution, so it must not be resolved here.
-  "m0/cost-baseline/bench-lib",
-  "m0/cost-baseline/methods-software/guest",
-  "m0/cost-baseline/methods-accelerated/guest",
-  "m0/cost-baseline/methods-mixed/guest",
-  "m0/lez-probe/methods-accelerated/guest",
-  "m0/lez-probe/methods-mixed/guest",
+  # The measurement workspace, with its own `Cargo.lock` and its own pins.
+  "m0",
+
+  # Guest workspace: cross-compiles to riscv32im-risc0-zkvm-elf and is built by
+  # `risc0-build` from `methods`' build script, under its own resolution and its
+  # own lockfile.
+  "methods/guest",
+
+  # The end-to-end tests against a standalone sequencer. Excluded for the reason
+  # `m0` is -- its own lockfile -- and the reason is the client half of LEZ:
+  # reaching a sequencer over its typed RPC resolves the whole Bedrock node,
+  # which doubles the lockfile of everything that ships and needs git sources
+  # `deny.toml` does not allow the product. `e2e/Cargo.toml` has the numbers.
+  "e2e",
+
+  # The sequencer transport and the signed transaction, shared by the relayer and
+  # the CLI. Excluded for the reason they are: it carries `reqwest` and `lee`,
+  # neither reachable from anything Kanon ships on chain.
+  "kanon-chain",
+
+  # The relayer daemon. Excluded for the same reason and a different dependency:
+  # it fetches over HTTPS and runs an async loop, so it wants tokio and an HTTP
+  # stack. Neither is reachable from anything Kanon ships on chain, and adding
+  # them here would put an async runtime and a TLS stack in the lockfile of the
+  # workspace whose whole job is to stay auditable -- the cost `[M2-19:01]`
+  # measures. `kanon-relayer/Cargo.toml` has the numbers.
+  "kanon-relayer",
+
+  # The operator and user CLI. Excluded for the reason `kanon-chain` is, which
+  # it depends on: the sequencer transport it reaches through carries `reqwest`
+  # and `lee`. It was missing from this list while having its own `[workspace]`
+  # and its own lockfile, which was harmless -- `members` is explicit -- but this
+  # list reads as the register of separate workspaces and why, so a hole in it is
+  # a hole in the register. @diogofriggo on #85.
+  "kanon-cli",
 ]
 
 [workspace.package]
@@ -41,17 +89,76 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
-# Exact, not a caret range. LEZ's own workspace pins 3.0.5, which is a floor rather
-# than a ceiling: `lee_core` accepts a newer patch release, so both projects resolve
-# and are pinned to 3.0.6. Stating it exactly is what keeps the two sets of figures
-# comparable and keeps the documented version equal to the built one. See
-# `m0/versions.md`.
-risc0-zkvm = "=3.0.6"
-risc0-build = "=3.0.6"
+# The product crates, declared once so a member says `verifier-core.workspace =
+# true` and nothing has to repeat a path or a version. Each carries a version
+# requirement as well as a path: a bare path dependency is a wildcard, and
+# `cargo deny`'s wildcard ban is kept strict, since a `*` requirement on
+# anything published resolves to whatever exists at build time.
+verifier-core = { path = "verifier-core", version = "0.1.0" }
+pull-lib = { path = "pull-lib", version = "0.1.0" }
+# Two callers, and neither is a product dependency of the other's: `methods`'
+# push-write measurement (M2-18) needs the instruction it is measuring, and
+# reference consumer A names it as a dev-dependency because a test that writes a
+# price account the way the aggregator really does is worth more than one that
+# constructs six fields to suit. Reading a price needs the account type from
+# `kanon-idl`, not the program that writes it. The guests spell their own paths,
+# because a guest workspace does not see this table.
+aggregator-program = { path = "aggregator-program", version = "0.1.0" }
+kanon-clock = { path = "kanon-clock", version = "0.1.0" }
+kanon-idl = { path = "kanon-idl", version = "0.1.0" }
+kanon-sdk = { path = "kanon-sdk", version = "0.1.0" }
+# Declared here for `methods`' per-read measurement (M3-08), which has to hand
+# each consumer's guest the account bytes LEZ would: a Borsh-encoded trust or
+# source registration, an open order, and the price account the push mode wrote.
+# The guests spell their own paths, because a guest workspace does not see this
+# table.
+reference-consumer-pull = { path = "reference-consumers/pull", version = "0.1.0" }
+reference-consumer-aggregator-read = { path = "reference-consumers/aggregator-read", version = "0.1.0" }
+kanon-feeds-pull = { path = "kanon-feeds/pull", version = "0.1.0" }
+kanon-feeds-push = { path = "kanon-feeds/push", version = "0.1.0" }
 
-# Host-side signing and hashing, used to construct the measured inputs. Pinned for
-# the same reason as their guest-side counterparts in `m0/cost-baseline/bench-lib`:
-# recovery cost is scalar-dependent, so the exact signature bytes these produce are
-# an input to the cycle counts, not just test scaffolding.
-k256 = { version = "=0.13.3", features = ["ecdsa", "arithmetic"] }
-tiny-keccak = { version = "=2.0.2", features = ["keccak"] }
+# LEZ, at the revision the product is built, tested and deployed against. 0.4 is
+# the actor model on LEZ's `dev` branch, with no tag yet, so this is a `dev`
+# commit pinned by `rev` and moved deliberately: `dev` still renames things.
+# Every other manifest that names LEZ spells this same `rev`, character for
+# character, because one LEZ must appear once: two sources would link two
+# incompatible `AccountId` types, and cargo does not unify a `tag` with a `rev`
+# even when both name the same commit. Up to v0.2.4 the canonical price account
+# came from `twap_oracle_core`, which pinned `lee_core` itself; since v0.3 it is
+# defined in `kanon-idl`, and nothing else in the graph pins LEZ.
+#
+# `m0/` keeps its own pin: it tracks the LEZ its published figures were measured
+# against. The workspace split is what lets those be different answers.
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2" }
+clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2" }
+
+# Only for `kanon-clock`'s conformance test, which encodes a clock account the
+# way upstream does and checks that the declared layout reads it. Pinned to what
+# the LEZ graph already resolves, so it adds no new version to the tree.
+borsh = "1.8.0"
+
+serde = { version = "1", features = ["derive"] }
+sha2 = { version = "0.10", default-features = false }
+
+# Exact, not a caret range, and deliberately 3.1.0 where `m0/Cargo.toml` says 3.0.6.
+# Two pins because they answer two questions. The measurement pin is frozen to
+# the toolchain its published figures were measured on. This one tracks what LEZ
+# pins: `lee_core` treats it as a floor rather than a ceiling, and at LEZ v0.4.1
+# that floor is 3.1.0, so the product cannot resolve below it. It was 3.0.5 until
+# then, when an exact pin above the estate's is what made the canonical price
+# account crate (`twap_oracle_core`) unresolvable against this graph.
+#
+# The figures stay comparable: m0's guardrails were run against 3.0.5 and every
+# published cycle count was unchanged, and the per-component figures are
+# unchanged on 3.1.0 too, even though the guest image ID moves.
+# `adr/0008-exact-pins-and-tracking-the-estate.md` records the experiment and
+# what it settled.
+#
+# `client` and no more. The default set adds `bonsai`, whose remote proving
+# client drags an HTTP and TLS stack into the lockfile for a service this
+# repository does not call; `client` alone carries the local executor, which is
+# all `methods/tests/cost.rs` needs.
+risc0-zkvm = { version = "=3.1.0", default-features = false, features = ["client"] }
+# Behind the zkVM on purpose: `risc0-build` has no 3.1 release, 3.0.7 is its
+# newest 3.x, and it is what LEZ v0.4.1 itself pins beside `risc0-zkvm` 3.1.0.
+risc0-build = "=3.0.7"

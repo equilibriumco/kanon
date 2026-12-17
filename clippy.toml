@@ -1,0 +1,4 @@
+# Words `clippy::doc_markdown` would otherwise want in backticks. "RedStone" is a
+# company's name, written as prose everywhere in this repository, not an
+# identifier. `".."` keeps clippy's own default list.
+doc-valid-idents = ["RedStone", ".."]

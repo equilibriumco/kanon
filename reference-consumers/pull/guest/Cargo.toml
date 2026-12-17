@@ -1,0 +1,55 @@
+[package]
+name = "reference-consumer-pull-guest"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+# Own workspace, and separate from `methods/guest` rather than a binary inside
+# it. Two reasons, and only the first is the usual one.
+#
+# It cross-compiles to riscv32im-risc0-zkvm-elf, so it must not be resolved by
+# the root workspace, and its `Cargo.lock` is committed.
+#
+# The second is F9. `methods/guest` depends on `aggregator-program` and
+# `kanon-idl`, and `cargo tree` resolves a package rather than a binary, so a
+# pull consumer built there would sit in a closure containing the push
+# aggregator and the canonical price account with no way to show it did not use
+# them. Here the closure is the assertion, the way it already is for `pull-lib`:
+# `pull-independence` walks this workspace too. `[M3-06:01]` records it.
+[workspace]
+
+[dependencies]
+risc0-zkvm = { version = "=3.1.0", default-features = false, features = ["std"] }
+
+# The consumer's logic. This binary hands its handler to LEZ's
+# `actor_entrypoint!`, because the guest is what LEZ executes.
+reference-consumer-pull = { path = "..", version = "0.1.0" }
+
+# LEZ, spelled with the `rev` the root workspace uses: cargo only unifies the
+# two when the source and revision match character for character.
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2" }
+
+[dev-dependencies]
+# Test-only, and it reaches no shipped build: the genesis test encodes an
+# instruction.
+borsh = { version = "1", default-features = false, features = ["derive"] }
+
+# The mixed configuration, and it has to be the same one `methods/guest`
+# declares: accelerate secp256k1 recovery, leave keccak256 in software. Not a
+# style choice duplicated for tidiness -- a consumer verifying a payload runs the
+# same recovery the aggregator does, so a different set of patches here would
+# make the pull-side cycle figures (M3-08) incomparable with the push-side ones
+# and with the cost baseline that recommended this configuration. Guest
+# workspaces cannot share a `[patch.crates-io]`, so the pins are repeated;
+# `methods/guest/Cargo.toml` carries the reasoning behind the choice, and
+# `tests/guest_pins.rs` is what keeps the two copies equal -- a bump on one side
+# alone would have the two modes verifying with different implementations of the
+# same audit, which is the guarantee ADR 2 exists for.
+[patch.crates-io]
+k256 = { git = "https://github.com/risc0/RustCrypto-elliptic-curves", tag = "k256/v0.13.3-risczero.1" }
+crypto-bigint = { git = "https://github.com/risc0/RustCrypto-crypto-bigint", tag = "v0.5.2-risczero.1" }
+sha2 = { git = "https://github.com/risc0/RustCrypto-hashes", tag = "sha2-v0.10.6-risczero.0" }
+
+[profile.release]
+lto = true
+codegen-units = 1

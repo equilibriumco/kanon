@@ -1,0 +1,44 @@
+# Reference consumer A: the aggregator-read half.
+#
+# The logic is here so the host workspace can test it; the guest binary under
+# `guest/` hands its handler to LEZ's `actor_entrypoint!`, because that is what LEZ executes. The same split
+# `aggregator-program` and reference consumer B both use.
+#
+# `kanon-idl` is the point of this crate rather than an incidental dependency.
+# The canonical price account is RFP-019's type and reaches this repository
+# through that crate alone, so a consumer that decoded the six fields by hand
+# would be asserting a layout rather than reading one. Consumer B's manifest
+# refuses the same dependency for the opposite reason: F9 asks the pull path to
+# have no aggregator in its closure, and this consumer is defined by having one.
+[package]
+name = "reference-consumer-aggregator-read"
+description = "Reference consumer that reads the canonical price account written by the push aggregator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# The canonical price account, and the `Q64.64` scale its price is on.
+kanon-idl.workspace = true
+
+# LEZ's program model: `PlanInput`, `Plan`, the account and PDA types.
+lee_core.workspace = true
+# The seed hash behind every derived address, this program's and the
+# aggregator's. See `src/address.rs`.
+sha2.workspace = true
+
+borsh = { workspace = true, features = ["derive"] }
+serde = { workspace = true }
+
+[dev-dependencies]
+# The push side, so the tests can write a price account the way the aggregator
+# really writes one rather than by constructing the six fields to suit. A
+# dev-dependency, so it stays out of `--edges normal,build` and off the path a
+# consumer links.
+aggregator-program.workspace = true
+verifier-core.workspace = true
+# What the committed RedStone capture is encoded in. The fixture reader is
+# `verifier-core/tests/support/vectors.rs`, included by path rather than shared
+# through a crate, so its dependencies are declared by each consumer.
+serde_json = "1"
+hex = "0.4"

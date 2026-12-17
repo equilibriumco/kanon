@@ -1,0 +1,21 @@
+# A LEZ 0.4 program built on both of Kanon's feed libraries, as a third party's
+# would be (U5). Its tests drive it through LEZ's own executor beside the real
+# aggregator.
+[package]
+name = "kanon-feeds-sample"
+description = "A LEZ 0.4 program that hooks in Kanon's pull and push feeds"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kanon-feeds-pull.workspace = true
+kanon-feeds-push.workspace = true
+lee_core.workspace = true
+borsh = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+aggregator-program.workspace = true
+verifier-core = { workspace = true, features = ["test-fixtures"] }
+serde_json = "1"
+hex = "0.4"

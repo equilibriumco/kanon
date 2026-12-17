@@ -1,0 +1,29 @@
+{
+  "name": "kanon_relayer",
+  "display_name": "Kanon Relayer",
+  "version": "0.1.0",
+  "description": "Kanon's RedStone push relayer as a Logos Core module",
+  "author": "Equilibrium",
+  "type": "core",
+  "interface": "cdylib",
+  "category": "oracle",
+  "main": "kanon_relayer_plugin",
+  "dependencies": [],
+  "include": [],
+  "capabilities": [],
+
+  "codegen": {
+    "lidl": "rust-lib/kanon_relayer.lidl",
+    "rust": { "crate": "rust-lib" }
+  },
+
+  "nix": {
+    "external_libraries": [],
+    "packages": { "build": [], "runtime": [] },
+    "cmake": { "find_packages": [], "extra_include_dirs": [] },
+    "rust": {
+      "toolchain": "1.97.1",
+      "packages": { "build": ["pkg-config"], "runtime": [] }
+    }
+  }
+}

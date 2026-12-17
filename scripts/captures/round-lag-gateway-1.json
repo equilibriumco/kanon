@@ -1,0 +1,1359 @@
+{
+  "gateway": "https://oracle-gateway-1.a.redstone.finance",
+  "service": "redstone-primary-prod",
+  "feed": "BTC",
+  "started_utc": "2026-10-06T09:12:53Z",
+  "minutes": 30.0,
+  "poll_ms": 500,
+  "polls": 1537,
+  "poll_failures": 0,
+  "clock_offsets_before": [
+    {
+      "server": "https://www.google.com",
+      "offset_ms": 63,
+      "error_ms": 132
+    },
+    {
+      "server": "https://www.apple.com",
+      "offset_ms": 115,
+      "error_ms": 136
+    },
+    {
+      "server": "https://www.microsoft.com",
+      "offset_ms": 139,
+      "error_ms": 162
+    }
+  ],
+  "clock_offsets_after": [
+    {
+      "server": "https://www.google.com",
+      "offset_ms": 543,
+      "error_ms": 780
+    },
+    {
+      "server": "https://www.apple.com",
+      "offset_ms": 31,
+      "error_ms": 126
+    },
+    {
+      "server": "https://www.microsoft.com",
+      "offset_ms": 554,
+      "error_ms": 732
+    }
+  ],
+  "clock_offset_applied_ms": 127,
+  "rounds_skipped": 16,
+  "lag": {
+    "rounds": 163,
+    "min_ms": 6338,
+    "median_ms": 12286,
+    "p95_ms": 16465,
+    "max_ms": 17274
+  },
+  "rounds": [
+    {
+      "slot_ms": 1791277970000,
+      "first_seen_local_ms": 1791277982611,
+      "lag_local_ms": 12611,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 12738
+    },
+    {
+      "slot_ms": 1791277980000,
+      "first_seen_local_ms": 1791277992547,
+      "lag_local_ms": 12547,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 12674
+    },
+    {
+      "slot_ms": 1791277990000,
+      "first_seen_local_ms": 1791278002487,
+      "lag_local_ms": 12487,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 12614
+    },
+    {
+      "slot_ms": 1791278000000,
+      "first_seen_local_ms": 1791278012490,
+      "lag_local_ms": 12490,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 12617
+    },
+    {
+      "slot_ms": 1791278010000,
+      "first_seen_local_ms": 1791278023684,
+      "lag_local_ms": 13684,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 13811
+    },
+    {
+      "slot_ms": 1791278020000,
+      "first_seen_local_ms": 1791278033734,
+      "lag_local_ms": 13734,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 13861
+    },
+    {
+      "slot_ms": 1791278030000,
+      "first_seen_local_ms": 1791278043094,
+      "lag_local_ms": 13094,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 13221
+    },
+    {
+      "slot_ms": 1791278040000,
+      "first_seen_local_ms": 1791278053730,
+      "lag_local_ms": 13730,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 13857
+    },
+    {
+      "slot_ms": 1791278050000,
+      "first_seen_local_ms": 1791278063140,
+      "lag_local_ms": 13140,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 13267
+    },
+    {
+      "slot_ms": 1791278060000,
+      "first_seen_local_ms": 1791278074177,
+      "lag_local_ms": 14177,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 14304
+    },
+    {
+      "slot_ms": 1791278070000,
+      "first_seen_local_ms": 1791278085226,
+      "lag_local_ms": 15226,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 15353
+    },
+    {
+      "slot_ms": 1791278080000,
+      "first_seen_local_ms": 1791278095453,
+      "lag_local_ms": 15453,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 15580
+    },
+    {
+      "slot_ms": 1791278090000,
+      "first_seen_local_ms": 1791278106215,
+      "lag_local_ms": 16215,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 16342
+    },
+    {
+      "slot_ms": 1791278110000,
+      "first_seen_local_ms": 1791278117252,
+      "lag_local_ms": 7252,
+      "slots_advanced": 2,
+      "signers": 5,
+      "lag_ms": 7379
+    },
+    {
+      "slot_ms": 1791278120000,
+      "first_seen_local_ms": 1791278128146,
+      "lag_local_ms": 8146,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 8273
+    },
+    {
+      "slot_ms": 1791278130000,
+      "first_seen_local_ms": 1791278139247,
+      "lag_local_ms": 9247,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 9374
+    },
+    {
+      "slot_ms": 1791278140000,
+      "first_seen_local_ms": 1791278150407,
+      "lag_local_ms": 10407,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 10534
+    },
+    {
+      "slot_ms": 1791278150000,
+      "first_seen_local_ms": 1791278160957,
+      "lag_local_ms": 10957,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 11084
+    },
+    {
+      "slot_ms": 1791278160000,
+      "first_seen_local_ms": 1791278171531,
+      "lag_local_ms": 11531,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 11658
+    },
+    {
+      "slot_ms": 1791278170000,
+      "first_seen_local_ms": 1791278182159,
+      "lag_local_ms": 12159,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 12286
+    },
+    {
+      "slot_ms": 1791278180000,
+      "first_seen_local_ms": 1791278192174,
+      "lag_local_ms": 12174,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 12301
+    },
+    {
+      "slot_ms": 1791278190000,
+      "first_seen_local_ms": 1791278203217,
+      "lag_local_ms": 13217,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 13344
+    },
+    {
+      "slot_ms": 1791278200000,
+      "first_seen_local_ms": 1791278214216,
+      "lag_local_ms": 14216,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 14343
+    },
+    {
+      "slot_ms": 1791278210000,
+      "first_seen_local_ms": 1791278225629,
+      "lag_local_ms": 15629,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 15756
+    },
+    {
+      "slot_ms": 1791278230000,
+      "first_seen_local_ms": 1791278236211,
+      "lag_local_ms": 6211,
+      "slots_advanced": 2,
+      "signers": 5,
+      "lag_ms": 6338
+    },
+    {
+      "slot_ms": 1791278240000,
+      "first_seen_local_ms": 1791278247149,
+      "lag_local_ms": 7149,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 7276
+    },
+    {
+      "slot_ms": 1791278250000,
+      "first_seen_local_ms": 1791278258110,
+      "lag_local_ms": 8110,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 8237
+    },
+    {
+      "slot_ms": 1791278260000,
+      "first_seen_local_ms": 1791278269114,
+      "lag_local_ms": 9114,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 9241
+    },
+    {
+      "slot_ms": 1791278270000,
+      "first_seen_local_ms": 1791278280317,
+      "lag_local_ms": 10317,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 10444
+    },
+    {
+      "slot_ms": 1791278280000,
+      "first_seen_local_ms": 1791278291436,
+      "lag_local_ms": 11436,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 11563
+    },
+    {
+      "slot_ms": 1791278290000,
+      "first_seen_local_ms": 1791278302338,
+      "lag_local_ms": 12338,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 12465
+    },
+    {
+      "slot_ms": 1791278300000,
+      "first_seen_local_ms": 1791278313328,
+      "lag_local_ms": 13328,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 13455
+    },
+    {
+      "slot_ms": 1791278310000,
+      "first_seen_local_ms": 1791278324314,
+      "lag_local_ms": 14314,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 14441
+    },
+    {
+      "slot_ms": 1791278320000,
+      "first_seen_local_ms": 1791278335219,
+      "lag_local_ms": 15219,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 15346
+    },
+    {
+      "slot_ms": 1791278340000,
+      "first_seen_local_ms": 1791278346726,
+      "lag_local_ms": 6726,
+      "slots_advanced": 2,
+      "signers": 5,
+      "lag_ms": 6853
+    },
+    {
+      "slot_ms": 1791278350000,
+      "first_seen_local_ms": 1791278357169,
+      "lag_local_ms": 7169,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 7296
+    },
+    {
+      "slot_ms": 1791278360000,
+      "first_seen_local_ms": 1791278368135,
+      "lag_local_ms": 8135,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 8262
+    },
+    {
+      "slot_ms": 1791278370000,
+      "first_seen_local_ms": 1791278379413,
+      "lag_local_ms": 9413,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 9540
+    },
+    {
+      "slot_ms": 1791278380000,
+      "first_seen_local_ms": 1791278390318,
+      "lag_local_ms": 10318,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 10445
+    },
+    {
+      "slot_ms": 1791278390000,
+      "first_seen_local_ms": 1791278401334,
+      "lag_local_ms": 11334,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 11461
+    },
+    {
+      "slot_ms": 1791278400000,
+      "first_seen_local_ms": 1791278412119,
+      "lag_local_ms": 12119,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 12246
+    },
+    {
+      "slot_ms": 1791278410000,
+      "first_seen_local_ms": 1791278423115,
+      "lag_local_ms": 13115,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 13242
+    },
+    {
+      "slot_ms": 1791278420000,
+      "first_seen_local_ms": 1791278434768,
+      "lag_local_ms": 14768,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 14895
+    },
+    {
+      "slot_ms": 1791278430000,
+      "first_seen_local_ms": 1791278445199,
+      "lag_local_ms": 15199,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 15326
+    },
+    {
+      "slot_ms": 1791278440000,
+      "first_seen_local_ms": 1791278456339,
+      "lag_local_ms": 16339,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 16466
+    },
+    {
+      "slot_ms": 1791278460000,
+      "first_seen_local_ms": 1791278467328,
+      "lag_local_ms": 7328,
+      "slots_advanced": 2,
+      "signers": 5,
+      "lag_ms": 7455
+    },
+    {
+      "slot_ms": 1791278470000,
+      "first_seen_local_ms": 1791278478416,
+      "lag_local_ms": 8416,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 8543
+    },
+    {
+      "slot_ms": 1791278480000,
+      "first_seen_local_ms": 1791278490170,
+      "lag_local_ms": 10170,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 10297
+    },
+    {
+      "slot_ms": 1791278490000,
+      "first_seen_local_ms": 1791278501121,
+      "lag_local_ms": 11121,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 11248
+    },
+    {
+      "slot_ms": 1791278500000,
+      "first_seen_local_ms": 1791278512214,
+      "lag_local_ms": 12214,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 12341
+    },
+    {
+      "slot_ms": 1791278510000,
+      "first_seen_local_ms": 1791278523263,
+      "lag_local_ms": 13263,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 13390
+    },
+    {
+      "slot_ms": 1791278520000,
+      "first_seen_local_ms": 1791278534320,
+      "lag_local_ms": 14320,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 14447
+    },
+    {
+      "slot_ms": 1791278530000,
+      "first_seen_local_ms": 1791278544149,
+      "lag_local_ms": 14149,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 14276
+    },
+    {
+      "slot_ms": 1791278540000,
+      "first_seen_local_ms": 1791278554976,
+      "lag_local_ms": 14976,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 15103
+    },
+    {
+      "slot_ms": 1791278550000,
+      "first_seen_local_ms": 1791278564145,
+      "lag_local_ms": 14145,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 14272
+    },
+    {
+      "slot_ms": 1791278560000,
+      "first_seen_local_ms": 1791278574615,
+      "lag_local_ms": 14615,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 14742
+    },
+    {
+      "slot_ms": 1791278570000,
+      "first_seen_local_ms": 1791278585611,
+      "lag_local_ms": 15611,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 15738
+    },
+    {
+      "slot_ms": 1791278590000,
+      "first_seen_local_ms": 1791278596442,
+      "lag_local_ms": 6442,
+      "slots_advanced": 2,
+      "signers": 5,
+      "lag_ms": 6569
+    },
+    {
+      "slot_ms": 1791278600000,
+      "first_seen_local_ms": 1791278607127,
+      "lag_local_ms": 7127,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 7254
+    },
+    {
+      "slot_ms": 1791278610000,
+      "first_seen_local_ms": 1791278618139,
+      "lag_local_ms": 8139,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 8266
+    },
+    {
+      "slot_ms": 1791278620000,
+      "first_seen_local_ms": 1791278629416,
+      "lag_local_ms": 9416,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 9543
+    },
+    {
+      "slot_ms": 1791278630000,
+      "first_seen_local_ms": 1791278640514,
+      "lag_local_ms": 10514,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 10641
+    },
+    {
+      "slot_ms": 1791278640000,
+      "first_seen_local_ms": 1791278651426,
+      "lag_local_ms": 11426,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 11553
+    },
+    {
+      "slot_ms": 1791278650000,
+      "first_seen_local_ms": 1791278662664,
+      "lag_local_ms": 12664,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 12791
+    },
+    {
+      "slot_ms": 1791278660000,
+      "first_seen_local_ms": 1791278673517,
+      "lag_local_ms": 13517,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 13644
+    },
+    {
+      "slot_ms": 1791278670000,
+      "first_seen_local_ms": 1791278684036,
+      "lag_local_ms": 14036,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 14163
+    },
+    {
+      "slot_ms": 1791278680000,
+      "first_seen_local_ms": 1791278694120,
+      "lag_local_ms": 14120,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 14247
+    },
+    {
+      "slot_ms": 1791278690000,
+      "first_seen_local_ms": 1791278705319,
+      "lag_local_ms": 15319,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 15446
+    },
+    {
+      "slot_ms": 1791278700000,
+      "first_seen_local_ms": 1791278716401,
+      "lag_local_ms": 16401,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 16528
+    },
+    {
+      "slot_ms": 1791278720000,
+      "first_seen_local_ms": 1791278727153,
+      "lag_local_ms": 7153,
+      "slots_advanced": 2,
+      "signers": 5,
+      "lag_ms": 7280
+    },
+    {
+      "slot_ms": 1791278730000,
+      "first_seen_local_ms": 1791278738227,
+      "lag_local_ms": 8227,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 8354
+    },
+    {
+      "slot_ms": 1791278740000,
+      "first_seen_local_ms": 1791278749260,
+      "lag_local_ms": 9260,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 9387
+    },
+    {
+      "slot_ms": 1791278750000,
+      "first_seen_local_ms": 1791278760318,
+      "lag_local_ms": 10318,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 10445
+    },
+    {
+      "slot_ms": 1791278760000,
+      "first_seen_local_ms": 1791278771230,
+      "lag_local_ms": 11230,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 11357
+    },
+    {
+      "slot_ms": 1791278770000,
+      "first_seen_local_ms": 1791278782114,
+      "lag_local_ms": 12114,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 12241
+    },
+    {
+      "slot_ms": 1791278780000,
+      "first_seen_local_ms": 1791278793129,
+      "lag_local_ms": 13129,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 13256
+    },
+    {
+      "slot_ms": 1791278790000,
+      "first_seen_local_ms": 1791278803386,
+      "lag_local_ms": 13386,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 13513
+    },
+    {
+      "slot_ms": 1791278800000,
+      "first_seen_local_ms": 1791278813366,
+      "lag_local_ms": 13366,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 13493
+    },
+    {
+      "slot_ms": 1791278810000,
+      "first_seen_local_ms": 1791278823903,
+      "lag_local_ms": 13903,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 14030
+    },
+    {
+      "slot_ms": 1791278820000,
+      "first_seen_local_ms": 1791278834431,
+      "lag_local_ms": 14431,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 14558
+    },
+    {
+      "slot_ms": 1791278830000,
+      "first_seen_local_ms": 1791278845220,
+      "lag_local_ms": 15220,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 15347
+    },
+    {
+      "slot_ms": 1791278840000,
+      "first_seen_local_ms": 1791278856338,
+      "lag_local_ms": 16338,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 16465
+    },
+    {
+      "slot_ms": 1791278860000,
+      "first_seen_local_ms": 1791278867249,
+      "lag_local_ms": 7249,
+      "slots_advanced": 2,
+      "signers": 5,
+      "lag_ms": 7376
+    },
+    {
+      "slot_ms": 1791278870000,
+      "first_seen_local_ms": 1791278878407,
+      "lag_local_ms": 8407,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 8534
+    },
+    {
+      "slot_ms": 1791278880000,
+      "first_seen_local_ms": 1791278889218,
+      "lag_local_ms": 9218,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 9345
+    },
+    {
+      "slot_ms": 1791278890000,
+      "first_seen_local_ms": 1791278900338,
+      "lag_local_ms": 10338,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 10465
+    },
+    {
+      "slot_ms": 1791278900000,
+      "first_seen_local_ms": 1791278911138,
+      "lag_local_ms": 11138,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 11265
+    },
+    {
+      "slot_ms": 1791278910000,
+      "first_seen_local_ms": 1791278922545,
+      "lag_local_ms": 12545,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 12672
+    },
+    {
+      "slot_ms": 1791278920000,
+      "first_seen_local_ms": 1791278933113,
+      "lag_local_ms": 13113,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 13240
+    },
+    {
+      "slot_ms": 1791278930000,
+      "first_seen_local_ms": 1791278944223,
+      "lag_local_ms": 14223,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 14350
+    },
+    {
+      "slot_ms": 1791278940000,
+      "first_seen_local_ms": 1791278955126,
+      "lag_local_ms": 15126,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 15253
+    },
+    {
+      "slot_ms": 1791278950000,
+      "first_seen_local_ms": 1791278966473,
+      "lag_local_ms": 16473,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 16600
+    },
+    {
+      "slot_ms": 1791278970000,
+      "first_seen_local_ms": 1791278977572,
+      "lag_local_ms": 7572,
+      "slots_advanced": 2,
+      "signers": 5,
+      "lag_ms": 7699
+    },
+    {
+      "slot_ms": 1791278980000,
+      "first_seen_local_ms": 1791278988122,
+      "lag_local_ms": 8122,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 8249
+    },
+    {
+      "slot_ms": 1791278990000,
+      "first_seen_local_ms": 1791278999232,
+      "lag_local_ms": 9232,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 9359
+    },
+    {
+      "slot_ms": 1791279010000,
+      "first_seen_local_ms": 1791279020302,
+      "lag_local_ms": 10302,
+      "slots_advanced": 2,
+      "signers": 5,
+      "lag_ms": 10429
+    },
+    {
+      "slot_ms": 1791279020000,
+      "first_seen_local_ms": 1791279031246,
+      "lag_local_ms": 11246,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 11373
+    },
+    {
+      "slot_ms": 1791279030000,
+      "first_seen_local_ms": 1791279042051,
+      "lag_local_ms": 12051,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 12178
+    },
+    {
+      "slot_ms": 1791279040000,
+      "first_seen_local_ms": 1791279052116,
+      "lag_local_ms": 12116,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 12243
+    },
+    {
+      "slot_ms": 1791279050000,
+      "first_seen_local_ms": 1791279063214,
+      "lag_local_ms": 13214,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 13341
+    },
+    {
+      "slot_ms": 1791279060000,
+      "first_seen_local_ms": 1791279074154,
+      "lag_local_ms": 14154,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 14281
+    },
+    {
+      "slot_ms": 1791279070000,
+      "first_seen_local_ms": 1791279085220,
+      "lag_local_ms": 15220,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 15347
+    },
+    {
+      "slot_ms": 1791279080000,
+      "first_seen_local_ms": 1791279096448,
+      "lag_local_ms": 16448,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 16575
+    },
+    {
+      "slot_ms": 1791279090000,
+      "first_seen_local_ms": 1791279106772,
+      "lag_local_ms": 16772,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 16899
+    },
+    {
+      "slot_ms": 1791279100000,
+      "first_seen_local_ms": 1791279116355,
+      "lag_local_ms": 16355,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 16482
+    },
+    {
+      "slot_ms": 1791279120000,
+      "first_seen_local_ms": 1791279127734,
+      "lag_local_ms": 7734,
+      "slots_advanced": 2,
+      "signers": 5,
+      "lag_ms": 7861
+    },
+    {
+      "slot_ms": 1791279130000,
+      "first_seen_local_ms": 1791279138249,
+      "lag_local_ms": 8249,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 8376
+    },
+    {
+      "slot_ms": 1791279140000,
+      "first_seen_local_ms": 1791279149311,
+      "lag_local_ms": 9311,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 9438
+    },
+    {
+      "slot_ms": 1791279150000,
+      "first_seen_local_ms": 1791279160459,
+      "lag_local_ms": 10459,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 10586
+    },
+    {
+      "slot_ms": 1791279160000,
+      "first_seen_local_ms": 1791279171424,
+      "lag_local_ms": 11424,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 11551
+    },
+    {
+      "slot_ms": 1791279170000,
+      "first_seen_local_ms": 1791279182550,
+      "lag_local_ms": 12550,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 12677
+    },
+    {
+      "slot_ms": 1791279180000,
+      "first_seen_local_ms": 1791279192585,
+      "lag_local_ms": 12585,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 12712
+    },
+    {
+      "slot_ms": 1791279200000,
+      "first_seen_local_ms": 1791279210164,
+      "lag_local_ms": 10164,
+      "slots_advanced": 2,
+      "signers": 5,
+      "lag_ms": 10291
+    },
+    {
+      "slot_ms": 1791279210000,
+      "first_seen_local_ms": 1791279220729,
+      "lag_local_ms": 10729,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 10856
+    },
+    {
+      "slot_ms": 1791279220000,
+      "first_seen_local_ms": 1791279230623,
+      "lag_local_ms": 10623,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 10750
+    },
+    {
+      "slot_ms": 1791279230000,
+      "first_seen_local_ms": 1791279241311,
+      "lag_local_ms": 11311,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 11438
+    },
+    {
+      "slot_ms": 1791279240000,
+      "first_seen_local_ms": 1791279252120,
+      "lag_local_ms": 12120,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 12247
+    },
+    {
+      "slot_ms": 1791279250000,
+      "first_seen_local_ms": 1791279263450,
+      "lag_local_ms": 13450,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 13577
+    },
+    {
+      "slot_ms": 1791279260000,
+      "first_seen_local_ms": 1791279274400,
+      "lag_local_ms": 14400,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 14527
+    },
+    {
+      "slot_ms": 1791279270000,
+      "first_seen_local_ms": 1791279284709,
+      "lag_local_ms": 14709,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 14836
+    },
+    {
+      "slot_ms": 1791279280000,
+      "first_seen_local_ms": 1791279295351,
+      "lag_local_ms": 15351,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 15478
+    },
+    {
+      "slot_ms": 1791279290000,
+      "first_seen_local_ms": 1791279305715,
+      "lag_local_ms": 15715,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 15842
+    },
+    {
+      "slot_ms": 1791279310000,
+      "first_seen_local_ms": 1791279316453,
+      "lag_local_ms": 6453,
+      "slots_advanced": 2,
+      "signers": 5,
+      "lag_ms": 6580
+    },
+    {
+      "slot_ms": 1791279330000,
+      "first_seen_local_ms": 1791279337257,
+      "lag_local_ms": 7257,
+      "slots_advanced": 2,
+      "signers": 5,
+      "lag_ms": 7384
+    },
+    {
+      "slot_ms": 1791279340000,
+      "first_seen_local_ms": 1791279357147,
+      "lag_local_ms": 17147,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 17274
+    },
+    {
+      "slot_ms": 1791279360000,
+      "first_seen_local_ms": 1791279367846,
+      "lag_local_ms": 7846,
+      "slots_advanced": 2,
+      "signers": 5,
+      "lag_ms": 7973
+    },
+    {
+      "slot_ms": 1791279370000,
+      "first_seen_local_ms": 1791279378029,
+      "lag_local_ms": 8029,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 8156
+    },
+    {
+      "slot_ms": 1791279380000,
+      "first_seen_local_ms": 1791279388121,
+      "lag_local_ms": 8121,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 8248
+    },
+    {
+      "slot_ms": 1791279390000,
+      "first_seen_local_ms": 1791279399256,
+      "lag_local_ms": 9256,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 9383
+    },
+    {
+      "slot_ms": 1791279400000,
+      "first_seen_local_ms": 1791279410207,
+      "lag_local_ms": 10207,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 10334
+    },
+    {
+      "slot_ms": 1791279410000,
+      "first_seen_local_ms": 1791279421143,
+      "lag_local_ms": 11143,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 11270
+    },
+    {
+      "slot_ms": 1791279420000,
+      "first_seen_local_ms": 1791279432055,
+      "lag_local_ms": 12055,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 12182
+    },
+    {
+      "slot_ms": 1791279430000,
+      "first_seen_local_ms": 1791279442738,
+      "lag_local_ms": 12738,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 12865
+    },
+    {
+      "slot_ms": 1791279440000,
+      "first_seen_local_ms": 1791279453143,
+      "lag_local_ms": 13143,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 13270
+    },
+    {
+      "slot_ms": 1791279450000,
+      "first_seen_local_ms": 1791279464203,
+      "lag_local_ms": 14203,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 14330
+    },
+    {
+      "slot_ms": 1791279460000,
+      "first_seen_local_ms": 1791279475156,
+      "lag_local_ms": 15156,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 15283
+    },
+    {
+      "slot_ms": 1791279470000,
+      "first_seen_local_ms": 1791279486261,
+      "lag_local_ms": 16261,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 16388
+    },
+    {
+      "slot_ms": 1791279490000,
+      "first_seen_local_ms": 1791279497342,
+      "lag_local_ms": 7342,
+      "slots_advanced": 2,
+      "signers": 5,
+      "lag_ms": 7469
+    },
+    {
+      "slot_ms": 1791279500000,
+      "first_seen_local_ms": 1791279508116,
+      "lag_local_ms": 8116,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 8243
+    },
+    {
+      "slot_ms": 1791279510000,
+      "first_seen_local_ms": 1791279519153,
+      "lag_local_ms": 9153,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 9280
+    },
+    {
+      "slot_ms": 1791279520000,
+      "first_seen_local_ms": 1791279530335,
+      "lag_local_ms": 10335,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 10462
+    },
+    {
+      "slot_ms": 1791279530000,
+      "first_seen_local_ms": 1791279541317,
+      "lag_local_ms": 11317,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 11444
+    },
+    {
+      "slot_ms": 1791279540000,
+      "first_seen_local_ms": 1791279552152,
+      "lag_local_ms": 12152,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 12279
+    },
+    {
+      "slot_ms": 1791279550000,
+      "first_seen_local_ms": 1791279563037,
+      "lag_local_ms": 13037,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 13164
+    },
+    {
+      "slot_ms": 1791279560000,
+      "first_seen_local_ms": 1791279573651,
+      "lag_local_ms": 13651,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 13778
+    },
+    {
+      "slot_ms": 1791279570000,
+      "first_seen_local_ms": 1791279583314,
+      "lag_local_ms": 13314,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 13441
+    },
+    {
+      "slot_ms": 1791279580000,
+      "first_seen_local_ms": 1791279590484,
+      "lag_local_ms": 10484,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 10611
+    },
+    {
+      "slot_ms": 1791279590000,
+      "first_seen_local_ms": 1791279600362,
+      "lag_local_ms": 10362,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 10489
+    },
+    {
+      "slot_ms": 1791279600000,
+      "first_seen_local_ms": 1791279611743,
+      "lag_local_ms": 11743,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 11870
+    },
+    {
+      "slot_ms": 1791279610000,
+      "first_seen_local_ms": 1791279622121,
+      "lag_local_ms": 12121,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 12248
+    },
+    {
+      "slot_ms": 1791279620000,
+      "first_seen_local_ms": 1791279633154,
+      "lag_local_ms": 13154,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 13281
+    },
+    {
+      "slot_ms": 1791279630000,
+      "first_seen_local_ms": 1791279644153,
+      "lag_local_ms": 14153,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 14280
+    },
+    {
+      "slot_ms": 1791279640000,
+      "first_seen_local_ms": 1791279655035,
+      "lag_local_ms": 15035,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 15162
+    },
+    {
+      "slot_ms": 1791279650000,
+      "first_seen_local_ms": 1791279665413,
+      "lag_local_ms": 15413,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 15540
+    },
+    {
+      "slot_ms": 1791279660000,
+      "first_seen_local_ms": 1791279676340,
+      "lag_local_ms": 16340,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 16467
+    },
+    {
+      "slot_ms": 1791279680000,
+      "first_seen_local_ms": 1791279687234,
+      "lag_local_ms": 7234,
+      "slots_advanced": 2,
+      "signers": 5,
+      "lag_ms": 7361
+    },
+    {
+      "slot_ms": 1791279690000,
+      "first_seen_local_ms": 1791279698139,
+      "lag_local_ms": 8139,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 8266
+    },
+    {
+      "slot_ms": 1791279700000,
+      "first_seen_local_ms": 1791279709317,
+      "lag_local_ms": 9317,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 9444
+    },
+    {
+      "slot_ms": 1791279710000,
+      "first_seen_local_ms": 1791279720456,
+      "lag_local_ms": 10456,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 10583
+    },
+    {
+      "slot_ms": 1791279720000,
+      "first_seen_local_ms": 1791279731197,
+      "lag_local_ms": 11197,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 11324
+    },
+    {
+      "slot_ms": 1791279730000,
+      "first_seen_local_ms": 1791279742256,
+      "lag_local_ms": 12256,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 12383
+    },
+    {
+      "slot_ms": 1791279740000,
+      "first_seen_local_ms": 1791279753322,
+      "lag_local_ms": 13322,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 13449
+    },
+    {
+      "slot_ms": 1791279750000,
+      "first_seen_local_ms": 1791279764256,
+      "lag_local_ms": 14256,
+      "slots_advanced": 1,
+      "signers": 5,
+      "lag_ms": 14383
+    }
+  ]
+}
