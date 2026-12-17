@@ -1,7 +1,7 @@
 //! The taxonomy: stable codes, no duplicates, and every error mapped.
 //!
-//! These logs are a deliverable -- Equilibrium operates the daemon under the SLA
-//! -- so the `reason` field is an interface. Prose can be reworded; a code that
+//! These logs are a deliverable -- whoever runs the daemon alerts on them -- so
+//! the `reason` field is an interface. Prose can be reworded; a code that
 //! changes silently breaks every alert built on it, and nobody notices until the
 //! outage it was meant to catch.
 

@@ -1,6 +1,6 @@
 //! Why something was refused, in a word an operator can grep for (M4-06).
 //!
-//! Equilibrium operates this daemon under the SLA, so its logs are a deliverable
+//! Whoever runs this daemon depends on its logs, so they are a deliverable
 //! rather than a convenience. The question they have to answer at three in the
 //! morning is always the same -- *why did this feed stop publishing* -- and the
 //! answer has to survive being read by someone who did not write the code, six

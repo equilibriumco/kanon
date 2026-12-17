@@ -7,8 +7,8 @@
 # how `logos-chat-module` is arranged and what keeps the module packaging from
 # being a rewrite.
 #
-# Equilibrium operates this under the SLA, so its logging, wallet monitoring and
-# shutdown behaviour are deliverables rather than conveniences.
+# Whoever runs the daemon depends on its logging, wallet monitoring and shutdown
+# behaviour, so they are deliverables rather than conveniences.
 #
 # # Its own workspace, and why
 #
