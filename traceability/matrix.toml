@@ -550,7 +550,7 @@ note = "A refused transaction changes no account state on LEZ -- it is still cha
 [[row]]
 id = "R3"
 status = "verified"
-tasks = ["M2-05"]
+tasks = ["M2-05", "M4-05"]
 implemented_in = ["aggregator-program", "kanon-relayer"]
 verified_by = [
   "test:a_submission_writes_only_its_own_feeds_price_account",
