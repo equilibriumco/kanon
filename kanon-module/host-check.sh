@@ -87,7 +87,7 @@ id = \"BTC\""
 config=$(configure "\"http://127.0.0.1:$port\"")
 
 # The module reads its configuration from the file the host's environment
-# names, never from a caller (iftech/qa-audits#432, K-01). Exported before the
+# names, never from a caller (logos-co/audit-reports#432, K-01). Exported before the
 # daemon starts, so every module process it spawns inherits it; the steps
 # below rewrite the file rather than pass anything to `start`.
 export KANON_RELAYER_CONFIG="$work/relayer.toml"

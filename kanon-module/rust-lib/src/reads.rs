@@ -229,7 +229,7 @@ async fn read_status(
     // The roster is echoed to the caller as hex, so a registration no
     // aggregator would hold is not rendered: the chain caps it at
     // MAX_SIGNERS, and a sequencer serving more is serving bytes of its own
-    // choosing. iftech/qa-audits#432, K-06.
+    // choosing. logos-co/audit-reports#432, K-06.
     if registered.signers.len() > MAX_SIGNERS {
         return Err(format!(
             "the feed account lists {} signers and a registration holds at most {MAX_SIGNERS}, \

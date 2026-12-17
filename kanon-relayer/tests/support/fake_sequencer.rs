@@ -92,6 +92,8 @@ struct Behaviour {
     price_data: Vec<u8>,
     /// Whether the feeds the fixture registers are paused.
     paused: bool,
+    /// Feeds paused on their own, by name, beside `paused`.
+    paused_feeds: &'static [&'static str],
     /// The window the feeds the fixture registers are registered with.
     max_age_ms: u64,
     /// How many of the capture's signers each feed registers, first first;
@@ -110,6 +112,7 @@ impl Default for Behaviour {
             send_result: "\"0xaccepted\"",
             price_data: Vec::new(),
             paused: false,
+            paused_feeds: &[],
             max_age_ms: 900_000,
             roster: None,
             threshold: 3,
@@ -265,6 +268,18 @@ pub async fn serving_paused_feeds(now_ms: u64) -> FakeSequencer {
     .await
 }
 
+/// Every feed registered, and `feeds` alone paused: the rest are due as usual.
+pub async fn pausing(now_ms: u64, feeds: &'static [&'static str]) -> FakeSequencer {
+    spawn(
+        now_ms,
+        Behaviour {
+            paused_feeds: feeds,
+            ..Behaviour::default()
+        },
+    )
+    .await
+}
+
 /// Every feed registered with a `max_age_ms` window: shorter than a heartbeat
 /// plus the time a submission takes to land is a price that ages out between
 /// publications.
@@ -353,7 +368,7 @@ fn registration(account: &str, behaviour: &Behaviour) -> Option<Vec<u8>> {
             max_age_ms: behaviour.max_age_ms,
             signers,
             threshold: behaviour.threshold,
-            paused: behaviour.paused,
+            paused: behaviour.paused || behaviour.paused_feeds.contains(&name.as_str()),
         })
         .ok()
     })

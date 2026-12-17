@@ -550,15 +550,16 @@ note = "A refused transaction changes no account state on LEZ -- it is still cha
 [[row]]
 id = "R3"
 status = "verified"
-tasks = ["M2-05"]
-implemented_in = ["aggregator-program"]
+tasks = ["M2-05", "M4-05"]
+implemented_in = ["aggregator-program", "kanon-relayer"]
 verified_by = [
   "test:a_submission_writes_only_its_own_feeds_price_account",
   "test:every_upstream_failure_refuses_with_its_own_cause_and_writes_nothing",
   "test:two_feeds_are_two_accounts",
   "test:rotating_one_feed_leaves_another_alone",
+  "test:a_feed_the_chain_would_refuse_does_not_hold_up_the_others",
 ]
-note = "Two feeds share no state: each has its own feed account and price account, derived from its id, and a submission writes only its own feed's price (`a_submission_writes_only_its_own_feeds_price_account`; a derivation that ignored the feed id fails it). Every upstream failure a payload can carry -- malformed, signed by nobody the roster authorises, outside the window -- refuses with its own cause and writes nothing. That is the program's half. Whether one bad upstream feed stops the relayer pushing the others is the relayer's, and this row's evidence does not reach it."
+note = "Two feeds share no state: each has its own feed account and price account, derived from its id, and a submission writes only its own feed's price (`a_submission_writes_only_its_own_feeds_price_account`; a derivation that ignored the feed id fails it). Every upstream failure a payload can carry -- malformed, signed by nobody the roster authorises, outside the window -- refuses with its own cause and writes nothing. That is the program's half. The relayer's is that a round decides each feed on its own: a feed it cannot send is skipped and logged against that feed, and the next is still sent. `a_feed_the_chain_would_refuse_does_not_hold_up_the_others` runs a round with two feeds due, one paused on chain, and asserts that the other alone is submitted."
 
 [[row]]
 id = "R4"

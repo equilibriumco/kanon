@@ -210,7 +210,7 @@ pub fn parse_latest(
         // costs up to three signature recoveries, synchronously and outside
         // the fetch's timeout, so a gateway serving a million under one feed
         // held a round's thread for as long as that took.
-        // iftech/qa-audits#432, K-05.
+        // logos-co/audit-reports#432, K-05.
         for raw in packages.into_iter().take(MAX_PACKAGES_PER_FEED) {
             match reconstruct(&feed_id, &raw, &decimals_for, &backend) {
                 Ok(package) => kept.entry(feed_id.clone()).or_default().push(package),
@@ -400,7 +400,7 @@ pub fn on_roster(packages: &[SignedPackage], roster: &[[u8; ADDRESS_BYTES]]) -> 
 /// The program refuses a payload whose packages carry more than one timestamp
 /// (603, `TimestampMismatch`), and a gateway's "latest" can span two rounds
 /// when a signer lags. Sending everything kept was refused, and charged, every
-/// round the lag lasted (iftech/qa-audits#346, and #432's K-02). A second
+/// round the lag lasted (logos-co/audit-reports#346, and #432's K-02). A second
 /// package from a signer the round already has is left out: the program
 /// ignores it, and it would only cost cycles.
 #[must_use]
@@ -557,7 +557,7 @@ mod tests {
     fn no_more_than_the_cap_of_one_feeds_packages_is_opened() {
         // Each package costs signature recoveries outside the fetch's timeout,
         // so a gateway serving thousands under one feed held the round.
-        // iftech/qa-audits#432, K-05. These are malformed, so each one opened
+        // logos-co/audit-reports#432, K-05. These are malformed, so each one opened
         // is a rejection: the count is how many were looked at.
         let package = r#"{"timestampMilliseconds":1,"signature":"not base64","signerAddress":"0x00","dataPoints":[{"dataFeedId":"BTC","value":1}]}"#;
         let body = format!(r#"{{"BTC":[{}]}}"#, vec![package; 1_000].join(","));

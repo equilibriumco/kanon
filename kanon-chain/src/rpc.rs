@@ -502,7 +502,7 @@ pub fn client() -> Result<reqwest::Client, RpcError> {
     // key to a host nobody named, in plaintext if the hop was `http://`, and
     // took every read to an address nobody configured. A 3xx is a status like
     // any other, which the relayer already classifies as a refusal.
-    // iftech/qa-audits#432, K-04.
+    // logos-co/audit-reports#432, K-04.
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -525,7 +525,7 @@ pub enum LimitedRead {
 /// every endpoint this reads from is an operator's -- or, through the Logos
 /// Core module, a caller's -- choice. One reader for the sequencer's answers,
 /// the CLI's gateway fetch and the relayer's, which read unbounded until
-/// iftech/qa-audits#432 (K-05).
+/// logos-co/audit-reports#432 (K-05).
 ///
 /// # Errors
 ///

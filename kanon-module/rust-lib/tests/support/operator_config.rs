@@ -1,7 +1,7 @@
 //! The operator's configuration file, as the module reads it.
 //!
 //! `start` and `validate_config` take nothing from their caller since
-//! iftech/qa-audits#432 (K-01): the module reads the file the host's
+//! logos-co/audit-reports#432 (K-01): the module reads the file the host's
 //! environment names in `KANON_RELAYER_CONFIG`. The variable is set once per
 //! test process, to a file of that process's own, and a test writes what it
 //! wants started into the file while it holds the suite's start lock.

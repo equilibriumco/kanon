@@ -170,7 +170,7 @@ impl RoundOutcome {
     /// A round whose every due feed was [`Self::unusable`] failed too. It sent
     /// nothing and published nothing, and counting it good was how a gateway
     /// stuck on an old round kept the daemon reporting healthy rounds, with no
-    /// back-off, while the feed went stale (iftech/qa-audits#432, K-02).
+    /// back-off, while the feed went stale (logos-co/audit-reports#432, K-02).
     ///
     /// So did a round whose sequencer answered the wrong zone, for the same
     /// reason. See [`Self::wrong_zone`].
@@ -1296,7 +1296,7 @@ impl Relayer {
                 // (603), the round already published (703), a round past the
                 // feed's window (reverted and charged its whole limit) -- and sent
                 // it again every poll, each one paid for, while the round counted
-                // as good. iftech/qa-audits#432, K-02, and #346 before it.
+                // as good. logos-co/audit-reports#432, K-02, and #346 before it.
                 let round = match self.usable_round(
                     &on_roster.kept,
                     &registration,
@@ -1345,7 +1345,7 @@ impl Relayer {
             // round: it won the race, so without this the others were never asked.
             // Each pass drops the gateway that served the unusable round and asks
             // the rest for those feeds alone, within the same deadline, until a
-            // round is usable or no gateway is left. iftech/qa-audits#432, K-02.
+            // round is usable or no gateway is left. logos-co/audit-reports#432, K-02.
             outcome.unusable = unusable.len();
             if unusable.is_empty() {
                 break 'pass;
@@ -1626,7 +1626,7 @@ impl Relayer {
     /// program that judges it -- ADR 13 is the whole argument.
     ///
     /// The account's bytes come back too, so a round is verified against the
-    /// clock the program will read (`usable_round`). iftech/qa-audits#432.
+    /// clock the program will read (`usable_round`). logos-co/audit-reports#432.
     async fn chain_clock(
         &self,
         client: &reqwest::Client,
