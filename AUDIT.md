@@ -166,10 +166,16 @@ Accepted, documented, and not bugs to report. Each is argued where it is linked.
   and the consumer's `max_age_ms`, and with a guess at the feed, the price the
   transaction used, since RedStone publishes every round. A push read leaks the
   same of the published price. A window coarser than the fresh range but inside
-  it would hide the exact round; it is not offered yet. `doc-packets/sdk.md`,
+  it would hide the exact round; it is not offered. `doc-packets/sdk.md`,
   *Privacy caveat*.
 - **RedStone's own price formation is trusted.** Kanon checks that a quorum
   signed, not that what they signed was right.
+- **Dependency advisories are open and untriaged.** `cargo deny check
+  advisories` reports RustSec advisories against dependencies, among them
+  `ark-crypto-primitives`, `ruint`, `rsa` and `serde_json`. CI reports them
+  without gating, because the advisory database is fetched fresh on every run
+  and would otherwise fail the licence gate overnight. Whether any reaches
+  shipped code has not been established; that is part of an audit.
 
 ## Where we would look first
 
