@@ -44,10 +44,11 @@ ones quoted here to it.
 ### 2. Scope
 
 - **Repositories:** `https://github.com/equilibriumco/kanon` at
-  `aedf72bf5ee6`; and LEZ on `dev` at `f6afdd28` (0.4), as `cli.md` says.
+  `aedf72bf5ee6`; and LEZ at `v0.4.1`, as `cli.md` says. The capture below was
+  made earlier, on `dev` at `f6afdd28`.
 - **Runtime target:** local (a standalone LEZ 0.4 sequencer), where the
   capture below was made. The public v0.4.1 testnet carries a deployment too
-  (`TESTNET.md`), with no prices published on it yet.
+  (`TESTNET.md`), with no RedStone price published on it yet.
 - **Prerequisites:** `cli.md`'s, and a feed registered and published as its
   steps 1 to 6 leave one. The capture below is a separate run of those steps,
   so its program id is not the one `cli.md` shows.
@@ -170,8 +171,8 @@ takes them from an account it owns and governs itself, never from the payload.
    `MANIPULATION-ANALYSIS.md`).
 
 Out of scope: rosters over twelve signers. SPEL, which carried the modes as
-extensions up to LEZ v0.2, does not support 0.4; `kanon-feeds` replaces those
-extensions.
+extensions up to LEZ v0.2, had no 0.4 support while Kanon was ported (v0.8 came
+after); `kanon-feeds` replaces those extensions.
 
 ### 7. Additional context
 
@@ -241,6 +242,18 @@ somewhere it may be more acceptable, and costs nothing in authenticity, since
 the program checks the signatures whoever carried the bytes. Push readers do
 not have this exposure: they read the price account, and only the relayer
 talks to a gateway.
+
+**Privacy caveat: the timestamp window dates the round.** A private LEZ
+transaction hides its accounts and amounts, but not its timestamp validity
+window, which the sequencer checks in the clear. Pull mode sets that window to
+exactly the payload's fresh range, from three minutes before the round's
+timestamp to `max_age_ms` after it, so anyone watching can read off the exact
+round, to the millisecond, and the consumer's `max_age_ms`. RedStone publishes
+every round, so whoever guesses the feed knows the price the transaction
+settled at. A push read through the aggregator leaks the same about the price it
+read. A window coarser than the fresh range, still inside it, would hide the
+exact round; the library does not offer one yet (`AUDIT.md`, *Known
+weaknesses*).
 
 ### Combining sources: the consumer owns the policy
 

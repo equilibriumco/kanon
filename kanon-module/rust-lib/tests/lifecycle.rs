@@ -324,7 +324,7 @@ fn a_configuration_that_does_not_validate_starts_nothing() {
 fn the_configuration_is_the_operators_file_and_not_the_callers() {
     // A caller handed `start` the whole configuration, key files and gateway
     // hosts included, so any module the host had loaded could have the
-    // signing key sent to a host of its own (iftech/qa-audits#432, K-01).
+    // signing key sent to a host of its own (logos-co/audit-reports#432, K-01).
     // What the caller passes now is not read: a configuration offered as an
     // argument starts nothing that the operator's file does not say.
     let _serial = serial();

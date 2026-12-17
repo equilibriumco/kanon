@@ -188,7 +188,7 @@ pub async fn fetch_latest(
     // Bounded as it streams: `text()` buffered whatever a gateway sent, and a
     // gateway -- or, through the module's dry run, any host its caller names --
     // could make the daemon or the Logos host hold as much as it liked for as
-    // long as the timeout allowed. iftech/qa-audits#432, K-05. Lossy, as
+    // long as the timeout allowed. logos-co/audit-reports#432, K-05. Lossy, as
     // `text()` was: a body that is not UTF-8 fails to parse next, and says so.
     let body = kanon_chain::read_limited(response, kanon_chain::GATEWAY_BODY_BYTES)
         .await

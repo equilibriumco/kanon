@@ -9,7 +9,7 @@
 //!
 //! The aggregator's admin instructions name the admin account and require it to
 //! sign; the program checks the signature against the admin config it stores.
-//! On LEZ v0.3 a refused transaction is still charged, so each command reads
+//! On LEZ a refused transaction is still charged, so each command reads
 //! that config first and refuses here, before anything is signed, when the key
 //! is not the admin's -- the same courtesy check the authority commands make,
 //! for the same reason (`authority.rs`). `pause` and `unpause` also read the

@@ -110,7 +110,7 @@ id = "BTC"
 /// The daemon now verifies a round against the chain's clock before sending
 /// it, as the program will; at the 1800000000000 these tests used to run at,
 /// the capture's round was 123 days old and every send was one the chain
-/// would have reverted and charged (iftech/qa-audits#432, K-02).
+/// would have reverted and charged (logos-co/audit-reports#432, K-02).
 const CHAIN_NOW_MS: u64 = 1_789_384_825_000;
 
 #[tokio::test]
@@ -770,6 +770,56 @@ async fn without_a_configured_limit_a_submission_declares_what_its_roster_needs(
 }
 
 #[tokio::test]
+async fn a_feed_the_chain_would_refuse_does_not_hold_up_the_others() {
+    // R3: an upstream error on one feed does not affect push mode for the
+    // others on the same node. Both feeds are due in one round; BTC is paused
+    // on chain, so the program would refuse it and the round skips it. ETH
+    // must still go out. A round that gave up at the first unsendable feed,
+    // or that let BTC's skip leak into ETH's, sends nothing or the wrong feed.
+    let path = key_file("one-paused", KEY, 0o600);
+    let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
+    let chain = fake_sequencer::pausing(CHAIN_NOW_MS, &["BTC"]).await;
+    let text = config(
+        &gateway.url,
+        &chain.url,
+        &format!("\n[signer]\nkey_file = \"{}\"\n", path.display()),
+    )
+    .replace(
+        "[[feed]]\nid = \"BTC\"",
+        "[[feed]]\nid = \"BTC\"\n\n[[feed]]\nid = \"ETH\"",
+    );
+    let relayer = Relayer::new(RelayerConfig::parse(&text).expect("the fixture config is valid"));
+    let captured = capture::Capture::start();
+
+    relayer
+        .run(async { tokio::time::sleep(Duration::from_millis(300)).await })
+        .await;
+
+    let program = kanon_chain::submit::program_id(
+        "9166c6f3f031934e581569c544dff7136c67fdb8370b80c166823e8ae113c1f7",
+    )
+    .expect("the fixture program");
+    let actor = |feed| {
+        kanon_sdk::push::feed_actor(&program, &kanon_chain::padded_feed_id(feed).expect("fits"))
+    };
+    let sent_to: Vec<_> = chain
+        .submissions()
+        .iter()
+        .map(|tx| transaction_in(tx).message().execution.root.to)
+        .collect();
+    assert!(!sent_to.is_empty(), "ETH was held up by BTC's pause");
+    assert!(
+        sent_to.iter().all(|to| *to == actor("ETH")),
+        "only ETH may be sent, BTC being paused: {sent_to:?}"
+    );
+    assert_eq!(
+        captured.reason("feed_paused").field("feed"),
+        Some("BTC"),
+        "BTC's skip is logged against BTC"
+    );
+}
+
+#[tokio::test]
 async fn a_paused_feed_is_decided_and_not_sent() {
     // v0.3 charges for a refused transaction, so the daemon does not send what
     // the program would refuse (103).
@@ -1091,7 +1141,7 @@ async fn a_round_no_newer_than_the_published_one_is_not_sent() {
     // The heartbeat is due, and the gateway still serves the round the chain
     // already holds. The program refuses it (703) after verifying it, and
     // charges for that; the daemon sent it every poll and counted each round
-    // good. iftech/qa-audits#432, K-02.
+    // good. logos-co/audit-reports#432, K-02.
     let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
     let chain = fake_sequencer::published_at(CHAIN_NOW_MS, CAPTURED_ROUND_MS, 77_000).await;
     let relayer = signing_relayer(&[&gateway.url], &chain.url, "not-newer");
@@ -1119,7 +1169,7 @@ async fn a_round_no_newer_than_the_published_one_is_not_sent() {
 async fn a_round_outside_the_feeds_window_is_not_sent() {
     // The chain's clock 123 days past the capture's round: the window closed
     // long ago, so the chain reverts the submission after running it and
-    // charges the whole declared limit. iftech/qa-audits#432, K-02 and K-03.
+    // charges the whole declared limit. logos-co/audit-reports#432, K-02 and K-03.
     let gateway = fake_gateway::fixed(200, SERVED, Duration::ZERO).await;
     let chain = fake_sequencer::at(1_800_000_000_000).await;
     let relayer = signing_relayer(&[&gateway.url], &chain.url, "stale-window");
@@ -1153,7 +1203,7 @@ async fn a_gateway_serving_an_unusable_round_does_not_beat_a_healthy_one() {
     // signed, short of the threshold of three; the second answers 50 ms later
     // with the whole round. The first won the race and the second was never
     // asked, so one gateway serving a thin or old round kept the feed from
-    // updating however healthy the others were. iftech/qa-audits#432, K-02.
+    // updating however healthy the others were. logos-co/audit-reports#432, K-02.
     let mut thin: serde_json::Value = serde_json::from_str(SERVED).expect("the capture");
     thin["BTC"]
         .as_array_mut()

@@ -275,7 +275,7 @@ async fn a_redirect_is_not_followed_so_the_key_goes_nowhere_else() {
     // `reqwest` follows up to ten redirects by default and strips
     // `Authorization` on a hop to another host, not `x-api-key`: a gateway's
     // 302 sent the key to a host nobody configured, and the transport rule was
-    // never applied to the hop. iftech/qa-audits#432, K-04. The client every
+    // never applied to the hop. logos-co/audit-reports#432, K-04. The client every
     // fetch uses follows none, so the 302 is the answer.
     let elsewhere = fake_gateway::requiring_key(KEY, "{}").await;
     let redirecting = fake_gateway::redirecting_to(format!("{}/stolen", elsewhere.url)).await;
@@ -318,7 +318,7 @@ async fn a_redirect_is_not_followed_so_the_key_goes_nowhere_else() {
 async fn a_gateway_body_past_the_bound_is_abandoned_rather_than_buffered() {
     // `text()` read whatever arrived; one gateway could make the daemon, or
     // the Logos host through the module's dry run, hold as much as it liked.
-    // iftech/qa-audits#432, K-05.
+    // logos-co/audit-reports#432, K-05.
     let huge = fake_gateway::oversized(kanon_relayer::chain::GATEWAY_BODY_BYTES + 1).await;
     let client = kanon_relayer::chain::client().expect("a client");
 
@@ -343,7 +343,7 @@ fn the_signing_keys_file_is_refused_as_a_gateway_key() {
     // A signing key is 64 hex characters at mode 0600, which the gateway key
     // reader accepts, and a gateway key is sent on every request: naming the
     // one as the other sent the signing key to the gateway.
-    // iftech/qa-audits#432, K-01. Refused by file, so a symlink to it is
+    // logos-co/audit-reports#432, K-01. Refused by file, so a symlink to it is
     // refused too.
     let signing = key_file(
         "signing.key",

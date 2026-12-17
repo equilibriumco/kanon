@@ -1,7 +1,7 @@
 # Reference consumer B: the public-mode pull half.
 #
 # The logic is here so the host workspace can test it; the guest binary under
-# `guest/` hands its `plan` and `apply` to LEZ, because that is what LEZ executes. The same split
+# `guest/` hands its handler to LEZ's `actor_entrypoint!`, because that is what LEZ executes. The same split
 # `aggregator-program` uses, and for the same reason.
 #
 # The guest is its own workspace rather than a binary under `methods/guest/`, and
