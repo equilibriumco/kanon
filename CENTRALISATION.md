@@ -112,8 +112,9 @@ the header's image id against the one this repository builds, and watches it.
 
 It ends in one transaction. `UpdateHeader { immutable: true }` freezes the
 header for good, after which a fix means a new deployment at new addresses,
-which reference consumer A follows with `UpdateAggregator`. The plan is to
-freeze once the code is audited, or at mainnet, whichever comes first.
+which reference consumer A follows with `UpdateAggregator`. An operator freezes
+it once the code is audited, or before any mainnet deployment, whichever comes
+first.
 [\[M5-00:01\]][m500] records the decision.
 
 ## What pull mode changes
