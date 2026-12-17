@@ -121,9 +121,9 @@ value of a hazard whose whole class is unrecoverable.
 So a nomination is stored and is not the authority. It becomes the authority only when
 the nominated key signs for itself, which a key nobody controls can never do; a mistyped
 nomination costs a second nomination. Two steps rather than a co-signed transfer because
-the one handover this engagement has actually committed to — the servicing handover at
-the end of the operating period — is asynchronous and between two parties, and a
-co-signature would make it a coordination exercise across organisations.
+the handover that matters in practice — from whoever deploys a program to whoever
+operates it — is asynchronous and between two parties, and a co-signature would make
+it a coordination exercise across organisations.
 
 **Revocation is exposed.** An earlier draft of this record omitted it: nothing in
 RFP-020's own text asks for it, and a revoked authority is a feed whose signer set can
@@ -197,11 +197,11 @@ holds.
   deliberately does not take that route: rule 4 would make that ownership permanent and
   rule 5 would let this program move the operator's balance. What the claim does not
   rescue is a key that has already transacted unclaimed, which is the case
-  `an_unowned_admin_that_has_transacted_cannot_be_used` pins. The runbook and the
-  servicing handover still have to carry the requirement, because a typed refusal at
+  `an_unowned_admin_that_has_transacted_cannot_be_used` pins. The runbook and any
+  operator handover still have to carry the requirement, because a typed refusal at
   deployment time is cheaper than a diagnosis.
 - **Deployment grows a step, and the runbook with it.** A build is not operable until
-  `initialize` has landed, and the servicing handover has to carry the genesis key's
+  `initialize` has landed, and any operator handover has to carry the genesis key's
   custody alongside the operator journey.
 - **The genesis key is a build input, so devnet and mainnet builds have different
   program ids.** Already true of any configuration difference under image-id
@@ -251,9 +251,9 @@ holds.
 - **An open `initialize`, first caller wins, deployed carefully.** Rejected on the
   recurrence: it is not one race but one per *build*, and a program whose authority can
   be taken by a mempool watcher after any build that moves the image id cannot be
-  operated under an SLA. Redeploying an unchanged build is not a fresh race — it meets
+  operated safely. Redeploying an unchanged build is not a fresh race — it meets
   the config account it already established — but shipping a new one is, and over a
-  servicing period that is the case that recurs.
+  deployment's life that is the case that recurs.
 - **A compile-time authority and no config account.** The smallest change, and it
   cannot express transfer. Rotation would mean a rebuild, a new program id, and every
   price account frozen holding a plausible permanently-stale price — the failure ADR 22
@@ -266,8 +266,8 @@ holds.
   and wrong: it guards one value of a hazard whose class is unrecoverable, and the
   terminal state it admits stops every administrative instruction with no path back.
 - **A one-step transfer co-signed by the incoming authority.** Sound, and one field and
-  one instruction cheaper. Rejected on the handover: the incoming authority is another
-  organisation at the end of the operating period, and requiring both signatures in one
+  one instruction cheaper. Rejected on the handover: the incoming authority may be
+  another organisation, and requiring both signatures in one
   transaction makes a cross-party handover a scheduling problem rather than two
   independent steps.
 - **Mirror `AdminConfig` byte for byte, and use the macro.** Byte identity is already
