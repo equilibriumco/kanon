@@ -1,9 +1,9 @@
 # lezreg.toml: the Kanon aggregator's listing in the LEZ Program Registry, a community-run
 # registry on the LEZ testnet (https://registry.nameswallet.app/). It is not run by Logos.
-# Merging this file sends nothing. Only the aggregator's header key can register it:
+# Merging this file sends nothing. Only the aggregator's header key can register it, from a
+# checkout of the deployed commit d2aae86 with this file copied in (see the pull request):
 #   lezreg adopt CthhU991AWx3Yapv92Lw4TvQ87gtXeRBq5qa7JgfkC9p --network testnet --dry-run
 # then the same with --yes. Guide: https://registry.nameswallet.app/agents.md
-# Bump `version` and rerun `lezreg publish --network testnet` to record a new release.
 
 [program]
 name = "kanon-aggregator"            # immutable once registered: [a-z0-9][a-z0-9._-]*, at most 32 bytes
@@ -29,6 +29,6 @@ binary = "aggregator"
 features = []
 
 [deploy]
-# author = "<account>"   # the proven author (default: the program's header key)
+author = "Public/CthhU991AWx3Yapv92Lw4TvQ87gtXeRBq5qa7JgfkC9p"   # the entry's author: this line links the repository to the entry. It may be your usual account instead (it then co-signs)
 immutable = false
 # program = "<id>"     # set by `lezreg publish` after the first deploy
